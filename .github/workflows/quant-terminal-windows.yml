@@ -1,0 +1,72 @@
+# Gera o instalador do Quant Terminal para Windows (Electron), testa se o programa liga e publica em Releases.
+name: Quant Terminal para Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/confident-planck-9arqa1]
+    paths:
+      - 'quant-terminal-addons/**'
+      - '.github/workflows/quant-terminal-windows.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: quant-terminal-addons/app-windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Baixar o Quant Terminal e juntar os extras
+        run: |
+          Invoke-WebRequest -Uri https://lewiswjackson.com/investing/kit/quant-terminal.zip -OutFile qt.zip
+          Expand-Archive qt.zip -DestinationPath tmp -Force
+          Move-Item tmp/quant-terminal terminal
+          if (!(Test-Path terminal/server.js)) { throw "Download do terminal sem server.js" }
+          New-Item -ItemType Directory addons | Out-Null
+          Copy-Item ../*.mjs addons/
+          Copy-Item ../bubbles-volume.js addons/
+          Copy-Item ../QT_Fluxo.mq5 addons/
+          Get-ChildItem addons | Select-Object Name, Length
+
+      - name: Instalar o Electron
+        run: npm install --no-audit --no-fund
+
+      - name: Gerar o instalador
+        run: npm run dist
+
+      - name: Testar se o programa liga
+        run: |
+          $resultado = Join-Path $env:RUNNER_TEMP 'teste.txt'
+          $exe = Get-ChildItem dist/win-unpacked -Filter '*.exe' | Select-Object -First 1
+          Start-Process -FilePath $exe.FullName -ArgumentList "--teste=$resultado"
+          for ($i = 0; $i -lt 90 -and !(Test-Path $resultado); $i++) { Start-Sleep -Seconds 1 }
+          if (!(Test-Path $resultado)) { throw 'O programa nao respondeu em 90 segundos' }
+          $r = Get-Content $resultado
+          Write-Output "Resultado: $r"
+          if ($r -notlike 'OK*') { throw "O servidor do terminal nao ligou: $r" }
+          if (!(Test-Path "$env:USERPROFILE/quant-terminal/scripts/win-sync.mjs")) { throw 'Os scripts extras nao foram copiados' }
+          if (!(Select-String -Path "$env:USERPROFILE/quant-terminal/public/js/chart.js" -Pattern 'gex-sync' -Quiet)) { throw 'Os desenhos extras nao foram instalados' }
+          Write-Output 'Programa testado: liga o servidor, copia os scripts e instala os desenhos.'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quant-Terminal-Setup
+          path: quant-terminal-addons/app-windows/dist/*.exe
+
+      - name: Publicar em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-ChildItem dist -Filter 'Quant-Terminal-Setup-*.exe' | Select-Object -First 1
+          $tag = "quant-terminal-windows-${{ github.run_number }}"
+          gh release create $tag $setup.FullName --target ${{ github.sha }} --title "Quant Terminal para Windows (build ${{ github.run_number }})" --notes "Instalador do Quant Terminal para Windows. Baixe o arquivo .exe abaixo e de dois cliques. Ferramenta de estudo; nada aqui e recomendacao de investimento."
