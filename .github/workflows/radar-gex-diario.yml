@@ -1,0 +1,43 @@
+# Atualiza sozinho, todo dia útil, os níveis do Radar GEX (dashboard-radar/gex.json no ramo do Radar)
+# com os arquivos públicos da B3. O Radar abre sempre a versão mais nova: basta recarregar (Ctrl+F5).
+name: Radar GEX - niveis do dia
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 11 * * 1-5'   # 08:17 em Brasília
+    - cron: '47 13 * * 1-5'   # 10:47 em Brasília (se a B3 publicar mais tarde)
+
+permissions:
+  contents: write
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/wonderful-curie-2umq45
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Calcular os niveis com os arquivos da B3
+        working-directory: dashboard-radar
+        run: |
+          antes=$(node -e "try{console.log(require('./gex.json').dataArquivos)}catch{console.log('')}")
+          node scripts/gex.mjs
+          depois=$(node -e "console.log(require('./gex.json').dataArquivos)")
+          echo "Arquivos da B3: antes $antes, agora $depois"
+          echo "ANTES=$antes" >> "$GITHUB_ENV"
+          echo "DEPOIS=$depois" >> "$GITHUB_ENV"
+
+      - name: Publicar no ramo do Radar (so quando ha dia novo)
+        if: env.DEPOIS != env.ANTES
+        run: |
+          git config user.name "radar-gex-bot"
+          git config user.email "radar-gex-bot@users.noreply.github.com"
+          git add dashboard-radar/gex.json
+          git commit -m "Radar: niveis GEX com os arquivos da B3 de $DEPOIS"
+          git push origin HEAD:claude/wonderful-curie-2umq45
