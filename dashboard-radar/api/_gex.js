@@ -216,8 +216,18 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
       const t = T(venc); if (t <= 0 || t * 252 > janelaDias) return;
       const oi = num(p.TtlPos), K = parseInt(m[2], 10) * 1000, P = refPric.get(p.TckrSymb);
       if (!(oi > 0)) return;
-      opts.push({ K, T: t, call, oi, mult: 1, P, venc: iso(venc) });
+      opts.push({ K, T: t, call, oi, mult: 1, P, venc: iso(venc), sym: p.TckrSymb, dig: m[2].length });
     });
+    // O numero no codigo da opcao NAO e sempre o strike (ex.: IBOVP15 = 150.000, IBOVL20 = 127.000, IBOVJ60 = 225.000).
+    // Pega o strike oficial na descricao da B3 ("IBO/150000"); sem descricao, so confia no codigo de 3 digitos.
+    let corrigidas = 0, descartadas = 0;
+    await emLotes(opts, 12, async (o) => {
+      const sc = await cotacaoB3(o.sym), mm = sc && /IBO\/(\d+)/.exec(sc.desc || '');
+      if (mm) { const k = parseInt(mm[1], 10); if (k !== o.K) corrigidas++; o.K = k; }
+      else if (o.dig < 3) { o.K = NaN; descartadas++; }
+    });
+    for (let k = opts.length - 1; k >= 0; k--) if (!isFinite(opts[k].K)) opts.splice(k, 1);
+    log(`IBOV: ${corrigidas} strikes corrigidos pela descricao da B3, ${descartadas} sem descricao descartados`);
     opts.forEach(o => { o.iv = impliedVol(o.P, S0, o.K, o.T, r, o.call, false); });
     preencherIv(opts);
     const n = isFinite(S0) ? niveis(opts, S0, r, false, ref) : null;
