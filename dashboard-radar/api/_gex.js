@@ -97,8 +97,11 @@ function niveis(opts, S0, r, fut, dataRef) {
   const porK = new Map();
   validas.forEach(o => { const e = porK.get(o.K) || { k: o.K, call: 0, put: 0 }; const g = gex(S0, o); if (o.call) e.call += g; else e.put += g; porK.set(o.K, e); });
   const strikes = [...porK.values()].sort((a, b) => a.k - b.k);
-  const cw = strikes.reduce((m, e) => e.call > (m ? m.call : -Infinity) ? e : m, null);
-  const pw = strikes.reduce((m, e) => e.put < (m ? m.put : Infinity) ? e : m, null);
+  // Call Wall = strike de maior GEX de calls ACIMA do preco; Put Wall = maior GEX de puts ABAIXO do preco
+  // (se nao houver strike daquele lado, usa todos)
+  const acima = strikes.filter((e) => e.k >= S0), abaixo = strikes.filter((e) => e.k <= S0);
+  const cw = (acima.length ? acima : strikes).reduce((m, e) => e.call > (m ? m.call : -Infinity) ? e : m, null);
+  const pw = (abaixo.length ? abaixo : strikes).reduce((m, e) => e.put < (m ? m.put : Infinity) ? e : m, null);
   const bl = strikes.reduce((m, e) => Math.abs(e.call + e.put) > (m ? Math.abs(m.call + m.put) : -1) ? e : m, null);
   // Perfil de gamma: GEX total recalculado em cada preço
   const perfil = [];

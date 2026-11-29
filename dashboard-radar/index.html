@@ -1,6 +1,23 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
+<script>
+// Sempre a versao mais nova do Radar: num link do raw.githack fixo num commit, pergunta ao GitHub qual e o commit
+// mais recente do ramo e, se for outro, abre esse. Assim basta recarregar (Ctrl+F5) para pegar os niveis do dia.
+(function () {
+  var m = location.href.match(/^https:\/\/raw\.githack\.com\/vovo301\/nft-farm-adventure\/([0-9a-f]{7,40})\/(.*)$/);
+  if (!m) return;
+  fetch('https://api.github.com/repos/vovo301/nft-farm-adventure/commits/claude/wonderful-curie-2umq45?t=' + Date.now(),
+    { cache: 'no-store', headers: { Accept: 'application/vnd.github.sha' } })
+    .then(function (r) { return r.ok ? r.text() : ''; })
+    .then(function (sha) {
+      sha = (sha || '').trim();
+      if (/^[0-9a-f]{40}$/.test(sha) && sha.indexOf(m[1]) !== 0)
+        location.replace('https://raw.githack.com/vovo301/nft-farm-adventure/' + sha + '/' + m[2]);
+    })
+    .catch(function () { /* sem internet ou limite do GitHub: fica nesta versao */ });
+})();
+</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Radar GEX Multi-Ativos</title>
