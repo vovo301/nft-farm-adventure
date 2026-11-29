@@ -1,6 +1,6 @@
 {
   "name": "quant-terminal-app",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Quant Terminal para Windows, com extras de GEX, fluxo e footprint para WIN e WDO",
   "main": "main.cjs",
   "author": "Quant Terminal (uso pessoal)",

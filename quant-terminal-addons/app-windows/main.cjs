@@ -25,18 +25,27 @@ function copiarPasta(de, para, pular = () => false) {
     else fs.copyFileSync(a, b);
   }
 }
+function destinoDoExtra(f) {
+  return f.endsWith('.js') && !f.endsWith('.mjs') ? path.join(PASTA, 'custom', f) : path.join(PASTA, 'scripts', f);
+}
 function prepararPasta() {
   if (!fs.existsSync(path.join(PASTA, 'server.js'))) {
     if (!fs.existsSync(EMBUTIDO)) throw new Error('A copia do terminal que vem no programa nao foi encontrada.');
     copiarPasta(EMBUTIDO, PASTA);
   }
-  // scripts extras (gex-sync, win-sync...): copia os que ainda nao existem na pasta
+  // scripts extras (gex-sync, win-sync...): numa versao nova do programa, troca pelos que vem nele;
+  // senao, so copia os que faltam. Dados, graficos e listas nao sao tocados.
   if (fs.existsSync(ADDONS)) {
     fs.mkdirSync(path.join(PASTA, 'scripts'), { recursive: true });
+    const marca = path.join(PASTA, 'scripts', '.versao-programa');
+    let versaoAntes = '';
+    try { versaoAntes = fs.readFileSync(marca, 'utf8').trim(); } catch { /* primeira vez */ }
+    const nova = versaoAntes !== app.getVersion();
     for (const f of fs.readdirSync(ADDONS)) {
-      const destino = f.endsWith('.js') && !f.endsWith('.mjs') ? path.join(PASTA, 'custom', f) : path.join(PASTA, 'scripts', f);
-      if (!fs.existsSync(destino)) { fs.mkdirSync(path.dirname(destino), { recursive: true }); fs.copyFileSync(path.join(ADDONS, f), destino); }
+      const destino = destinoDoExtra(f);
+      if (nova || !fs.existsSync(destino)) { fs.mkdirSync(path.dirname(destino), { recursive: true }); fs.copyFileSync(path.join(ADDONS, f), destino); }
     }
+    fs.writeFileSync(marca, app.getVersion());
   }
   // desenhos extras (footprint, perfil de strikes, bolhas, posição...) no terminal
   const inst = path.join(PASTA, 'scripts', 'instalar-desenhos.mjs');
@@ -87,6 +96,37 @@ function rodarScript(titulo, script, args) {
   });
 }
 
+// Baixa a versao mais recente dos scripts extras (do repositorio no GitHub) e reinstala os desenhos
+const EXTRAS_URL = 'https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/';
+const EXTRAS = ['qt-desenhos.mjs', 'gex-sync.mjs', 'win-sync.mjs', 'mt5-sync.mjs', 'instalar-desenhos.mjs', 'criar-app.mjs', 'bubbles-volume.js', 'QT_Fluxo.mq5'];
+async function atualizarExtras() {
+  if (rodando) return dialog.showMessageBox(janela, { type: 'info', message: 'Ja tem uma atualizacao rodando. Espere ela terminar.' });
+  rodando = true;
+  const ok = [], falhou = [];
+  try {
+    for (const f of EXTRAS) {
+      try {
+        const r = await fetch(EXTRAS_URL + f, { signal: AbortSignal.timeout(30000) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const txt = await r.text();
+        if (txt.length < 50) throw new Error('arquivo vazio');
+        const destino = destinoDoExtra(f), tmp = destino + '.novo';
+        fs.mkdirSync(path.dirname(destino), { recursive: true });
+        fs.writeFileSync(tmp, txt); fs.renameSync(tmp, destino);
+        ok.push(f);
+      } catch (e) { falhou.push(`${f} (${e.message})`); }
+    }
+    const inst = path.join(PASTA, 'scripts', 'instalar-desenhos.mjs');
+    if (fs.existsSync(inst)) spawnSync(process.execPath, [inst], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 30000 });
+  } finally { rodando = false; }
+  await dialog.showMessageBox(janela, {
+    type: falhou.length ? 'warning' : 'info', title: 'Atualizar extras',
+    message: falhou.length ? 'Alguns extras nao foram atualizados.' : 'Extras atualizados.',
+    detail: `Atualizados: ${ok.join(', ') || 'nenhum'}${falhou.length ? '\nFalharam: ' + falhou.join(', ') : ''}\n\nDepois, rode "Atualizar niveis de GEX" e "Atualizar WIN e WDO" no menu Dados.`,
+  });
+  if (janela) janela.webContents.reloadIgnoringCache();
+}
+
 function montarMenu() {
   const modelo = [
     { label: 'Arquivo', submenu: [
@@ -101,6 +141,8 @@ function montarMenu() {
       { label: 'Atualizar WIN e WDO (B3, ultimos 5 pregoes)', click: () => rodarScript('Atualizando WIN e WDO', 'win-sync.mjs', ['5']) },
       { label: 'Atualizar niveis de GEX do dia', click: () => rodarScript('Atualizando o GEX', 'gex-sync.mjs', []) },
       { label: 'Atualizar GEX com o historico dos ultimos 5 dias', click: () => rodarScript('Atualizando o GEX e o historico', 'gex-sync.mjs', ['--historico', '5']) },
+      { type: 'separator' },
+      { label: 'Atualizar extras pela internet (scripts e desenhos)', click: () => atualizarExtras() },
     ] },
     { label: 'Exibir', submenu: [
       { role: 'zoomIn', label: 'Aumentar' }, { role: 'zoomOut', label: 'Diminuir' }, { role: 'resetZoom', label: 'Tamanho normal' },
