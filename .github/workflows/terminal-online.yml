@@ -1,0 +1,87 @@
+# Versão online do Quant Terminal (só gráfico e leitura do WIN e do WDO), publicada no GitHub Pages.
+# Durante o pregão, a cada 15 minutos: baixa os negócios da B3 (win-sync), os níveis de GEX (gex-sync, uma vez por
+# dia), monta o site e publica. Os dados da B3 têm ~15 min de atraso. Abre de qualquer lugar, sem o computador.
+name: Quant Terminal online
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 12-21 * * 1-5'   # 09:07 a 18:52 em Brasília, de 15 em 15 minutos
+    - cron: '33 11 * * 1-5'              # 08:33: níveis de GEX do dia antes da abertura
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: terminal-online
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Extras do terminal (scripts e site)
+        uses: actions/checkout@v4
+        with:
+          ref: claude/confident-planck-9arqa1
+          sparse-checkout: quant-terminal-addons
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Dados guardados (dias anteriores e historico de GEX)
+        uses: actions/cache@v4
+        with:
+          path: |
+            qt-dados/b3cache
+            qt-dados/gex-historico.json
+            qt-dados/gex
+          key: qt-dados-${{ github.run_id }}
+          restore-keys: qt-dados-
+
+      - name: Baixar o Quant Terminal e juntar os extras
+        run: |
+          curl -fsSL https://lewiswjackson.com/investing/kit/quant-terminal.tar.gz | tar -xz
+          cp quant-terminal-addons/*.mjs quant-terminal/scripts/
+          cp quant-terminal-addons/bubbles-volume.js quant-terminal/custom/
+          mkdir -p quant-terminal/data qt-dados/b3cache qt-dados/gex
+          cp -r qt-dados/b3cache quant-terminal/data/ 2>/dev/null || true
+          cp qt-dados/gex-historico.json quant-terminal/data/ 2>/dev/null || true
+          cp qt-dados/gex/*.js quant-terminal/custom/ 2>/dev/null || true
+
+      - name: Niveis de GEX (uma vez por dia)
+        working-directory: quant-terminal
+        run: |
+          hoje=$(TZ=America/Sao_Paulo date +%F)
+          feito=$(cat ../qt-dados/gex/dia.txt 2>/dev/null || true)
+          if [ "$feito" != "$hoje" ] || [ ! -f custom/gex-winreal.js ]; then
+            node scripts/gex-sync.mjs && echo "$hoje" > ../qt-dados/gex/dia.txt
+          else
+            echo "GEX de hoje ja calculado"; node scripts/instalar-desenhos.mjs
+          fi
+
+      - name: Velas do WIN e do WDO (B3)
+        working-directory: quant-terminal
+        run: node scripts/win-sync.mjs 5
+
+      - name: Guardar para a proxima vez
+        run: |
+          rm -rf qt-dados/b3cache && cp -r quant-terminal/data/b3cache qt-dados/
+          cp quant-terminal/data/gex-historico.json qt-dados/ 2>/dev/null || true
+          cp quant-terminal/custom/gex-*.js qt-dados/gex/ 2>/dev/null || true
+
+      - name: Montar o site
+        run: node quant-terminal-addons/online/montar-site.mjs quant-terminal site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
