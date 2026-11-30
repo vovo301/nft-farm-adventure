@@ -6,6 +6,7 @@ const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn, spawnSync } = require('node:child_process');
+const os = require('node:os');
 
 const PASTA = path.join(app.getPath('home'), 'quant-terminal');
 const EMBUTIDO = path.join(process.resourcesPath || __dirname, 'quant-terminal');
@@ -63,16 +64,57 @@ async function acharServidor() {
   }
   return 0;
 }
+// ---------- acesso pelo celular (mesma rede Wi-Fi) ----------
+const ARQ_CELULAR = () => path.join(PASTA, 'data', 'app-celular.json');
+function celularLigado() { try { return JSON.parse(fs.readFileSync(ARQ_CELULAR(), 'utf8')).ligado === true; } catch { return false; } }
+function salvarCelular(ligado) { fs.mkdirSync(path.dirname(ARQ_CELULAR()), { recursive: true }); fs.writeFileSync(ARQ_CELULAR(), JSON.stringify({ ligado })); }
+function enderecosRede() { // IPv4 da rede local (Wi-Fi/cabo), os de casa primeiro
+  const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
+  return ips.sort((a, b) => Number(!/^(192\.168|10\.)/.test(a)) - Number(!/^(192\.168|10\.)/.test(b)));
+}
+
 function ligarServidor() {
-  servidor = spawn(process.execPath, ['server.js'], {
-    cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, stdio: 'ignore',
+  // com o acesso pelo celular ligado, o terminal aceita conexoes da rede local (HOST=0.0.0.0);
+  // senao, so deste computador
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+  if (celularLigado()) env.HOST = '0.0.0.0'; else delete env.HOST;
+  const p = spawn(process.execPath, ['server.js'], { cwd: PASTA, env, windowsHide: true, stdio: 'ignore' });
+  servidor = p;
+  p.on('exit', () => { if (servidor === p) servidor = null; });
+}
+
+async function mostrarEnderecoCelular() {
+  const ips = enderecosRede();
+  const lista = ips.length ? ips.map((ip) => `http://${ip}:${porta}`).join('\n') : '(nao achei a rede deste computador)';
+  await dialog.showMessageBox(janela, {
+    type: 'info', title: 'Abrir no celular',
+    message: `No navegador do celular, digite:\n\n${lista}`,
+    detail: 'O celular precisa estar na MESMA rede Wi-Fi deste computador, e este programa aberto.\n'
+      + 'Se o Windows perguntar sobre o Firewall, clique em "Permitir acesso" (rede privada).\n'
+      + 'Use so na rede de casa: qualquer aparelho nessa rede consegue abrir o terminal.',
   });
-  servidor.on('exit', () => { servidor = null; });
+}
+
+async function alternarCelular(ligar) {
+  if (!servidor) { // o terminal foi ligado fora do programa (start.bat): nao da para mudar daqui
+    await dialog.showMessageBox(janela, { type: 'warning', title: 'Abrir no celular', message: 'O terminal foi ligado fora deste programa (start.bat ou navegador). Feche-o e abra pelo programa para usar o celular.' });
+    return montarMenu();
+  }
+  salvarCelular(ligar);
+  await desligarServidor();
+  await new Promise((ok) => setTimeout(ok, 2500));
+  porta = 0;
+  ligarServidor();
+  for (let k = 0; k < 60 && !porta; k++) { await new Promise((ok) => setTimeout(ok, 500)); porta = await acharServidor(); }
+  if (janela && porta) janela.loadURL(`http://localhost:${porta}`);
+  montarMenu();
+  if (ligar && porta) await mostrarEnderecoCelular();
 }
 async function desligarServidor() {
   if (!servidor || !porta) return;
   try { await fetch(`http://127.0.0.1:${porta}/api/shutdown`, { method: 'POST', headers: { 'x-qt': '1' }, signal: AbortSignal.timeout(2000) }); } catch { /* ja saiu */ }
-  setTimeout(() => { try { servidor && servidor.kill(); } catch { /* ok */ } }, 1500);
+  const s0 = servidor;
+  setTimeout(() => { try { s0 && s0.kill(); } catch { /* ok */ } }, 1500);
 }
 
 // ---------- menu "Dados": roda os scripts com o motor embutido ----------
@@ -143,6 +185,10 @@ function montarMenu() {
       { label: 'Atualizar GEX com o historico dos ultimos 5 dias', click: () => rodarScript('Atualizando o GEX e o historico', 'gex-sync.mjs', ['--historico', '5']) },
       { type: 'separator' },
       { label: 'Atualizar extras pela internet (scripts e desenhos)', click: () => atualizarExtras() },
+    ] },
+    { label: 'Celular', submenu: [
+      { label: 'Permitir abrir no celular (mesma rede Wi-Fi)', type: 'checkbox', checked: celularLigado(), click: (item) => alternarCelular(item.checked) },
+      { label: 'Mostrar o endereco para o celular', enabled: celularLigado(), click: () => mostrarEnderecoCelular() },
     ] },
     { label: 'Exibir', submenu: [
       { role: 'zoomIn', label: 'Aumentar' }, { role: 'zoomOut', label: 'Diminuir' }, { role: 'resetZoom', label: 'Tamanho normal' },
