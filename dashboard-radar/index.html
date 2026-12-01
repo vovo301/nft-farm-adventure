@@ -254,7 +254,8 @@
     body.mini > *:not(#termoCard):not(style):not(script) { display: none !important; }
     body.mini { background: var(--qt-bg, #1e222d) !important; color: var(--qt-texto, #d1d4dc); }
     html.mini { background: var(--qt-bg, #1e222d); scrollbar-width: none; }
-    body.mini { padding: 4px !important; margin: 0 !important; }
+    body.mini { padding: 0 2px !important; margin: 0 !important; }
+    body.mini #termoCard { box-shadow: none !important; }
     body.mini #termoCard, body.mini .termo { background: var(--qt-bg, #1e222d) !important; }
     body.mini #termoCard { margin: 0 !important; padding: 6px !important; border: 0; }
     body.mini .termos { grid-template-columns: 1fr; gap: 6px; }
