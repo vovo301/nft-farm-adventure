@@ -32,6 +32,8 @@ for (const f of fs.readdirSync(path.join(origem, 'custom'))) {
   lista.push({ file: f, id: `custom:${f.replace(/\.js$/, '')}`, mtime: agora, error: null });
 }
 fs.writeFileSync(path.join(custom, 'index.json'), JSON.stringify(lista));
+// footprint dos dias antigos (carregados no replay)
+if (fs.existsSync(path.join(origem, 'custom', 'fp'))) copiar(path.join(origem, 'custom', 'fp'), path.join(custom, 'fp'));
 
 // dados das velas
 const dados = path.join(saida, 'dados');
@@ -62,6 +64,7 @@ trocar(path.join(saida, 'js', 'app.js'), [
 const app = fs.readFileSync(path.join(saida, 'js', 'app.js'), 'utf8');
 if (app.includes('fetch("/custom/qt-vivo.json')) trocar(path.join(saida, 'js', 'app.js'), [['fetch("/custom/qt-vivo.json', 'fetch("custom/qt-vivo.json']]);
 trocar(path.join(saida, 'js', 'panels.js'), [['fetch(`/custom/', 'fetch(`custom/']]);
+{ const t = fs.readFileSync(path.join(saida, 'js', 'app.js'), 'utf8').split('fetch("/custom/fp/').join('fetch("custom/fp/'); fs.writeFileSync(path.join(saida, 'js', 'app.js'), t); }
 fs.copyFileSync(path.join(AQUI, 'online.js'), path.join(saida, 'online.js'));
 // sem os dados ao vivo do MT5 na versao online: arquivo vazio para a tela nao ficar procurando
 fs.writeFileSync(path.join(custom, 'qt-vivo.json'), JSON.stringify({ versao: 0, ativos: {} }));

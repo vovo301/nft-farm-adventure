@@ -1,4 +1,4 @@
-// versao: 8
+// versao: 9
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -37,10 +37,11 @@
 // no WDO mediana ~600, 90% ate ~3k, 97% ate ~5,5k.
 const ATIVOS_PADRAO = { WIN: 3500, WDO: 900 };
 let DADOS = null;
+let _fpVer = null, _ativos = null;
 async function carregar() {
   try {
     const r = await fetch(new URL('bigtrades.json', import.meta.url).href + '?t=' + Date.now(), { cache: 'no-store' });
-    if (r.ok) { DADOS = await r.json(); _cache.clear(); }
+    if (r.ok) { DADOS = await r.json(); _cache.clear(); _ativos = null; }
   } catch (e) { /* sem dados (ou rodando no servidor) */ }
 }
 const _cache = new Map();
@@ -51,13 +52,38 @@ const pct = (lista, p) => lista.length ? lista[Math.min(lista.length - 1, Math.f
 const fmt = (q) => q >= 10000 ? Math.round(q / 1000) + 'k' : q >= 1000 ? (q / 1000).toFixed(1).replace('.0', '') + 'k' : String(q);
 const diaDe = (t) => new Date((t - 10800) * 1000).toISOString().slice(0, 10); // dia em Brasilia
 
+// dias antigos (replay): o terminal carrega custom/fp/<ATIVO>-<dia>.json quando o grafico chega naquele dia
+function ativos() {
+  const F = globalThis.QT_FP, v = F ? F.versao : null;
+  if (_ativos && v === _fpVer) return _ativos;
+  _fpVer = v; _cache.clear();
+  _ativos = {};
+  for (const [nome, A] of Object.entries((DADOS && DADOS.ativos) || {})) {
+    const extra = (F && F.ativos[nome]) || {};
+    const dias = {};
+    for (const [d, x] of Object.entries(extra)) if (x.lista) dias[d] = { total: x.total, lista: x.lista, delta: x.delta, pavios: x.pavios };
+    _ativos[nome] = { ...A, dias: { ...dias, ...A.dias } };
+  }
+  return _ativos;
+}
+function pedir(bars) {
+  if (typeof window === 'undefined' || !bars.length || !DADOS) return;
+  const nome = bars[bars.length - 1].close > 20000 ? 'WIN' : 'WDO', A = ativos()[nome]; if (!A) return;
+  const ped = globalThis.QT_FP_PEDIR || (globalThis.QT_FP_PEDIR = new Set()), vistos = new Set();
+  for (let i = bars.length - 1; i >= 0 && vistos.size < 6; i--) { // o dia do grafico e os anteriores (para o automatico aprender)
+    const d = diaDe(bars[i].time); if (vistos.has(d)) continue; vistos.add(d);
+    if (!A.dias[d]) ped.add(nome + '|' + d);
+  }
+}
 // qual ativo tem os mesmos precos deste grafico (evita desenhar WIN em cima de outro grafico)
 function escolher(bars) {
   if (!DADOS || !bars.length) return null;
+  pedir(bars);
   let melhor = null, nota = 0;
-  for (const [nome, A] of Object.entries(DADOS.ativos || {})) {
+  for (const [nome, A] of Object.entries(ativos())) {
     let ok = 0, tot = 0;
-    for (const d of Object.keys(A.dias || {}).sort().slice(-2)) {
+    const doGrafico = [...new Set(bars.slice(-1500).map((b) => diaDe(b.time)))].filter((d) => A.dias[d]);
+    for (const d of (doGrafico.length ? doGrafico : Object.keys(A.dias || {}).sort()).slice(-2)) {
       const L = A.dias[d].lista;
       for (let i = 0; i < L.length && tot < 300; i += Math.max(1, Math.floor(L.length / 150))) {
         const b = barra(bars, L[i][0]); if (b < 0) continue;

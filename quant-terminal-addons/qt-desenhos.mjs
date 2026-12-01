@@ -175,6 +175,31 @@ function aplicarLegenda(b) {
   return b;
 }
 
+// Botao "Resetar" no canto do grafico: volta para o ultimo candle (no replay, o ultimo desenhado) e zoom normal
+const RESET_ANCORA = '    this.chart.subscribeCrosshairMove((p) => this.onCrosshair(p));\n';
+const RESET = `    { // gex-sync reset
+      const bt = document.createElement("button");
+      bt.textContent = "\u21BB Resetar"; bt.title = "Voltar para o ultimo candle e zoom normal";
+      bt.style.cssText = "position:absolute;right:78px;bottom:36px;z-index:6;padding:3px 9px;border:1px solid rgba(128,128,128,.45);border-radius:5px;background:rgba(30,34,45,.85);color:#d1d4dc;font-size:11px;cursor:pointer";
+      bt.addEventListener("mousedown", (e) => e.stopPropagation(), true);
+      bt.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const ts = this.chart.timeScale();
+        try { ts.resetTimeScale(); } catch { /* versao antiga */ }
+        ts.scrollToRealTime();
+        try { this.chart.priceScale("right").applyOptions({ autoScale: true }); } catch { /* ok */ }
+      });
+      const casa = this.chartEl.parentElement || this.chartEl;
+      if (getComputedStyle(casa).position === "static") casa.style.position = "relative";
+      casa.appendChild(bt);
+    }
+`;
+function aplicarReset(b) {
+  if (b.includes('// gex-sync reset')) return b;
+  if (!b.includes(RESET_ANCORA)) return null;
+  return b.replace(RESET_ANCORA, RESET + RESET_ANCORA);
+}
+
 // Ferramenta de posição comprada / vendida: entrada, stop e alvo ajustáveis separadamente, R:R livre (padrão 3:1).
 const CASO_POSICAO = `      case "long":
       case "short": { // gex-sync posicao
@@ -313,7 +338,28 @@ const VIVO_APP = `    // >>> gex-sync vivo
           }
         }
       } catch { /* sem dados ao vivo */ }
-      setTimeout(vivo, 3000);
+      // dias antigos pedidos pelos indicadores (replay): custom/fp/<ATIVO>-<dia>.json
+      const ped = globalThis.QT_FP_PEDIR;
+      if (ped && ped.size) {
+        const F = globalThis.QT_FP || (globalThis.QT_FP = { versao: 0, ativos: {}, falhou: {} });
+        if (!F.indice || Date.now() - F.indiceEm > 60000) { // dias que existem em custom/fp
+          try { const ri = await fetch("/custom/fp/index.json", { cache: "no-store" }); F.indice = ri.ok ? await ri.json() : {}; } catch { F.indice = {}; }
+          F.indiceEm = Date.now();
+        }
+        let novo = false;
+        for (const k of [...ped]) {
+          ped.delete(k); if (F.falhou[k]) continue;
+          const [nome, dia] = k.split("|");
+          if (!(F.indice[nome] || []).includes(dia)) continue;
+          try {
+            const r = await fetch("/custom/fp/" + nome + "-" + dia + ".json", { cache: "no-store" });
+            if (!r.ok) { F.falhou[k] = 1; continue; }
+            (F.ativos[nome] ||= {})[dia] = await r.json(); novo = true;
+          } catch { F.falhou[k] = 1; }
+        }
+        if (novo) { F.versao++; for (const p of this.panes) if (/^CSV:(WIN|WDO)/.test(p.cfg.symbol || "")) p.render(false); }
+      }
+      setTimeout(vivo, globalThis.QT_FP_PEDIR && globalThis.QT_FP_PEDIR.size ? 300 : 1500);
     };
     vivo();
     // <<< gex-sync vivo
@@ -352,6 +398,9 @@ export function instalarDesenhos(raiz) {
   const bl = aplicarLegenda(b);
   if (bl === null) return 'esta versao do terminal mudou (legenda); me avise no chat';
   b = bl;
+  const br = aplicarReset(b);
+  if (br === null) return 'esta versao do terminal mudou (botao resetar); me avise no chat';
+  b = br;
   const bp = aplicarPosicaoChart(b);
   if (bp === null) return 'esta versao do terminal mudou (posicao no grafico); me avise no chat';
   b = bp;

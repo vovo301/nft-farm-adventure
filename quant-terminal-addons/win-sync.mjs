@@ -199,12 +199,38 @@ function _placar(bars, p) { // placar de -100 a +100, so com velas ja fechadas
 
 const CONFERE = `
 // dados de hoje AO VIVO (mt5-sync -> custom/qt-vivo.json, que o terminal busca a cada 3 s) por cima do historico da B3
+// dias mais antigos (replay): o terminal carrega custom/fp/<ATIVO>-<dia>.json quando o grafico chega naquele dia
 let _vivoVer = null, _vivoBase = null;
+const _pedir = (bars) => {
+  if (typeof window === 'undefined' || !bars || !bars.length) return;
+  const nome = bars[bars.length - 1].close > 20000 ? 'WIN' : 'WDO';
+  const D0 = DADOS.ativos.find((A) => A.nome === nome), ini = D0 && D0.t.length ? D0.t[0] : Infinity;
+  const ped = globalThis.QT_FP_PEDIR || (globalThis.QT_FP_PEDIR = new Set()), vistos = new Set();
+  for (let i = bars.length - 1; i >= 0 && vistos.size < 3; i--) {
+    const d = new Date((bars[i].time - 10800) * 1000).toISOString().slice(0, 10);
+    if (vistos.has(d)) continue; vistos.add(d);
+    if (bars[i].time < ini && !(globalThis.QT_FP && globalThis.QT_FP.ativos[nome] && globalThis.QT_FP.ativos[nome][d])) ped.add(nome + '|' + d);
+  }
+};
+const _comAntigos = () => {
+  const F = globalThis.QT_FP;
+  if (!F || !F.ativos) return DADOS;
+  return { ativos: DADOS.ativos.map((A) => {
+    const extra = F.ativos[A.nome]; if (!extra) return A;
+    const pares = [];
+    for (const d of Object.values(extra)) for (let i = 0; i < d.t.length; i++) pares.push([d.t[i], d.hp[i]]);
+    for (let i = 0; i < A.t.length; i++) pares.push([A.t[i], A.hp[i]]);
+    pares.sort((x, y) => x[0] - y[0]);
+    const t = [], hp = []; for (const [a, b] of pares) if (!t.length || t[t.length - 1] !== a) { t.push(a); hp.push(b); }
+    return { ...A, t, hp };
+  }) };
+};
 const _base = () => {
-  const v = globalThis.QT_VIVO;
-  if (!v || !v.ativos) return DADOS;
-  if (v.versao === _vivoVer) return _vivoBase;
-  const ativos = DADOS.ativos.map((A) => {
+  const v = globalThis.QT_VIVO, F = globalThis.QT_FP, chave = (v && v.versao) + '|' + (F && F.versao);
+  if (chave === _vivoVer) return _vivoBase;
+  const B = _comAntigos();
+  if (!v || !v.ativos) { _vivoVer = chave; _vivoBase = B; return B; }
+  const ativos = B.ativos.map((A) => {
     const L = v.ativos[A.nome];
     if (!L || !L.t || !L.t.length) return A;
     let k = A.t.findIndex((t) => t >= L.t[0]); if (k < 0) k = A.t.length;
@@ -212,9 +238,10 @@ const _base = () => {
   });
   for (const [nome, L] of Object.entries(v.ativos)) // ativo que so existe ao vivo
     if (!ativos.some((A) => A.nome === nome) && L.t && L.t.length) ativos.push({ nome, tick: L.tick, gex: {}, gexHist: {}, t: L.t, hp: L.hp });
-  _vivoVer = v.versao; _vivoBase = { ativos }; return _vivoBase;
+  _vivoVer = chave; _vivoBase = { ativos }; return _vivoBase;
 };
 const _escolher = (bars) => { // qual ativo (WIN ou WDO) tem os mesmos precos deste grafico? (evita desenhar em cima do ^BVSP)
+  _pedir(bars);
   for (const D of _base().ativos) {
     const T = D.t; let ok = 0, tot = 0, j = 0;
     for (let i = Math.max(0, bars.length - 400); i < bars.length; i++) {
@@ -919,13 +946,41 @@ const hojeD = D(hoje.getUTCFullYear(), hoje.getUTCMonth(), hoje.getUTCDate());
 const dias = [];
 for (const d = new Date(hojeD); dias.length < DIAS && hojeD - d < 60 * 864e5; d.setUTCDate(d.getUTCDate() - 1)) if (util(d)) dias.push(new Date(d));
 dias.reverse();
+// WIN: velas desde o ultimo vencimento (a B3 so guarda os negocios dos ultimos ~21 pregoes; o que ja foi baixado
+// fica guardado no computador, entao com o tempo o grafico junta tudo desde o vencimento)
+function ultimoVencWin(ref) {
+  let v = null;
+  for (let k = 0; k < 14; k++) {
+    const y = ref.getUTCFullYear() - (ref.getUTCMonth() - k < 0 ? 1 : 0), m = ((ref.getUTCMonth() - k) % 12 + 12) % 12;
+    if (m % 2 === 1) { const x = vencIbov(y, m); if (x < ref) { v = x; break; } }
+  }
+  return v;
+}
+const diasDe = (ativo) => {
+  if (ativo === 'WDO') { // WDO: desde o primeiro dia do contrato vigente (sem misturar com o contrato que venceu)
+    const atual = contratoWdo(hojeD), lista = [];
+    for (const d = new Date(hojeD); hojeD - d < 45 * 864e5; d.setUTCDate(d.getUTCDate() - 1)) {
+      if (!util(d)) continue;
+      if (contratoWdo(d) !== atual) break;
+      lista.push(new Date(d));
+    }
+    return lista.reverse();
+  }
+  if (ativo !== 'WIN') return dias;
+  const v = ultimoVencWin(hojeD); if (!v) return dias;
+  const lista = [];
+  for (const d = new Date(v.getTime() + 864e5); d <= hojeD; d.setUTCDate(d.getUTCDate() + 1)) if (util(d)) lista.push(new Date(d));
+  return lista.length >= dias.length ? lista : dias;
+};
+const FP_DIAS = 3; // footprint, bolhas e perfil embutidos so nos ultimos 3 pregoes (os outros carregam no replay)
 
 const todos = {}, grandes = {};
 for (const ativo of LISTA) {
   const A = ATIVOS[ativo]; todos[ativo] = []; grandes[ativo] = {};
   console.log(`--- ${ativo} (${A.nome}) ---`);
-  for (const dia of dias) {
+  for (const dia of diasDe(ativo)) {
     const data = iso(dia), tk = A.contrato(dia), arqCache = path.join(CACHE, `${tk}-${data}.v4.json`);
+    const arqVazio = path.join(CACHE, `${tk}-${data}.vazio`);
     const arqOrdens = path.join(CACHE, `${tk}-${data}.ordens.json`);
     const fechado = data < iso(hojeD);
     if (fechado && fs.existsSync(arqCache) && fs.existsSync(arqOrdens)) {
@@ -933,9 +988,10 @@ for (const ativo of LISTA) {
       grandes[ativo][data] = JSON.parse(fs.readFileSync(arqOrdens, 'utf8'));
       todos[ativo].push(...ms); console.log(`${data} ${tk}: ${ms.length} minutos (guardados)`); continue;
     }
+    if (fechado && fs.existsSync(arqVazio)) continue; // a B3 ja nao tinha esse dia
     process.stdout.write(`${data} ${tk}: baixando os negocios da B3... `);
     const zip = await baixar(tk, data);
-    if (!zip) { console.log('sem negocios nesse dia'); continue; }
+    if (!zip) { console.log('sem negocios nesse dia'); if (fechado && !ZIPS) fs.writeFileSync(arqVazio, ''); continue; }
     const { minutos, negocios, ordens } = await minutosDoArquivo(zip, data, A.tick, A.lote, A.piso);
     grandes[ativo][data] = ordens;
     if (fechado) fs.writeFileSync(arqOrdens, JSON.stringify(ordens));
@@ -962,8 +1018,10 @@ const gexDe = (a) => { // niveis do gex-sync (custom/gex-winreal.js / gex-wdorea
 const histDe = (a) => { // data/gex-historico.json, gravado pelo gex-sync
   try { const h = JSON.parse(fs.readFileSync(path.join(DADOS, 'gex-historico.json'), 'utf8')); return Object.fromEntries(Object.entries(h).filter(([, v]) => v[a]).map(([k, v]) => [k, v[a]])); } catch { return {}; }
 };
+const diaBr = (t) => new Date((t - FUSO) * 1000).toISOString().slice(0, 10);
 const ferr = JSON.stringify({ ativos: LISTA.filter((a) => todos[a].length).map((a) => {
-  const c = todos[a].filter((m) => m.hp);
+  const ds = [...new Set(todos[a].map((m) => diaBr(m.t)))].sort().slice(-FP_DIAS);
+  const c = todos[a].filter((m) => m.hp && diaBr(m.t) >= ds[0]);
   return { nome: a, tick: ATIVOS[a].tick, gex: gexDe(a), gexHist: histDe(a), t: c.map((m) => m.t), hp: c.map((m) => m.hp) };
 }) });
 if (fs.existsSync(CUSTOM)) gerarIndicadores(win, topo, ferr);
@@ -993,7 +1051,24 @@ if (fs.existsSync(CUSTOM)) {
       grandes[a][d].delta = L.slice(1);
       grandes[a][d].pavios = (pavDia[d] || []).filter((x) => x[0] !== L[0][0]).sort((x, y) => x[0] - y[0]);
     }
-    bt.ativos[a] = { tick: ATIVOS[a].tick, piso: ATIVOS[a].piso, gexHist: histDe(a), dias: grandes[a] };
+    // um arquivo por dia em custom/fp/ (velas com volume por preco, ordens grandes, delta e pavios): o terminal so
+    // carrega quando voce olha aquele dia (replay); embutido no indicador ficam so os ultimos dias
+    const pastaFp = path.join(CUSTOM, 'fp'); fs.mkdirSync(pastaFp, { recursive: true });
+    const porDiaMin = {};
+    for (const m of todos[a]) if (m.hp) (porDiaMin[diaBr(m.t)] ||= []).push(m);
+    for (const [d, ms] of Object.entries(porDiaMin)) {
+      const arq = path.join(pastaFp, `${a}-${d}.json`);
+      if (d < iso(hojeD) && fs.existsSync(arq)) continue;
+      fs.writeFileSync(arq, JSON.stringify({ t: ms.map((m) => m.t), hp: ms.map((m) => m.hp), ...(grandes[a][d] || {}) }));
+    }
+    const ultimos = Object.keys(grandes[a]).sort().slice(-(FP_DIAS + 3)); // 3 a mais para o modo automatico aprender
+    bt.ativos[a] = { tick: ATIVOS[a].tick, piso: ATIVOS[a].piso, gexHist: histDe(a), dias: Object.fromEntries(ultimos.map((d) => [d, grandes[a][d]])) };
+  }
+  { // indice dos dias que existem em custom/fp
+    const pastaFp = path.join(CUSTOM, 'fp'), idx = {};
+    for (const f of fs.existsSync(pastaFp) ? fs.readdirSync(pastaFp) : []) { const m = /^(WIN|WDO)-(\d{4}-\d{2}-\d{2})\.json$/.exec(f); if (m) (idx[m[1]] ||= []).push(m[2]); }
+    for (const k of Object.keys(idx)) idx[k].sort();
+    fs.writeFileSync(path.join(pastaFp, 'index.json'), JSON.stringify(idx));
   }
   const tmp = path.join(CUSTOM, 'bigtrades.json.tmp');
   fs.writeFileSync(tmp, JSON.stringify(bt)); fs.renameSync(tmp, path.join(CUSTOM, 'bigtrades.json'));
