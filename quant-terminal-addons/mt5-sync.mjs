@@ -76,13 +76,17 @@ function compacto(a) {
 }
 
 // velas: dias anteriores (do CSV que o win-sync gravou) + hoje ao vivo
-const historico = {};
+// (o win-sync grava o historico da B3 tambem em <ATIVO>.b3.csv; quando ele muda, recarrega)
+const historico = {}, histMtime = {};
 function carregarHistorico(a) {
-  const arq = path.join(IMPORTS, `${a}.csv`);
+  const b3 = path.join(IMPORTS, `${a}.b3.csv`), arq = fs.existsSync(b3) ? b3 : path.join(IMPORTS, `${a}.csv`);
   let linhas = [];
-  try { linhas = fs.readFileSync(arq, 'utf8').trim().split('\n').slice(1); } catch { /* sem historico */ }
+  try { linhas = fs.readFileSync(arq, 'utf8').trim().split('\n').slice(1); histMtime[a] = fs.statSync(arq).mtimeMs; } catch { /* sem historico */ }
   historico[a] = linhas;
 }
+function historicoMudou(a) { try { return fs.statSync(path.join(IMPORTS, `${a}.b3.csv`)).mtimeMs !== histMtime[a]; } catch { return false; } }
+// aviso para o win-sync: ha dados ao vivo, nao sobrescrever o grafico de hoje
+const BATIMENTO = path.join(RAIZ, 'data', 'vivo-ativo.json');
 function gravarVelas(a, lista) {
   if (!lista.length) return;
   const ini = lista[0].m.t;
@@ -102,7 +106,8 @@ let ultimoAviso = 0;
 async function ciclo() {
   if (hojeStr() !== dia) { dia = hojeStr(); zerar(); for (const a of Object.keys(ATIVOS)) carregarHistorico(a); }
   let novos = 0;
-  for (const a of Object.keys(ATIVOS)) novos += ler(a);
+  for (const a of Object.keys(ATIVOS)) { novos += ler(a); if (historicoMudou(a)) { carregarHistorico(a); estado[a].mudou = true; } }
+  try { fs.writeFileSync(BATIMENTO, JSON.stringify({ em: Date.now(), pasta: PASTA })); } catch { /* ok */ }
   if (Object.values(estado).some((E) => E.mudou)) {
     const vivo = { versao: Date.now(), ativos: {} };
     for (const a of Object.keys(ATIVOS)) {

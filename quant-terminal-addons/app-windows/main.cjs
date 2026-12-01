@@ -140,7 +140,7 @@ function rodarScript(titulo, script, args) {
 
 // Baixa a versao mais recente dos scripts extras (do repositorio no GitHub) e reinstala os desenhos
 const EXTRAS_URL = 'https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/';
-const EXTRAS = ['qt-desenhos.mjs', 'gex-sync.mjs', 'win-sync.mjs', 'mt5-sync.mjs', 'instalar-desenhos.mjs', 'criar-app.mjs', 'bubbles-volume.js', 'big-trades.js', 'QT_Fluxo.mq5'];
+const EXTRAS = ['qt-desenhos.mjs', 'gex-sync.mjs', 'win-sync.mjs', 'mt5-sync.mjs', 'profit-ponte.ps1', 'instalar-desenhos.mjs', 'criar-app.mjs', 'bubbles-volume.js', 'big-trades.js', 'QT_Fluxo.mq5'];
 async function atualizarExtras() {
   if (rodando) return dialog.showMessageBox(janela, { type: 'info', message: 'Ja tem uma atualizacao rodando. Espere ela terminar.' });
   rodando = true;
@@ -183,6 +183,11 @@ function montarMenu() {
       { label: 'Atualizar WIN e WDO (B3, ultimos 5 pregoes)', click: () => rodarScript('Atualizando WIN e WDO', 'win-sync.mjs', ['5']) },
       { label: 'Atualizar sozinho durante o pregao (a cada 3 min)', type: 'checkbox', checked: autoLigado(), click: (item) => { salvarAuto(item.checked); if (item.checked) autoTick(); } },
       { label: 'Atualizar so o dia de hoje agora (rapido)', click: () => autoTick(true) },
+      { type: 'separator' },
+      { label: 'Tempo real pelo Profit (RTD, precisa do Excel)', type: 'checkbox', checked: profitLigado(), click: (item) => {
+        salvarProfit(item.checked);
+        if (item.checked) { if (!ligarProfit()) { item.checked = false; salvarProfit(false); } } else pararProfit();
+      } },
       { label: 'Atualizar niveis de GEX do dia', click: () => rodarScript('Atualizando o GEX', 'gex-sync.mjs', []) },
       { label: 'Atualizar GEX com o historico dos ultimos 5 dias', click: () => rodarScript('Atualizando o GEX e o historico', 'gex-sync.mjs', ['--historico', '5']) },
       { type: 'separator' },
@@ -232,6 +237,41 @@ function autoTick(forcar = false) {
   });
 }
 
+// ---------- tempo real pelo Profit (RTD) ----------
+// Liga o profit-ponte.ps1 (Excel + formulas RTD do Profit -> data\profit) e o mt5-sync (data\profit -> grafico).
+const ARQ_PROFIT = () => path.join(PASTA, 'data', 'app-profit.json');
+function profitLigado() { try { return JSON.parse(fs.readFileSync(ARQ_PROFIT(), 'utf8')).ligado === true; } catch { return false; } }
+function salvarProfit(ligado) { fs.mkdirSync(path.dirname(ARQ_PROFIT()), { recursive: true }); fs.writeFileSync(ARQ_PROFIT(), JSON.stringify({ ligado })); }
+let procPonte = null, procVivo = null, logPonte = '';
+function pararProfit() {
+  for (const p of [procPonte, procVivo]) { try { p && p.kill(); } catch { /* ja saiu */ } }
+  procPonte = null; procVivo = null;
+  try { fs.unlinkSync(path.join(PASTA, 'data', 'vivo-ativo.json')); } catch { /* ok */ }
+}
+function ligarProfit(avisar = true) {
+  pararProfit();
+  const ps1 = path.join(PASTA, 'scripts', 'profit-ponte.ps1'), sync = path.join(PASTA, 'scripts', 'mt5-sync.mjs');
+  if (!fs.existsSync(ps1) || !fs.existsSync(sync)) {
+    if (avisar) dialog.showMessageBox(janela, { type: 'warning', message: 'Faltam os scripts da ponte. Use antes: Dados > Atualizar extras pela internet.' });
+    return false;
+  }
+  logPonte = '';
+  procPonte = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1], { cwd: PASTA, windowsHide: true });
+  procPonte.stdout.on('data', (d) => { logPonte = (logPonte + d).slice(-4000); });
+  procPonte.stderr.on('data', (d) => { logPonte = (logPonte + d).slice(-4000); });
+  procPonte.on('close', (c) => {
+    procPonte = null;
+    if (procVivo) { try { procVivo.kill(); } catch { /* ok */ } procVivo = null; }
+    try { fs.unlinkSync(path.join(PASTA, 'data', 'vivo-ativo.json')); } catch { /* ok */ }
+    if (janela) janela.setTitle('Quant Terminal - tempo real do Profit desligado');
+    if (c && janela) dialog.showMessageBox(janela, { type: 'warning', title: 'Tempo real (Profit)', message: 'A ponte com o Profit parou.', detail: logPonte.trim().split(/\r?\n/).slice(-6).join('\n') });
+  });
+  procVivo = spawn(process.execPath, [sync, '--pasta', path.join(PASTA, 'data', 'profit'), '--fuso', '0'], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
+  procVivo.on('close', () => { procVivo = null; });
+  if (janela) janela.setTitle('Quant Terminal - TEMPO REAL pelo Profit (RTD)');
+  return true;
+}
+
 // ---------- inicio ----------
 async function iniciar() {
   try { prepararPasta(); } catch (e) { dialog.showErrorBox('Quant Terminal', `Nao consegui preparar a pasta ${PASTA}:\n${e.message}`); return app.exit(1); }
@@ -262,6 +302,7 @@ async function iniciar() {
   janela.on('closed', () => { janela = null; });
   janela.on('page-title-updated', (e) => e.preventDefault()); // o titulo mostra ate que horas os dados chegaram
   setTimeout(() => autoTick(), 8000);
+  if (profitLigado()) setTimeout(() => ligarProfit(false), 3000);
   setInterval(() => autoTick(), 3 * 60 * 1000);
 }
 
@@ -269,5 +310,5 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (janela) { if (janela.isMinimized()) janela.restore(); janela.focus(); } });
   app.whenReady().then(iniciar);
-  app.on('window-all-closed', async () => { await desligarServidor(); app.quit(); });
+  app.on('window-all-closed', async () => { pararProfit(); await desligarServidor(); app.quit(); });
 }

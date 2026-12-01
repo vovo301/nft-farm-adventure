@@ -26,6 +26,8 @@ const IMPORTS = path.join(DADOS, 'imports');
 // --rapido: so atualiza o dia de hoje (velas, footprint ao vivo e ordens grandes), sem refazer os indicadores;
 // o programa do Windows usa isso para atualizar sozinho durante o pregao, sem recarregar a tela
 const RAPIDO = process.argv.includes('--rapido');
+// ponte ao vivo ligada (profit-ponte / mt5-sync gravam data/vivo-ativo.json a cada 2 s)?
+const AO_VIVO = (() => { try { return Date.now() - JSON.parse(fs.readFileSync(path.join(process.env.WIN_ROOT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), 'data', 'vivo-ativo.json'), 'utf8')).em < 30000; } catch { return false; } })();
 const DIAS = Math.max(1, Math.min(30, parseInt(process.argv[2] || '5', 10) || 5));
 const FUSO = 3 * 3600;      // horário de Brasília = UTC-3
 const LOTE_GRANDE = 100;    // contratos num único negócio (WIN)
@@ -1002,7 +1004,10 @@ for (const ativo of LISTA) {
   const ms = todos[ativo];
   if (!ms.length) { console.log(`Nao encontrei negocios do ${ativo}.`); continue; }
   const csv = ['time,open,high,low,close,volume', ...ms.map((v) => `${new Date(v.t * 1000).toISOString().replace('.000Z', 'Z')},${v.o},${v.h},${v.l},${v.c},${v.v}`)].join('\n') + '\n';
-  fs.writeFileSync(path.join(IMPORTS, `${ativo}.csv`), csv);
+  // historico da B3 tambem em <ATIVO>.b3.csv (a ponte ao vivo usa como base); com a ponte ligada (Profit/MT5),
+  // o grafico de hoje e dela, entao nao sobrescreve o <ATIVO>.csv
+  fs.writeFileSync(path.join(IMPORTS, `${ativo}.b3.csv.tmp`), csv); fs.renameSync(path.join(IMPORTS, `${ativo}.b3.csv.tmp`), path.join(IMPORTS, `${ativo}.b3.csv`));
+  if (!AO_VIVO) { fs.writeFileSync(path.join(IMPORTS, `${ativo}.csv.tmp`), csv); fs.renameSync(path.join(IMPORTS, `${ativo}.csv.tmp`), path.join(IMPORTS, `${ativo}.csv`)); }
 }
 if (!LISTA.some((a) => todos[a].length)) { console.log('Nao encontrei negocios. Tente de novo mais tarde.'); process.exit(1); }
 
@@ -1027,7 +1032,7 @@ const ferr = JSON.stringify({ ativos: LISTA.filter((a) => todos[a].length).map((
 if (fs.existsSync(CUSTOM) && !RAPIDO) gerarIndicadores(win, topo, ferr);
 // hoje "ao vivo" (custom/qt-vivo.json): o terminal busca a cada poucos segundos e redesenha footprint, bolhas,
 // perfil e CVD sem recarregar a pagina
-if (fs.existsSync(CUSTOM)) {
+if (fs.existsSync(CUSTOM) && !AO_VIVO) {
   const vivo = { versao: Date.now(), fonte: 'win-sync', ativos: {} };
   for (const a of LISTA) {
     const hj = todos[a].filter((m) => m.hp && diaBr(m.t) === iso(hojeD));

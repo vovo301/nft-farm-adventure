@@ -36,6 +36,7 @@ jobs:
           Copy-Item ../*.mjs addons/
           Copy-Item ../bubbles-volume.js addons/
           Copy-Item ../big-trades.js addons/
+          Copy-Item ../profit-ponte.ps1 addons/
           Copy-Item ../QT_Fluxo.mq5 addons/
           Get-ChildItem addons | Select-Object Name, Length
 
