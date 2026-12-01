@@ -85,6 +85,16 @@ function carregarHistorico(a) {
   historico[a] = linhas;
 }
 function historicoMudou(a) { try { return fs.statSync(path.join(IMPORTS, `${a}.b3.csv`)).mtimeMs !== histMtime[a]; } catch { return false; } }
+// footprint de hoje da B3 (o win-sync grava custom/fp/<ATIVO>-<dia>.json): cobre os minutos antes da ponte ligar
+const fpMtime = {}, fpHoje = {};
+function lerFpHoje(a) {
+  const d = hojeStr(), arq = path.join(RAIZ, 'custom', 'fp', `${a}-${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}.json`);
+  let mt = null; try { mt = fs.statSync(arq).mtimeMs; } catch { fpHoje[a] = null; return false; }
+  if (mt === fpMtime[a]) return false;
+  fpMtime[a] = mt;
+  try { const j = JSON.parse(fs.readFileSync(arq, 'utf8')); fpHoje[a] = { t: j.t || [], hp: j.hp || [] }; } catch { fpHoje[a] = null; }
+  return true;
+}
 // aviso para o win-sync: ha dados ao vivo, nao sobrescrever o grafico de hoje
 const BATIMENTO = path.join(RAIZ, 'data', 'vivo-ativo.json');
 function gravarVelas(a, lista) {
@@ -106,13 +116,22 @@ let ultimoAviso = 0;
 async function ciclo() {
   if (hojeStr() !== dia) { dia = hojeStr(); zerar(); for (const a of Object.keys(ATIVOS)) carregarHistorico(a); }
   let novos = 0;
-  for (const a of Object.keys(ATIVOS)) { novos += ler(a); if (historicoMudou(a)) { carregarHistorico(a); estado[a].mudou = true; } }
+  for (const a of Object.keys(ATIVOS)) {
+    novos += ler(a);
+    if (historicoMudou(a)) { carregarHistorico(a); estado[a].mudou = true; }
+    if (lerFpHoje(a)) estado[a].mudou = true;
+  }
   try { fs.writeFileSync(BATIMENTO, JSON.stringify({ em: Date.now(), pasta: PASTA })); } catch { /* ok */ }
   if (Object.values(estado).some((E) => E.mudou)) {
     const vivo = { versao: Date.now(), ativos: {} };
     for (const a of Object.keys(ATIVOS)) {
       const lista = compacto(a);
-      vivo.ativos[a] = { tick: ATIVOS[a].tick, t: lista.map((x) => x.m.t), hp: lista.map((x) => x.hp) };
+      // minutos de hoje antes da ponte: footprint da B3; dali em diante: a ponte
+      const ini = lista.length ? lista[0].m.t : Infinity, B = fpHoje[a] || { t: [], hp: [] };
+      const t = [], hp = [];
+      for (let i = 0; i < B.t.length; i++) if (B.t[i] < ini) { t.push(B.t[i]); hp.push(B.hp[i]); }
+      for (const x of lista) { t.push(x.m.t); hp.push(x.hp); }
+      vivo.ativos[a] = { tick: ATIVOS[a].tick, t, hp };
       if (estado[a].mudou) gravarVelas(a, lista);
       estado[a].mudou = false;
     }

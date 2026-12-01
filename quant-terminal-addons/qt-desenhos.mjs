@@ -339,7 +339,25 @@ const VIVO_APP = `    // >>> gex-sync vivo
       } catch { /* ok */ }
     };
     globalThis.QT_REDESENHAR = redesenhar;
+    // qualquer redesenho do terminal (candle novo, indicador, dados ao vivo) mantem o zoom do eixo de preco ajustado a mao
+    const protegerZoom = () => {
+    const proto = this.panes[0] && Object.getPrototypeOf(this.panes[0]);
+    if (proto && !proto.__qtZoom) {
+      proto.__qtZoom = true;
+      for (const nome of ["render", "renderIndicators"]) {
+        const orig = proto[nome];
+        proto[nome] = function (...a) {
+          let ps = null, pr = null;
+          try { ps = this.chart.priceScale("right"); if (ps.options().autoScale === false) pr = ps.getVisibleRange(); } catch { /* ok */ }
+          const out = orig.apply(this, a);
+          if (pr && !a[0]) { try { ps.applyOptions({ autoScale: false }); ps.setVisibleRange(pr); } catch { /* ok */ } }
+          return out;
+        };
+      }
+    }
+    };
     const vivo = async () => { // dados ao vivo do MT5 (mt5-sync): redesenha o WIN e o WDO quando mudam
+      protegerZoom();
       try {
         const r = await fetch("/custom/qt-vivo.json?t=" + Date.now(), { cache: "no-store" });
         if (r.ok) {
