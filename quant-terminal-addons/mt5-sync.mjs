@@ -15,7 +15,8 @@ const RAIZ = process.env.WIN_ROOT || path.join(path.dirname(fileURLToPath(import
 const arg = (nome, padrao) => { const k = process.argv.indexOf(nome); return k > 0 && process.argv[k + 1] ? process.argv[k + 1] : padrao; };
 const PASTA = arg('--pasta', path.join(process.env.APPDATA || '', 'MetaQuotes', 'Terminal', 'Common', 'Files'));
 const FUSO_MS = -Number(arg('--fuso', '-3')) * 3600 * 1000; // soma ao horário do servidor para virar UTC
-const ATIVOS = { WIN: { tick: 5 }, WDO: { tick: 0.5 }, BIT: { tick: 20 } };
+// maxLote: um lote maior que isso de uma vez e defeito de leitura (ex.: o volume do dia inteiro numa linha so)
+const ATIVOS = { WIN: { tick: 5, maxLote: 50000 }, WDO: { tick: 0.5, maxLote: 20000 }, BIT: { tick: 20, maxLote: 2000 } };
 const IMPORTS = path.join(RAIZ, 'data', 'imports');
 const VIVO = path.join(RAIZ, 'custom', 'qt-vivo.json');
 
@@ -51,6 +52,10 @@ function ler(a) {
     const c = l.split(';'); if (c.length < 4) continue;
     const ms = Number(c[0]) + FUSO_MS, preco = Number(c[1]), qtd = Number(c[2]), lado = Number(c[3]);
     if (!(preco > 0) || !(qtd > 0)) continue;
+    // filtro de defeitos: lote absurdo, ou preco mais de 1,5% longe do ultimo (so aceita se repetir 3 vezes seguidas)
+    if (qtd > ATIVOS[a].maxLote) continue;
+    if (E.ultPreco && Math.abs(preco / E.ultPreco - 1) > 0.015) { E.saltos = (E.saltos || 0) + 1; if (E.saltos < 3) continue; }
+    E.saltos = 0; E.ultPreco = preco;
     const t = Math.floor(ms / 60000) * 60;
     let m = E.min.get(t);
     if (!m) E.min.set(t, (m = { t, o: preco, h: preco, l: preco, c: preco, v: 0, pv: new Map() }));

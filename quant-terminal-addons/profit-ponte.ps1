@@ -118,7 +118,8 @@ $falhas = 0
 # status para conferir (o programa mostra no titulo; tambem em data\profit\status.txt)
 $arqStatus = Join-Path $pasta 'status.txt'
 $gravados = @{ WIN = 0; WDO = 0; BIT = 0 }; $leitura = @{}; $ultimoStatus = [DateTime]::MinValue
-$quedas = @{ WIN = 0; WDO = 0; BIT = 0 } # "Quantidade" que cai = e a do ultimo negocio, nao o total do dia
+$quedas = @{ WIN = 0; WDO = 0; BIT = 0 }
+$saltos = @{ WIN = 0; WDO = 0; BIT = 0 } # saltos de preco suspeitos seguidos # "Quantidade" que cai = e a do ultimo negocio, nao o total do dia
 while ($true) {
   $dia = [DateTime]::UtcNow.AddHours(-3).ToString('yyyyMMdd')
   foreach ($f in $fontes) {
@@ -145,12 +146,22 @@ while ($true) {
       $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; neg = $neg; ult = $ult; dia = $dia }
       continue
     }
-    if ($qtt -lt $e.qtt) { $quedas[$a]++ }
+    # leitura com defeito (o Excel recalculando, celula vazia por um instante): descarta sem mexer no estado
+    if ($quedas[$a] -lt 3 -and $qtt -lt $e.qtt) { $quedas[$a]++; continue }   # total do dia nao diminui
+    if ([Math]::Abs($ult / $e.ult - 1) -gt 0.015) {                           # salto de mais de 1,5% em 1/4 de segundo
+      $saltos[$a]++
+      if ($saltos[$a] -lt 3) { continue }                                       # so aceita se repetir 3 leituras seguidas
+    }
+    $saltos[$a] = 0
     $dc = [Math]::Max(0, $agc - $e.agc); $dv = [Math]::Max(0, $agv - $e.agv); $dn = [Math]::Max(0, $neg - $e.neg)
     if ($quedas[$a] -lt 3) { $dq = [Math]::Max(0, [Math]::Round($qtt - $e.qtt)) }          # Quantidade = total do dia
     elseif (($dc + $dv) -gt 0) { $dq = [Math]::Round($dc + $dv) }                          # agressao acumulada
     elseif ($dn -gt 0) { $dq = [Math]::Round($dn * [Math]::Max(1, $qtt)) }                  # negocios x quantidade do ultimo
     else { $dq = 0 }
+    if ($quedas[$a] -lt 3 -and $qtt -gt 20000 -and $dq -gt 0.05 * $qtt) {      # 5% do volume do dia em 1/4 de segundo: defeito
+      $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; neg = $neg; ult = $ult; dia = $dia }
+      continue
+    }
     if ($dq -gt 0) {
       if (($dc + $dv) -gt 0) { $qc = [Math]::Round($dq * $dc / ($dc + $dv)); $qv = $dq - $qc }
       elseif ($ult -gt $e.ult) { $qc = $dq; $qv = 0 }
