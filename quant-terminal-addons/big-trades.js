@@ -1,4 +1,4 @@
-// versao: 7
+// versao: 8
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -13,7 +13,7 @@
 // Em gamma negativo o WIN teve corte maior (~940) que em gamma positivo (~740), mais por volume que por regime.
 //
 // PADRAO: bolhas so das MAIORES ordens, ~15 a 20 por dia em cada ativo (WIN: as 0,002% maiores, ~3.000 a 4.000
-// contratos; WDO: as 0,01% maiores, ~3.500 contratos), 1 por vela, sem setas e sem filtros.
+// contratos; WDO: as 0,2% maiores, ~900 contratos), 1 por vela, sem setas e sem filtros.
 // LEITURA "NIVEIS GEX + FLUXO" (opcional): quando o preco TOCA um nivel GEX do dia (Call Wall,
 // Put Wall, Flip, maior strike) vindo de longe (3x o range normal de 1 min), o indicador olha o fluxo nessa vela:
 //  - SEM ordem grande empurrando o nivel -> seta de REJEICAO (COMPRA no nivel vindo de cima, VENDE vindo de baixo)
@@ -35,7 +35,7 @@
 // volume agredido nos pavios das sessoes anteriores. Opcional: esperar N velas sem o preco passar do pavio.
 // Estudo (24 a 30/11): volume agredido no pavio por vela no WIN mediana ~3,5k, 90% ate ~15k, 97% ate ~25k;
 // no WDO mediana ~600, 90% ate ~3k, 97% ate ~5,5k.
-const ATIVOS_PADRAO = { WIN: 3500, WDO: 3500 };
+const ATIVOS_PADRAO = { WIN: 3500, WDO: 900 };
 let DADOS = null;
 async function carregar() {
   try {
@@ -195,7 +195,7 @@ export default {
   inputs: [
     { key: 'modo', label: 'Tamanho minimo', type: 'select', default: 'Automatico (aprende com o grafico)', options: ['Automatico (aprende com o grafico)', 'Manual'] },
     { key: 'pctWIN', label: 'Automatico WIN: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.998, min: 95, max: 99.9999, step: 0.001 },
-    { key: 'pctWDO', label: 'Automatico WDO: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.99, min: 95, max: 99.9999, step: 0.001 },
+    { key: 'pctWDO', label: 'Automatico WDO: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.8, min: 95, max: 99.9999, step: 0.001 },
     { key: 'porvela', label: 'Bolhas grandes por vela (maximo, as maiores)', type: 'int', default: 1, min: 1, max: 10 },
     { key: 'sessoes', label: 'Automatico: aprender com as ultimas N sessoes', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
