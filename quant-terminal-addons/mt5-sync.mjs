@@ -75,6 +75,17 @@ function compacto(a) {
   });
 }
 
+// No Windows, trocar um arquivo que o terminal esta lendo naquele instante da erro (EPERM/EBUSY): tenta de novo
+// algumas vezes e, se nao der, pula esta vez (nunca derruba o programa)
+const espera = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function gravarSeguro(arq, conteudo) {
+  const tmp = arq + '.tmp';
+  for (let k = 0; k < 5; k++) {
+    try { fs.writeFileSync(tmp, conteudo); fs.renameSync(tmp, arq); return true; }
+    catch (e) { espera(40 + 40 * k); }
+  }
+  try { fs.writeFileSync(arq, conteudo); return true; } catch { return false; }
+}
 // velas: dias anteriores (do CSV que o win-sync gravou) + hoje ao vivo
 // (o win-sync grava o historico da B3 tambem em <ATIVO>.b3.csv; quando ele muda, recarrega)
 const historico = {}, histMtime = {};
@@ -102,10 +113,8 @@ function gravarVelas(a, lista) {
   const ini = lista[0].m.t;
   const antes = historico[a].filter((l) => Date.parse(l.slice(0, 20)) / 1000 < ini);
   const hoje = lista.map(({ m }) => `${new Date(m.t * 1000).toISOString().replace('.000Z', 'Z')},${m.o},${m.h},${m.l},${m.c},${m.v}`);
-  const tmp = path.join(IMPORTS, `${a}.csv.tmp`);
   fs.mkdirSync(IMPORTS, { recursive: true });
-  fs.writeFileSync(tmp, ['time,open,high,low,close,volume', ...antes, ...hoje].join('\n') + '\n');
-  fs.renameSync(tmp, path.join(IMPORTS, `${a}.csv`));
+  return gravarSeguro(path.join(IMPORTS, `${a}.csv`), ['time,open,high,low,close,volume', ...antes, ...hoje].join('\n') + '\n');
 }
 
 for (const a of Object.keys(ATIVOS)) carregarHistorico(a);
@@ -113,7 +122,7 @@ console.log(`Lendo os negocios do MT5 em ${PASTA}`);
 console.log('Deixe esta janela aberta durante o pregao. No terminal: abra CSV:WIN ou CSV:WDO (o grafico atualiza sozinho).');
 
 let ultimoAviso = 0;
-async function ciclo() {
+async function cicloCorpo() {
   if (hojeStr() !== dia) { dia = hojeStr(); zerar(); for (const a of Object.keys(ATIVOS)) carregarHistorico(a); }
   let novos = 0;
   for (const a of Object.keys(ATIVOS)) {
@@ -136,16 +145,21 @@ async function ciclo() {
       vivo.ativos[a] = { tick: ATIVOS[a].tick, t, hp };
       // ultimos candles (o terminal atualiza o candle atual direto daqui, a cada meio segundo)
       vivo.velas[a] = lista.slice(-3).map(({ m }) => ({ time: m.t, open: m.o, high: m.h, low: m.l, close: m.c, volume: m.v }));
-      if (estado[a].mudou && gravarCsv) { gravarVelas(a, lista); estado[a].mudou = false; }
+      if (estado[a].mudou && gravarCsv && gravarVelas(a, lista) !== false) estado[a].mudou = false;
     }
-    const tmp = VIVO + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(vivo)); fs.renameSync(tmp, VIVO);
+    gravarSeguro(VIVO, JSON.stringify(vivo));
   }
   if (Date.now() - ultimoAviso > 60000) {
     ultimoAviso = Date.now();
     const r = Object.keys(ATIVOS).map((a) => { const ms = [...estado[a].min.values()]; const u = ms.at(-1); return u ? `${a} ${u.c} (${ms.length} min)` : `${a} sem negocios ainda`; });
     console.log(`${new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(11, 19)} ${r.join(' | ')}`);
   }
+}
+// o ciclo nunca para: qualquer erro e anotado e o proximo ciclo roda normalmente
+async function ciclo() {
+  try { await cicloCorpo(); } catch (e) { console.log('aviso: ' + (e && e.message)); }
   setTimeout(ciclo, 500);
 }
+process.on('uncaughtException', (e) => console.log('aviso: ' + (e && e.message)));
+process.on('unhandledRejection', (e) => console.log('aviso: ' + (e && e.message)));
 ciclo();

@@ -281,8 +281,15 @@ function ligarProfit(avisar = true) {
     if (janela) janela.setTitle('Quant Terminal - tempo real do Profit desligado');
     if (c && janela) dialog.showMessageBox(janela, { type: 'warning', title: 'Tempo real (Profit)', message: 'A ponte com o Profit parou.', detail: logPonte.trim().split(/\r?\n/).slice(-6).join('\n') });
   });
-  procVivo = spawn(process.execPath, [sync, '--pasta', path.join(PASTA, 'data', 'profit'), '--fuso', '0'], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
-  procVivo.on('close', () => { procVivo = null; });
+  // leitor ao vivo (data\profit -> grafico); se cair, volta sozinho enquanto a ponte estiver ligada
+  const ligarVivo = () => {
+    procVivo = spawn(process.execPath, [sync, '--pasta', path.join(PASTA, 'data', 'profit'), '--fuso', '0'], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
+    procVivo.stdout.on('data', () => { /* consome a saida */ });
+    procVivo.stderr.on('data', () => { /* consome a saida */ });
+    const este = procVivo;
+    procVivo.on('close', () => { if (procVivo === este) { procVivo = null; if (procPonte) setTimeout(() => { if (procPonte && !procVivo) ligarVivo(); }, 1500); } });
+  };
+  ligarVivo();
   if (janela) janela.setTitle('Quant Terminal - TEMPO REAL pelo Profit (RTD): abrindo o Excel...');
   clearInterval(timerStatus); timerStatus = setInterval(mostrarStatusProfit, 3000);
   return true;
