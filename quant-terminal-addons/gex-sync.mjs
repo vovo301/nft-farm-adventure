@@ -398,6 +398,7 @@ function indicador(alvo, a, dataArq, extra) {
 ${nota}export default {
   name: ${JSON.stringify(nome80(alvo.nome.replace(alvo.curto, alvo.curto + ' niveis') + ' (' + alvo.curto + ')', alvo.curto + ' niveis (' + alvo.curto + ')'))},
   overlay: true,
+  noAutoscale: true, // as linhas de GEX nao espremem os candles (a escala segue o preco)
   inputs: [
     { key: 'nomes', label: 'Nomes nos niveis', type: 'select', default: 'Principais', options: ['Principais', 'Todos', 'Nenhum'] },
   ],
@@ -435,6 +436,7 @@ const bi = (v) => { const a = Math.abs(v), s = v < 0 ? '-' : '+'; return a >= 1e
 export default {
   name: ${JSON.stringify(nome80(alvo.nome.replace(alvo.curto, alvo.curto + ' perfil de strikes') + ' (' + alvo.curto + ' strikes)', alvo.curto + ' perfil de strikes (' + alvo.curto + ' strikes)'))},
   overlay: true,
+  noAutoscale: true, // as linhas de GEX nao espremem os candles (a escala segue o preco)
   inputs: [
     { key: 'width', label: 'Largura maxima (% do grafico)', type: 'int', default: 25, min: 5, max: 60 },
     { key: 'faixa', label: 'Strikes ate (% do preco)', type: 'float', default: ${FAIXA_PADRAO}, min: 1, max: 12 },

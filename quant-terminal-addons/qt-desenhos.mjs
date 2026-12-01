@@ -195,6 +195,8 @@ const RESET = `    { // gex-sync reset
     }
 `;
 function aplicarReset(b) {
+  // ao abrir: 100 candles na tela (eram 160, ficava espremido)
+  b = b.replace('from: Math.max(0, this.shown.length - 160),', 'from: Math.max(0, this.shown.length - 100), // gex-sync zoom inicial');
   if (b.includes('// gex-sync reset')) return b;
   if (!b.includes(RESET_ANCORA)) return null;
   return b.replace(RESET_ANCORA, RESET + RESET_ANCORA);
@@ -491,6 +493,16 @@ export function instalarDesenhos(raiz) {
   const t = t0 === null ? null : aplicarApp(t0);
   if (t0 !== null && t === null) return 'esta versao do terminal mudou (salvar posicao); me avise no chat';
   if (t !== t0) fs.writeFileSync(ap, t);
+  // linhas de GEX que ja estao no computador: nao entram na escala de preco (nao espremem os candles)
+  try {
+    const cd = path.join(raiz, 'custom');
+    for (const f of fs.existsSync(cd) ? fs.readdirSync(cd) : []) {
+      if (!/^gex-.*\.js$/.test(f)) continue;
+      const arq = path.join(cd, f), txt = fs.readFileSync(arq, 'utf8');
+      if (txt.includes('noAutoscale') || !txt.includes('\n  overlay: true,\n')) continue;
+      fs.writeFileSync(arq, txt.replace('\n  overlay: true,\n', '\n  overlay: true,\n  noAutoscale: true, // as linhas de GEX nao espremem os candles\n'));
+    }
+  } catch { /* ok */ }
   // semaforo de direcao no topo do painel da direita (antes de Watchlist / Alerts / Calendar / News)
   const ix = path.join(raiz, 'public', 'index.html');
   const h0 = fs.existsSync(ix) ? fs.readFileSync(ix, 'utf8') : null;
