@@ -256,7 +256,15 @@
     body.mini #termoCard { margin: 0 !important; padding: 6px !important; border: 0; }
     body.mini .termos { grid-template-columns: 1fr; gap: 6px; }
     body.mini .cena { display: none; }
-    body.mini .termo .txt { font-size: .7rem; }
+    body.mini #termoCard > .row { display: none; }
+    body.mini .termo { padding: 5px 7px; }
+    body.mini .termo .cab { font-size: .82rem; gap: 5px; }
+    body.mini .termo .cab .band { font-size: 1rem; }
+    body.mini .termo .sinal { font-size: .74rem; padding: 1px 6px; }
+    body.mini .termo .barra { height: 6px; margin: 5px 0 1px; }
+    body.mini .termo .txt { font-size: .64rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    body.mini .termo .fat { gap: 3px; margin-top: 4px; }
+    body.mini .termo .fat span { font-size: .6rem; padding: 0 4px; }
     #miniChave { display: none; margin-top: 6px; font-size: .72rem; }
     body.mini #miniChave.falta { display: flex; gap: 4px; }
   </style>
