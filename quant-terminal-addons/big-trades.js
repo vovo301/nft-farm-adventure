@@ -1,4 +1,4 @@
-// versao: 3
+// versao: 4
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -12,6 +12,10 @@
 // Estudo (nov/2026, B3): WIN ~900 mil ordens/dia, p99,9 ~650 a 1000 contratos; WDO ~150 mil/dia, p99,9 ~1100.
 // Em gamma negativo o WIN teve corte maior (~940) que em gamma positivo (~740), mais por volume que por regime.
 //
+// LEITURA "SEM RECOMPENSA" (padrao): so fica a ordem grande em que o preco NAO deslocou a favor de quem agrediu:
+// nas N velas seguintes o preco nao passou mais que a folga alem do preco da ordem e a vela N fechou de volta
+// (vendedor batendo no fundo e o preco nao cai = absorvido/preso; comprador batendo no topo e o preco nao sobe).
+// A bolha aparece depois que as N velas fecham.
 // PRESOS NO PAVIO (bolha com anel amarelo): quem agrediu no pavio e ficou preso. Pavio de baixo = vendedores
 // que venderam a mercado no fundo da vela e o preco voltou (bolha magenta); pavio de cima = compradores que
 // compraram o topo e o preco voltou (bolha ciano). A bolha fica no PRECO do pavio onde esse lado mais agrediu
@@ -135,6 +139,9 @@ export default {
     { key: 'sessoes', label: 'Automatico: aprender com as ultimas N sessoes', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
     { key: 'minWDO', label: 'Manual: minimo de contratos no WDO', type: 'int', default: ATIVOS_PADRAO.WDO, min: 1 },
+    { key: 'leitura', label: 'Leitura', type: 'select', default: 'So agressao sem recompensa (preco nao deslocou)', options: ['So agressao sem recompensa (preco nao deslocou)', 'Todas as ordens grandes'] },
+    { key: 'velas', label: 'Sem recompensa: velas seguintes para conferir', type: 'int', default: 3, min: 1, max: 30 },
+    { key: 'folga', label: 'Sem recompensa: deslocamento maximo a favor (ticks)', type: 'int', default: 4, min: 0, max: 200 },
     { key: 'lado', label: 'Mostrar', type: 'select', default: 'Compradores e vendedores', options: ['Compradores e vendedores', 'So compradores', 'So vendedores'] },
     { key: 'regime', label: 'Regime de gamma (pelo Flip do dia)', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (acima do Flip)', 'So gamma negativo (abaixo do Flip)'] },
     { key: 'juntar', label: 'Juntar ordens do mesmo lado na mesma vela e preco', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
@@ -142,7 +149,7 @@ export default {
     { key: 'texto', label: 'Mostrar contratos na bolha', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'cores', label: 'Cores', type: 'select', default: 'Ciano e magenta', options: ['Ciano e magenta', 'Verde e roxo'] },
     { key: 'tamanho', label: 'Tamanho das bolhas (%)', type: 'int', default: 100, min: 30, max: 300 },
-    { key: 'presos', label: 'Presos no pavio', type: 'select', default: 'Mostrar', options: ['Mostrar', 'Desligado'] },
+    { key: 'presos', label: 'Presos no pavio (bolha com anel)', type: 'select', default: 'Desligado', options: ['Mostrar', 'Desligado'] },
     { key: 'pRegime', label: 'Presos: regime', type: 'select', default: 'Todos', options: ['Todos', 'So long gamma (acima do Flip)', 'So short gamma (abaixo do Flip)'] },
     { key: 'pModo', label: 'Presos: volume minimo no pavio', type: 'select', default: 'Automatico (aprende com o grafico)', options: ['Automatico (aprende com o grafico)', 'Manual'] },
     { key: 'pPercentil', label: 'Presos automatico: percentil (95 = 5% maiores)', type: 'float', default: 95, min: 50, max: 99.9, step: 0.5 },
@@ -165,7 +172,7 @@ export default {
     const manual = A.nome === 'WDO' ? p.minWDO : p.minWIN;
     const auto = String(p.modo).startsWith('Auto');
     const t0 = bars[0].time, t1 = bars[n - 1].time + 86400;
-    const grupos = new Map();
+    const grupos = new Map(), semRecompensa = String(p.leitura).startsWith('So');
     for (const d of Object.keys(A.dias).sort()) {
       const L = A.dias[d].lista; if (!L.length || L[L.length - 1][0] < t0 || L[0][0] > t1) continue;
       const c = Math.max(1, auto ? corteAuto(A, d, p, manual) : manual);
@@ -177,6 +184,13 @@ export default {
         if (flip && (p.regime.includes('positivo') ? preco < flip : preco >= flip)) continue;
         const b = barra(bars, t); if (b < 0) continue;
         corte[b] = c;
+        if (semRecompensa) { // o preco nao pode ter andado a favor do agressor
+          const K = p.velas; if (b + K >= n) continue;
+          let ext = lado > 0 ? -Infinity : Infinity;
+          for (let j = b; j <= b + K; j++) ext = lado > 0 ? Math.max(ext, bars[j].high) : Math.min(ext, bars[j].low);
+          if (lado * (ext - preco) > p.folga * A.tick + 1e-9) continue;
+          if (lado * (bars[b + K].close - preco) > 0) continue;
+        }
         const k = p.juntar === 'Sim' ? `${b}|${preco}|${lado}` : `${b}|${preco}|${lado}|${t}`;
         const g = grupos.get(k);
         if (g) g.q += q; else grupos.set(k, { b, preco, lado, q, c });
