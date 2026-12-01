@@ -337,10 +337,10 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/68121a2bc59d2b1e0edc1542a5bb6b2c1baa6c7e/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/c1b9b2568f2974fa6ca2793717b8f6549facd07c/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
-          <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" style="width:100%;height:330px;border:0;display:block;background:transparent"></iframe>
+          <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" scrolling="no" style="width:100%;height:260px;border:0;display:block;background:transparent;overflow:hidden"></iframe>
           <script>try{if(localStorage.getItem('qtSemaforoRecolhido')==='1'){document.getElementById('qtSemaforoFrame').style.display='none';document.getElementById('qtSemaforoBtn').textContent='\u25BC semaforo';}}catch(e){}</script>
         </div><!-- /gex-sync semaforo -->
         `;
@@ -365,6 +365,11 @@ const VIVO_APP = `    // >>> gex-sync vivo
       } catch { /* ok */ }
     };
     globalThis.QT_REDESENHAR = redesenhar;
+    // o semaforo informa a altura do conteudo: o painel fica do tamanho exato, sem rolagem
+    window.addEventListener("message", (ev) => {
+      const d = ev.data, fr = document.getElementById("qtSemaforoFrame");
+      if (d && d.tipo === "qt-semaforo" && d.altura > 60 && fr && fr.style.display !== "none") fr.style.height = Math.min(600, d.altura) + "px";
+    });
     // o semaforo (iframe) usa as cores do terminal
     const temaSemaforo = () => {
       const fr = document.getElementById("qtSemaforoFrame"); if (!fr || !fr.contentWindow) return;
