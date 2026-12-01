@@ -229,6 +229,12 @@
   <!-- FAIXA MACRO -->
   <div class="macro" id="macro"></div>
 
+  <!-- TERMOMETRO DE DIRECAO -->
+  <div class="card" id="termoCard">
+    <div class="row between"><span class="title">Termômetro de direção do mercado brasileiro</span><span class="pill" id="termoHora">--</span></div>
+    <div id="termo" style="margin-top:10px">carregando…</div>
+  </div>
+
   <!-- RESUMO -->
   <div class="card">
     <div class="row between"><span class="title">Leitura agregada</span><span class="pill" id="lvlStamp">Níveis: --</span></div>
@@ -953,11 +959,11 @@ function renderGamma(a, p) {
   $(p + 'Gauge')._ref = ref;
   $(p + 'SMin').textContent = miBi(-ref); $(p + 'SMax').textContent = miBi(ref);
   $(p + 'Reg').textContent = `${net >= 0 ? 'LONG' : 'SHORT'} GAMMA ${intensidade(net, ref)}`; $(p + 'Reg').className = 'greg ' + (net >= 0 ? 'up' : 'down');
-  $(p + 'Src').textContent = L.tk === 'BIT' ? `DERIBIT ${new Date(S.gex.geradoEm).toLocaleDateString('pt-BR').slice(0, 5)} · ${g.nOpcoes} opções` : `B3 ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} · ${g.nOpcoes} opções`; $(p + 'Src').className = 'src live';
+  $(p + 'Src').textContent = L.tk === 'EWZ' ? `CBOE ${new Date(g.geradoEm || Date.now()).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 5)} · ${g.nOpcoes} opções` : L.tk === 'BIT' ? `DERIBIT ${new Date(S.gex.geradoEm).toLocaleDateString('pt-BR').slice(0, 5)} · ${g.nOpcoes} opções` : `B3 ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} · ${g.nOpcoes} opções`; $(p + 'Src').className = 'src live';
   $(p + 'Net').textContent = `${miBi(net)} / 1%`; $(p + 'Net').className = net >= 0 ? 'up' : 'down';
   $(p + 'Flip').textContent = isFinite(L.flip) ? `${fmtN(L.flip, d)} (${sign(pct(L.flip, P))}${pct(L.flip, P).toFixed(2)}%)` : 'fora da faixa ±12%';
   $(p + 'Iv').textContent = isFinite(g.ivAtm) ? (g.ivAtm * 100).toFixed(1) + '% a.a.' : '--';
-  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : 'opções da B3';
+  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : 'opções da B3';
   drawGex($(p + 'Cv'), D, L, d);
 }
 function drawGex(cv, D, L, dec) {
@@ -1059,7 +1065,8 @@ function tese(a) {
   }
   if (isFinite(L.emMin) && isFinite(L.emMax)) partes.push(P > L.emMax ? 'O preço está <b>acima do Expected Move</b>: movimento esticado.' : P < L.emMin ? 'O preço está <b>abaixo do Expected Move</b>: movimento esticado.' : `Dentro do Expected Move (${fmtN(L.emMin, d)}–${fmtN(L.emMax, d)}).`);
   if (a.divergente) partes.push('⚠ O regime mudou desde o relatório (o preço cruzou o Flip).');
-  if (L.auto && L.g && L.tk === 'BIT') partes.push(`Níveis calculados com ${L.g.nOpcoes} opções de BTC da Deribit (${new Date(S.gex.geradoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 17)}), em dólar, convertidos para o BIT pelo dólar da B3 (${(L.g.escala || 0).toFixed(4)}). A B3 não tem opções de Bitcoin em aberto.`);
+  if (L.auto && L.g && L.tk === 'EWZ') partes.push(`Níveis calculados no seu navegador com ${L.g.nOpcoes} opções de EWZ da Cboe (EUA, atraso de 15 min), em US$.`);
+  else if (L.auto && L.g && L.tk === 'BIT') partes.push(`Níveis calculados com ${L.g.nOpcoes} opções de BTC da Deribit (${new Date(S.gex.geradoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 17)}), em dólar, convertidos para o BIT pelo dólar da B3 (${(L.g.escala || 0).toFixed(4)}). A B3 não tem opções de Bitcoin em aberto.`);
   else if (L.auto && L.g) partes.push(`Níveis calculados com ${L.g.nOpcoes} opções da B3 (fechamento de ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')}${L.g.ivDe ? `; volatilidade com preços de ${L.g.ivDe.split('-').reverse().slice(0, 2).join('/')}, pois a B3 não publicou os do dia` : ''}).`);
   if (a.vencido) partes.push(`⚠ <b>Os níveis são do vencimento de ${ddmm(a.venc.ref)}, que já passou</b>. O próximo é ${ddmm(a.venc.prox)}: atualize os níveis.`);
   else if (a.venc) partes.push(`Vencimento de referência: ${ddmm(a.venc.ref)}.`);
@@ -1110,10 +1117,98 @@ function draw6L() {
   $('c6l').textContent = 'Mín: ' + Math.min(...cs.map(c => c.l)).toFixed(5);
   $('c6c').textContent = 'Atual: ' + last.c.toFixed(5);
 }
+// ================================================================
+// TERMÔMETRO DE DIREÇÃO: soma o que move o índice (estrangeiro via EWZ, dólar, juros, ações de maior peso, S&P)
+// e diz de que lado operar. Cada fator vira -1..+1 (tanh da variação do dia sobre um movimento típico).
+// ================================================================
+const FATORES = [
+  { id: 'EWZ', nome: 'EWZ (estrangeiro)', peso: 25, escala: 1.2, ler: (q) => q.EWZ, maxIdade: 20 * 60e3 },
+  { id: 'PESOS', nome: 'Ações de maior peso', peso: 25, escala: 1.0 },
+  { id: 'WDO', nome: 'Dólar (invertido)', peso: 20, escala: 0.6, inv: true, ler: (q) => q.WDO, maxIdade: 3 * 60e3 },
+  { id: 'DI', nome: 'Juros DI (invertido)', peso: 15, escala: 0.08, inv: true, ler: (q) => q.DI1, maxIdade: 3 * 60e3, emPontos: true },
+  { id: 'SPX', nome: 'S&P 500', peso: 15, escala: 0.8, ler: (q) => q.SPX || q.SPY, maxIdade: 20 * 60e3 },
+];
+const PESADAS = ['VALE3', 'PETR4', 'ITUB4', 'BBDC4', 'BBAS3'];
+function termometro() {
+  const q = S.quotes, agora = Date.now(), itens = [], faltas = [];
+  let soma = 0, pesoUsado = 0;
+  for (const f of FATORES) {
+    let v = NaN, det = '';
+    if (f.id === 'PESOS') {
+      const vs = PESADAS.map((t) => q[t] && pct(q[t].price, q[t].prev)).filter((x) => isFinite(x));
+      if (vs.length >= 3) { v = vs.reduce((a, b) => a + b, 0) / vs.length; det = PESADAS.filter((t) => q[t] && isFinite(pct(q[t].price, q[t].prev))).map((t) => `${t} ${sign(pct(q[t].price, q[t].prev))}${pct(q[t].price, q[t].prev).toFixed(1)}%`).join(' · '); }
+    } else {
+      const x = f.ler(q);
+      if (x && isFinite(x.price) && isFinite(x.prev)) {
+        const velho = f.maxIdade && x.time && agora - x.time > f.maxIdade;
+        if (velho) { faltas.push(`${f.nome}: sem negócio recente (mercado fechado?)`); }
+        else { v = f.emPontos ? (x.price - x.prev) : pct(x.price, x.prev); det = f.emPontos ? `${sign(v)}${(v * 100).toFixed(0)} pontos-base` : `${sign(v)}${v.toFixed(2)}%`; }
+      }
+    }
+    if (!isFinite(v)) { if (!faltas.some((t) => t.startsWith(f.nome))) faltas.push(`${f.nome}: sem dado`); itens.push({ f, s: NaN, det: 'sem dado' }); continue; }
+    const s1 = Math.tanh(v / f.escala) * (f.inv ? -1 : 1);
+    soma += s1 * f.peso; pesoUsado += f.peso;
+    itens.push({ f, s: s1, det });
+  }
+  const nota = pesoUsado ? Math.round(soma / pesoUsado * 100) : NaN;
+  // travas
+  const travas = [];
+  const tem = (id) => isFinite(itens.find((i) => i.f.id === id).s);
+  if (!tem('WDO') || !tem('PESOS') || pesoUsado < 45) travas.push('Dados incompletos: faltam o dólar ou as ações de maior peso. Não use o termômetro agora.');
+  const semEua = !tem('EWZ') && !tem('SPX');
+  const fortes = itens.filter((i) => isFinite(i.s) && Math.abs(i.s) > 0.45);
+  const aFavor = fortes.filter((i) => Math.sign(i.s) === Math.sign(nota)).length, contra = fortes.length - aFavor;
+  if (contra >= 2) travas.push(`Fatores fortes brigando (${aFavor} a favor × ${contra} contra): mercado sem direção clara.`);
+  const w = winInfo(), wp = w && isFinite(w.price) && w.prev ? pct(w.price, w.prev) : NaN;
+  if (isFinite(wp) && isFinite(nota) && Math.abs(nota) >= 35 && Math.sign(wp) !== Math.sign(nota) && Math.abs(wp) > 0.15)
+    travas.push(`WIN andando contra o fluxo (${sign(wp)}${wp.toFixed(2)}% × nota ${nota > 0 ? '+' : ''}${nota}): espere o preço confirmar.`);
+  const L = (S.levels || []).find((l) => l.tk === 'WIN'), curto = L && isFinite(L.flip) && w && isFinite(w.price) && w.price < L.flip;
+  let sinal = 'FORA', cor = 'na', texto = 'Fluxo sem direção clara: fique de fora ou opere pequeno, só a favor do preço.';
+  if (!travas.length && isFinite(nota)) {
+    if (nota >= 35) { sinal = 'SÓ COMPRA'; cor = 'up'; texto = 'O fluxo favorece alta. Procure só compras (em recuos). Não venda topo.'; }
+    else if (nota <= -35) { sinal = 'SÓ VENDA'; cor = 'down'; texto = 'O fluxo favorece queda. Procure só vendas (em repiques). Não compre fundo.'; }
+  } else if (travas.length) { sinal = travas[0].startsWith('Dados') ? 'SEM DADOS' : 'DIVERGÊNCIA'; texto = 'Não entre: ' + travas.join(' '); }
+  if (semEua) texto += ' (Sem EWZ e S&P agora: leitura só com os fatores do Brasil; antes da abertura dos EUA vale menos.)';
+  if (curto) texto += ` WIN abaixo do Flip (${fmtN(L.flip, 0)}): short gamma, movimentos aceleram. Nunca opere contra o movimento.`;
+  return { nota, sinal, cor, texto, itens, faltas };
+}
+function renderTermo() {
+  const T = termometro(), el = $('termo'); if (!el) return;
+  $('termoHora').textContent = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const pos = isFinite(T.nota) ? 50 + T.nota / 2 : 50;
+  const corSinal = T.cor === 'up' ? 'var(--green)' : T.cor === 'down' ? 'var(--red)' : '#f59e0b';
+  el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">
+      <div style="font-size:1.6rem;font-weight:800;color:${corSinal};min-width:170px">${esc(T.sinal)}</div>
+      <div style="flex:1;min-width:240px">
+        <div style="position:relative;height:14px;border-radius:7px;background:linear-gradient(90deg,#ef4444,#64748b 45%,#64748b 55%,#10b981)">
+          <div style="position:absolute;left:calc(${pos}% - 3px);top:-4px;width:6px;height:22px;border-radius:3px;background:#fff;box-shadow:0 0 6px #000"></div>
+        </div>
+        <div class="sub" style="display:flex;justify-content:space-between;margin-top:4px"><span>-100 venda</span><b>nota ${isFinite(T.nota) ? (T.nota > 0 ? '+' : '') + T.nota : '--'}</b><span>compra +100</span></div>
+      </div>
+    </div>
+    <div style="margin-top:8px">${esc(T.texto)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">${T.itens.map((i) => {
+      const c = !isFinite(i.s) ? 'mut' : i.s > 0.15 ? 'up' : i.s < -0.15 ? 'down' : 'mut', seta = !isFinite(i.s) ? '·' : i.s > 0.15 ? '▲' : i.s < -0.15 ? '▼' : '▬';
+      return `<div class="sbox" style="min-width:150px;padding:6px 10px"><span class="sub">${esc(i.f.nome)} · peso ${i.f.peso}</span><b class="${c}">${seta} ${isFinite(i.s) ? (i.s > 0 ? '+' : '') + Math.round(i.s * 100) : 'sem dado'}</b><div class="sub">${esc(i.det)}</div></div>`;
+    }).join('')}</div>`;
+}
+// GEX do EWZ calculado aqui no navegador (Cboe); se a Cboe nao deixar, fica o aviso no diagnostico
+async function carregarEwz() {
+  try {
+    const m = await import('./api/_gex.js?v=' + Math.floor(Date.now() / 3600e3));
+    const e = await m.gexEwzCboe();
+    if (!e) { S.diag.ewz = 'Cboe sem opções do EWZ agora'; return render(); }
+    if (!S.gex) S.gex = { ativos: {}, dataArquivos: new Date().toISOString().slice(0, 10), geradoEm: new Date().toISOString(), avisos: [] };
+    S.gex.ativos.EWZ = e;
+    S.diag.ewz = `✔ ${e.nOpcoes} opções (Cboe, atraso de 15 min) · ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
+    S.levels = montarNiveis(); render();
+  } catch (err) { S.diag.ewz = '⚠ a Cboe não permitiu a leitura pelo navegador (' + err.message + ')'; render(); }
+}
 function render() {
   mostrarVencAuto();
+  try { renderTermo(); } catch (e) { /* nao derruba o resto */ }
   const dg = S.diag || {};
-  $('diag').innerHTML = `<div><b>GEX (níveis):</b> ${esc(dg.gex || 'carregando…')}</div><div><b>B3 (IBOV, WIN, WDO, DI1, ações):</b> ${esc(dg.b3 || '—')}</div><div><b>Servidor Yahoo:</b> ${esc(dg.srv || '—')}</div><div><b>Brapi:</b> ${esc(dg.brapi || '—')}</div><div><b>Finnhub:</b> ${esc(dg.finn || '—')}</div>`;
+  $('diag').innerHTML = `<div><b>GEX (níveis):</b> ${esc(dg.gex || 'carregando…')}</div><div><b>B3 (IBOV, WIN, WDO, DI1, ações):</b> ${esc(dg.b3 || '—')}</div><div><b>Servidor Yahoo:</b> ${esc(dg.srv || '—')}</div><div><b>Brapi:</b> ${esc(dg.brapi || '—')}</div><div><b>Finnhub:</b> ${esc(dg.finn || '—')}</div><div><b>EWZ (opções, Cboe):</b> ${esc(dg.ewz || 'carregando…')}</div>`;
   setPill('pSrv', S.srv, 'SERVIDOR YAHOO', 'SÓ NA VERCEL');
   setPill('pBrapi', S.brapi, 'BRAPI', 'RESERVA');
   setPill('pFinn', S.finn, 'FINNHUB', $('kFinn').value.trim() ? 'RESERVA' : 'SEM CHAVE');
@@ -1252,6 +1347,7 @@ window.addEventListener('DOMContentLoaded', () => {
   Object.entries(CAMPOS).forEach(([id, def]) => {
     $(id).value = load(id, def);
     $(id).addEventListener('change', () => { save(id, $(id).value); if (id === 'every') agendar(); if (id !== 'payload') render(); });
+    if (id === 'kFinn' || id === 'kBrapi') $(id).addEventListener('input', () => { save(id, $(id).value.trim()); if (id === 'kFinn' && $(id).value.trim().length > 15) fonteFinnhub().then(render).catch(() => {}); });
   });
   const v = proxVencWin();
   if (v) { $('du').value = duAte(v); $('duHint').textContent = `(auto: venc. ${v.toISOString().slice(8, 10)}/${v.toISOString().slice(5, 7)})`; }
@@ -1281,8 +1377,10 @@ window.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', () => { draw6L(); render(); });
   S.levels = montarNiveis();
   $('lvlMode').addEventListener('change', () => { S.levels = montarNiveis(); render(); });
-  carregarGex();
+  carregarGex().then(carregarEwz);
+  setInterval(carregarEwz, 15 * 60e3);
   setInterval(precoRapido, 5000);
+  setInterval(() => { if (!document.hidden && $('kFinn').value.trim()) fonteFinnhub().then(render).catch(() => {}); }, 15000);
   render();
   atualizar();
   agendar();

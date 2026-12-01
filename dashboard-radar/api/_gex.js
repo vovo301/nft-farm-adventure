@@ -284,6 +284,26 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
   return out;
 }
 
+// EWZ (opcoes nos EUA): calculado no NAVEGADOR de quem abre o Radar, com a cadeia publica da Cboe (atraso de 15 min).
+// (a Cboe nao atende servidores de nuvem, entao isto nao roda no GitHub)
+export async function gexEwzCboe() {
+  const r = await fetch('https://cdn.cboe.com/api/global/delayed_quotes/options/EWZ.json');
+  if (!r.ok) throw new Error('Cboe HTTP ' + r.status);
+  const d = (await r.json()).data || {};
+  const S0 = +d.current_price || +d.close; if (!(S0 > 0)) return null;
+  const agora = Date.now(), opts = [];
+  for (const o of d.options || []) {
+    const m = /^EWZ(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(o.option || ''); if (!m) continue;
+    const venc = Date.UTC(2000 + +m[1], +m[2] - 1, +m[3], 21);
+    const T = (venc - agora) / (365 * 864e5), oi = +o.open_interest, iv = +o.iv;
+    if (!(T > 0) || T > 75 / 365 || !(oi > 0) || !(iv > 0)) continue;
+    opts.push({ K: +m[5] / 1000, T, call: m[4] === 'C', oi, mult: 100, iv });
+  }
+  if (opts.length < 6) return null;
+  const n = niveis(opts, S0, 0.04, false, null); if (!n) return null;
+  return { ...n, unidade: 'US$', fonte: `Opções de EWZ (Cboe, ${opts.length} séries, atraso de 15 min, calculado no navegador)`, geradoEm: new Date().toISOString() };
+}
+
 const MES_EN = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
 export async function gexBitcoin(posicoes, refPric, log = () => {}) {
   const j = JSON.parse(await getText('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option', 30000));
