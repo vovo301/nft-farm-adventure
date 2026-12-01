@@ -162,11 +162,16 @@ async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxStrikesA
   async function precosAnteriores() {
     if (_ant) return _ant;
     _ant = { ref: new Map(), data: null };
-    for (let k = 1; k <= 5; k++) {
+    // volta ate 10 dias uteis e para no primeiro dia que TEM precos de opcoes de dolar
+    // (a B3 as vezes publica o arquivo sem nenhuma opcao de DOL/WDO, varios dias seguidos)
+    const opcDolar = /^(DOL|WDO)[FGHJKMNQUVXZ]\d{2}[CP]\d{6}$/;
+    for (let k = 1, uteis = 0; k <= 16 && uteis < 10; k++) {
       const d = new Date(ref.getTime() - k * 864e5); if (!util(d)) continue;
+      uteis++;
       try {
-        const txt = await arquivoB3('TradeInformationConsolidatedFile', iso(d));
-        csv(txt).forEach(n => { const p = num(n.RefPric), l = num(n.LastPric); _ant.ref.set(n.TckrSymb, isFinite(p) ? p : l); });
+        const linhas = csv(await arquivoB3('TradeInformationConsolidatedFile', iso(d)));
+        if (!linhas.some(n => opcDolar.test(n.TckrSymb || '') && (num(n.RefPric) > 0 || num(n.LastPric) > 0))) { log(`sem precos de opcoes de dolar em ${iso(d)}`); continue; }
+        linhas.forEach(n => { const p = num(n.RefPric), l = num(n.LastPric); _ant.ref.set(n.TckrSymb, isFinite(p) ? p : l); });
         _ant.data = iso(d); break;
       } catch (e) { log(`sem preços em ${iso(d)}`); }
     }
