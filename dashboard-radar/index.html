@@ -528,14 +528,28 @@ const B3_TICKERS = ['BOVA11', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA
 const BRAPI_TESTE = ['PETR4', 'VALE3', 'ITUB4'];
 S.diag = {}; S.lastBrapi = 0; S.b3 = 'off';
 const LETRAS = 'FGHJKMNQUVXZ';
-function codigoWin() { const v = proxVencWin(); return v ? 'WIN' + LETRAS[v.getUTCMonth()] + String(v.getUTCFullYear()).slice(2) : null; }
+function codigoWin() {
+  // WIN vence na quarta mais próxima do dia 15 dos meses pares. No dia útil anterior ao vencimento e no próprio dia
+  // o volume já está no contrato seguinte, então o vigente é o primeiro que vence DEPOIS do próximo dia útil
+  const h = hojeUTC(), prox = new Date(h); do prox.setUTCDate(prox.getUTCDate() + 1); while (!util(prox));
+  for (let k = 0; k < 14; k++) {
+    const y = h.getUTCFullYear() + Math.floor((h.getUTCMonth() + k) / 12), m = (h.getUTCMonth() + k) % 12;
+    if (m % 2 !== 1) continue;
+    const d15 = new Date(Date.UTC(y, m, 15));
+    let off = 3 - d15.getUTCDay(); if (off > 3) off -= 7; if (off < -3) off += 7;
+    const v = new Date(d15.getTime() + off * 864e5); while (!util(v)) v.setUTCDate(v.getUTCDate() + 1);
+    if (v > prox) return 'WIN' + LETRAS[m] + String(y).slice(2);
+  }
+  return null;
+}
 function codigoWdo() {
-  // WDO vence no 1º dia útil do mês do contrato: o vigente é o primeiro cujo vencimento ainda não passou
-  const h = hojeUTC();
+  // WDO vence no 1º dia útil do mês do contrato. No último dia útil antes do vencimento e no próprio dia do
+  // vencimento o mercado já negocia o seguinte, então o vigente é o primeiro que vence DEPOIS do próximo dia útil
+  const h = hojeUTC(), prox = new Date(h); do prox.setUTCDate(prox.getUTCDate() + 1); while (!util(prox));
   for (let k = 0; k < 3; k++) {
     const y = h.getUTCFullYear() + Math.floor((h.getUTCMonth() + k) / 12), m = (h.getUTCMonth() + k) % 12;
     const d = new Date(Date.UTC(y, m, 1)); while (!util(d)) d.setUTCDate(d.getUTCDate() + 1);
-    if (d >= h) return 'WDO' + LETRAS[m] + String(y).slice(2);
+    if (d > prox) return 'WDO' + LETRAS[m] + String(y).slice(2);
   }
   return null;
 }
@@ -899,7 +913,7 @@ function perfilAt(prof, S) {
 function gexDados(a) {
   const L = a.L, g = L.g; if (!g) return null;
   const r = L.tk === 'WIN' ? ((winInfo() || {}).ratio || 1) : 1;      // WIN: perfil do IBOV projetado
-  const P = a.price;
+  const P = isFinite(a.price) ? a.price : g.spotRef * r; // sem cotação: preço de referência do cálculo
   const prof = g.perfil.map(p => ({ s: p.s * r, g: p.g }));
   const ks = g.strikes.map(e => ({ k: e.k * r, call: e.call, put: e.put }));
   const net = isFinite(P) ? perfilAt(prof, P) : g.netGex;
@@ -1003,7 +1017,8 @@ function renderPainel(list) {
   renderGamma(a, 'm');
   const D = gexDados(a);
   if (!D) { $('mStrikes').innerHTML = `<tr><td colspan="5" class="mut">Sem dados de strikes para ${esc(L.tk)}${L.tk === 'EWZ' ? ' (opções nos EUA)' : ''}. Os níveis do mapa vêm do texto colado.</td></tr>`; return; }
-  const linhas = D.ks.filter(e => Math.abs(pct(e.k, P)) <= 8).sort((x, y) => y.k - x.k);
+  const Pref = isFinite(P) ? P : D.g.spotRef * D.r; // sem cotação: usa o preço de referência do cálculo
+  const linhas = D.ks.filter(e => Math.abs(pct(e.k, Pref)) <= 8).sort((x, y) => y.k - x.k);
   const maxL = Math.max(1, ...linhas.map(e => Math.abs(e.call + e.put)));
   let pos = false; const html = [];
   linhas.forEach(e => {
