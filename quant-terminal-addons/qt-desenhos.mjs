@@ -347,10 +347,18 @@ const VIVO_APP = `    // >>> gex-sync vivo
       for (const nome of ["render", "renderIndicators"]) {
         const orig = proto[nome];
         proto[nome] = function (...a) {
-          let ps = null, pr = null;
+          let ps = null, pr = null, tr = null, n0 = 0;
           try { ps = this.chart.priceScale("right"); if (ps.options().autoScale === false) pr = ps.getVisibleRange(); } catch { /* ok */ }
+          if (nome === "render" && !a[0]) { try { tr = this.chart.timeScale().getVisibleLogicalRange(); n0 = (this.shown || []).length; } catch { /* ok */ } }
           const out = orig.apply(this, a);
           if (pr && !a[0]) { try { ps.applyOptions({ autoScale: false }); ps.setVisibleRange(pr); } catch { /* ok */ } }
+          // mesma largura de zoom (o terminal forcava no minimo 20 velas e o footprint sumia); no fim, anda junto
+          if (tr && n0) {
+            try {
+              const n1 = (this.shown || []).length, fim = tr.to >= n0 - 3, d = fim ? n1 - n0 : 0;
+              this.chart.timeScale().setVisibleLogicalRange({ from: tr.from + d, to: tr.to + d });
+            } catch { /* ok */ }
+          }
           return out;
         };
       }
