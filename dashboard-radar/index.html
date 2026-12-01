@@ -1322,6 +1322,8 @@ async function carregarEwz() {
 function render() {
   mostrarVencAuto();
   try { renderTermo('WIN'); renderTermo('WDO'); renderCena(); } catch (e) { console.warn(e); }
+  // modo semaforo: avisa o terminal (para pintar o fundo do grafico)
+  if (MINI && window.parent !== window && S.termo) { try { window.parent.postMessage({ tipo: 'qt-semaforo', estado: S.termo, em: Date.now() }, '*'); } catch (e) { /* ok */ } }
   const dg = S.diag || {};
   $('diag').innerHTML = `<div><b>GEX (níveis):</b> ${esc(dg.gex || 'carregando…')}</div><div><b>B3 (IBOV, WIN, WDO, DI1, ações):</b> ${esc(dg.b3 || '—')}</div><div><b>Servidor Yahoo:</b> ${esc(dg.srv || '—')}</div><div><b>Brapi:</b> ${esc(dg.brapi || '—')}</div><div><b>Finnhub:</b> ${esc(dg.finn || '—')}</div><div><b>EWZ (opções, Cboe):</b> ${esc(dg.ewz || 'carregando…')}</div>`;
   setPill('pSrv', S.srv, 'SERVIDOR YAHOO', 'SÓ NA VERCEL');
