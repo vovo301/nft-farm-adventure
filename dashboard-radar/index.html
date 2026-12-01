@@ -321,7 +321,7 @@ function fmtN(v, dec) {
   if (v === null || v === undefined || !isFinite(v)) return '—';
   return Number(v).toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
-const decOf = (tk) => (tk === 'WIN' || tk === 'IBOV' || tk === 'SPX' || tk === 'ES') ? 0 : tk === 'WDO' ? 1 : (tk === '6L' ? 5 : (tk === 'USDBRL' ? 4 : 2));
+const decOf = (tk) => (tk === 'WIN' || tk === 'BIT' || tk === 'IBOV' || tk === 'SPX' || tk === 'ES') ? 0 : tk === 'WDO' ? 1 : (tk === '6L' ? 5 : (tk === 'USDBRL' ? 4 : 2));
 const pct = (a, b) => (isFinite(a) && isFinite(b) && b) ? (a / b - 1) * 100 : NaN;
 
 function brt(date = new Date()) {
@@ -553,9 +553,20 @@ function codigoWdo() {
   }
   return null;
 }
+function codigoBit() {
+  // futuro de Bitcoin (BIT): vence na última sexta-feira do mês; o volume passa para o seguinte no próprio dia do vencimento
+  const h = hojeUTC();
+  for (let k = 0; k < 3; k++) {
+    const y = h.getUTCFullYear() + Math.floor((h.getUTCMonth() + k) / 12), m = (h.getUTCMonth() + k) % 12;
+    const v = new Date(Date.UTC(y, m + 1, 0)); while (v.getUTCDay() !== 5) v.setUTCDate(v.getUTCDate() - 1);
+    while (!util(v)) v.setUTCDate(v.getUTCDate() - 1);
+    if (v > h) return 'BIT' + LETRAS[m] + String(y).slice(2);
+  }
+  return null;
+}
 function codigoDi() { const c = ($('diCode').value || '').trim().toUpperCase(); return c || 'DI1F' + String(hojeUTC().getUTCFullYear() + 2).slice(2); }
 async function fonteB3() {
-  const alvos = { IBOV: 'IBOV', WIN: codigoWin(), WDO: codigoWdo(), DI1: codigoDi() };
+  const alvos = { IBOV: 'IBOV', WIN: codigoWin(), WDO: codigoWdo(), BIT: codigoBit(), DI1: codigoDi() };
   B3_TICKERS.forEach(t => alvos[t] = t);
   const ok = [], falhas = [];
   await Promise.all(Object.entries(alvos).map(async ([key, sym]) => {
@@ -942,11 +953,11 @@ function renderGamma(a, p) {
   $(p + 'Gauge')._ref = ref;
   $(p + 'SMin').textContent = miBi(-ref); $(p + 'SMax').textContent = miBi(ref);
   $(p + 'Reg').textContent = `${net >= 0 ? 'LONG' : 'SHORT'} GAMMA ${intensidade(net, ref)}`; $(p + 'Reg').className = 'greg ' + (net >= 0 ? 'up' : 'down');
-  $(p + 'Src').textContent = `B3 ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} · ${g.nOpcoes} opções`; $(p + 'Src').className = 'src live';
+  $(p + 'Src').textContent = L.tk === 'BIT' ? `DERIBIT ${new Date(S.gex.geradoEm).toLocaleDateString('pt-BR').slice(0, 5)} · ${g.nOpcoes} opções` : `B3 ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} · ${g.nOpcoes} opções`; $(p + 'Src').className = 'src live';
   $(p + 'Net').textContent = `${miBi(net)} / 1%`; $(p + 'Net').className = net >= 0 ? 'up' : 'down';
   $(p + 'Flip').textContent = isFinite(L.flip) ? `${fmtN(L.flip, d)} (${sign(pct(L.flip, P))}${pct(L.flip, P).toFixed(2)}%)` : 'fora da faixa ±12%';
   $(p + 'Iv').textContent = isFinite(g.ivAtm) ? (g.ivAtm * 100).toFixed(1) + '% a.a.' : '--';
-  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : 'opções da B3';
+  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : 'opções da B3';
   drawGex($(p + 'Cv'), D, L, d);
 }
 function drawGex(cv, D, L, dec) {
@@ -1182,7 +1193,7 @@ function montarNiveis() {
     const nv = (v) => (typeof v === 'number' && isFinite(v)) ? v : NaN;
     const auto = Object.entries(g).map(([tk, a]) => ({ tk, regime: a.regime, flip: nv(a.flip), emMin: nv(a.emMin), emMax: nv(a.emMax), pw1: nv(a.pw1), cw1: nv(a.cw1), block: nv(a.block), sig1: nv(a.sig1), auto: true, unit: tk === 'WIN' ? 'ibov' : 'nat', g: a }));
     base = base.filter(l => !g[l.tk] && !(l.placeholder && g[l.tk]));
-    const ordem = ['WIN', 'WDO', 'BOVA11', 'EWZ', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
+    const ordem = ['WIN', 'WDO', 'BIT', 'BOVA11', 'EWZ', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
     base = auto.concat(base).sort((a, b) => (ordem.indexOf(a.tk) + 1 || 99) - (ordem.indexOf(b.tk) + 1 || 99));
   }
   return base;
@@ -1210,7 +1221,7 @@ async function precoRapido() {
   if (document.hidden || S.busy || S.rapido) return;
   S.rapido = true;
   try {
-    const alvos = { WIN: codigoWin(), WDO: codigoWdo(), IBOV: 'IBOV' };
+    const alvos = { WIN: codigoWin(), WDO: codigoWdo(), BIT: codigoBit(), IBOV: 'IBOV' };
     let mudou = false;
     await Promise.all(Object.entries(alvos).map(async ([key, sym]) => {
       if (!sym) return;
