@@ -141,10 +141,10 @@ function rodarScript(titulo, script, args) {
 // Baixa a versao mais recente dos scripts extras (do repositorio no GitHub) e reinstala os desenhos
 const EXTRAS_URL = 'https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/';
 const EXTRAS = ['qt-desenhos.mjs', 'gex-sync.mjs', 'win-sync.mjs', 'mt5-sync.mjs', 'profit-ponte.ps1', 'instalar-desenhos.mjs', 'criar-app.mjs', 'bubbles-volume.js', 'big-trades.js', 'QT_Fluxo.mq5'];
-async function atualizarExtras() {
-  if (rodando) return dialog.showMessageBox(janela, { type: 'info', message: 'Ja tem uma atualizacao rodando. Espere ela terminar.' });
+async function atualizarExtras(silencioso = false) {
+  if (rodando) return silencioso ? null : dialog.showMessageBox(janela, { type: 'info', message: 'Ja tem uma atualizacao rodando. Espere ela terminar.' });
   rodando = true;
-  const ok = [], falhou = [];
+  const ok = [], falhou = [], mudou = [];
   try {
     for (const f of EXTRAS) {
       try {
@@ -153,14 +153,22 @@ async function atualizarExtras() {
         const txt = await r.text();
         if (txt.length < 50) throw new Error('arquivo vazio');
         const destino = destinoDoExtra(f), tmp = destino + '.novo';
-        fs.mkdirSync(path.dirname(destino), { recursive: true });
-        fs.writeFileSync(tmp, txt); fs.renameSync(tmp, destino);
+        let antes = null; try { antes = fs.readFileSync(destino, 'utf8'); } catch { /* novo */ }
+        if (antes !== txt) {
+          fs.mkdirSync(path.dirname(destino), { recursive: true });
+          fs.writeFileSync(tmp, txt); fs.renameSync(tmp, destino);
+          mudou.push(f);
+        }
         ok.push(f);
       } catch (e) { falhou.push(`${f} (${e.message})`); }
     }
     const inst = path.join(PASTA, 'scripts', 'instalar-desenhos.mjs');
     if (fs.existsSync(inst)) spawnSync(process.execPath, [inst], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 30000 });
   } finally { rodando = false; }
+  if (silencioso) { // ao abrir o programa: so recarrega a tela se algo do grafico mudou
+    if (janela && mudou.some((f) => f === 'qt-desenhos.mjs' || f.endsWith('.js'))) janela.webContents.reloadIgnoringCache();
+    return mudou;
+  }
   await dialog.showMessageBox(janela, {
     type: falhou.length ? 'warning' : 'info', title: 'Atualizar extras',
     message: falhou.length ? 'Alguns extras nao foram atualizados.' : 'Extras atualizados.',
@@ -325,6 +333,7 @@ async function iniciar() {
   janela.on('closed', () => { janela = null; });
   janela.on('page-title-updated', (e) => e.preventDefault()); // o titulo mostra ate que horas os dados chegaram
   setTimeout(() => autoTick(), 8000);
+  setTimeout(() => atualizarExtras(true).catch(() => { /* sem internet */ }), 4000); // correcoes novas chegam sozinhas
   if (profitLigado()) setTimeout(() => ligarProfit(false), 3000);
   setInterval(() => autoTick(), 3 * 60 * 1000);
 }
