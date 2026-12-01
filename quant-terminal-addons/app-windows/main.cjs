@@ -119,7 +119,7 @@ async function desligarServidor() {
 
 // ---------- menu "Dados": roda os scripts com o motor embutido ----------
 function rodarScript(titulo, script, args) {
-  if (rodando) return dialog.showMessageBox(janela, { type: 'info', message: 'Ja tem uma atualizacao rodando. Espere ela terminar.' });
+  if (rodando || autoRodando) return dialog.showMessageBox(janela, { type: 'info', message: 'Ja tem uma atualizacao rodando. Espere alguns segundos e tente de novo.' });
   const arq = path.join(PASTA, 'scripts', script);
   if (!fs.existsSync(arq)) return dialog.showMessageBox(janela, { type: 'warning', message: `Nao achei ${script} na pasta scripts do terminal.` });
   rodando = true;
@@ -181,6 +181,8 @@ function montarMenu() {
     ] },
     { label: 'Dados', submenu: [
       { label: 'Atualizar WIN e WDO (B3, ultimos 5 pregoes)', click: () => rodarScript('Atualizando WIN e WDO', 'win-sync.mjs', ['5']) },
+      { label: 'Atualizar sozinho durante o pregao (a cada 3 min)', type: 'checkbox', checked: autoLigado(), click: (item) => { salvarAuto(item.checked); if (item.checked) autoTick(); } },
+      { label: 'Atualizar so o dia de hoje agora (rapido)', click: () => autoTick(true) },
       { label: 'Atualizar niveis de GEX do dia', click: () => rodarScript('Atualizando o GEX', 'gex-sync.mjs', []) },
       { label: 'Atualizar GEX com o historico dos ultimos 5 dias', click: () => rodarScript('Atualizando o GEX e o historico', 'gex-sync.mjs', ['--historico', '5']) },
       { type: 'separator' },
@@ -205,6 +207,29 @@ function montarMenu() {
     ] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(modelo));
+}
+
+// ---------- atualizacao automatica durante o pregao ----------
+// A cada 3 min (dias uteis, 09:03 as 18:45 de Brasilia) roda o win-sync em modo rapido: so o dia de hoje.
+// O terminal pega as velas novas sozinho (a cada 10 s) e redesenha footprint e bolhas, sem recarregar a tela.
+const ARQ_AUTO = () => path.join(PASTA, 'data', 'app-auto.json');
+function autoLigado() { try { return JSON.parse(fs.readFileSync(ARQ_AUTO(), 'utf8')).ligado !== false; } catch { return true; } }
+function salvarAuto(ligado) { fs.mkdirSync(path.dirname(ARQ_AUTO()), { recursive: true }); fs.writeFileSync(ARQ_AUTO(), JSON.stringify({ ligado })); }
+let autoRodando = false;
+function autoTick(forcar = false) {
+  if (!janela || rodando || autoRodando || (!forcar && !autoLigado())) return;
+  const b = new Date(Date.now() - 3 * 3600e3), dow = b.getUTCDay(), min = b.getUTCHours() * 60 + b.getUTCMinutes();
+  if (!forcar && (dow === 0 || dow === 6 || min < 9 * 60 + 3 || min > 18 * 60 + 45)) return;
+  const arq = path.join(PASTA, 'scripts', 'win-sync.mjs'); if (!fs.existsSync(arq)) return;
+  autoRodando = true; let saida = '';
+  const p = spawn(process.execPath, [arq, '5', 'WIN,WDO', '--rapido'], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
+  p.stdout.on('data', (d) => { saida += d; });
+  p.stderr.on('data', (d) => { saida += d; });
+  p.on('close', (codigo) => {
+    autoRodando = false;
+    const m = /Pronto WIN: .*?(\d\d:\d\d) de Brasilia/.exec(saida);
+    if (janela) janela.setTitle(codigo === 0 && m ? `Quant Terminal - WIN e WDO ate ${m[1]} (B3, atraso de ~15 min; atualiza sozinho a cada 3 min)` : 'Quant Terminal - a atualizacao automatica falhou; tento de novo em 3 min');
+  });
 }
 
 // ---------- inicio ----------
@@ -235,6 +260,9 @@ async function iniciar() {
   });
   janela.loadURL(`http://localhost:${porta}`);
   janela.on('closed', () => { janela = null; });
+  janela.on('page-title-updated', (e) => e.preventDefault()); // o titulo mostra ate que horas os dados chegaram
+  setTimeout(() => autoTick(), 8000);
+  setInterval(() => autoTick(), 3 * 60 * 1000);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

@@ -23,6 +23,9 @@ const DADOS = path.join(RAIZ, 'data');
 const CACHE = path.join(DADOS, 'b3cache');
 const CUSTOM = path.join(RAIZ, 'custom');
 const IMPORTS = path.join(DADOS, 'imports');
+// --rapido: so atualiza o dia de hoje (velas, footprint ao vivo e ordens grandes), sem refazer os indicadores;
+// o programa do Windows usa isso para atualizar sozinho durante o pregao, sem recarregar a tela
+const RAPIDO = process.argv.includes('--rapido');
 const DIAS = Math.max(1, Math.min(30, parseInt(process.argv[2] || '5', 10) || 5));
 const FUSO = 3 * 3600;      // horário de Brasília = UTC-3
 const LOTE_GRANDE = 100;    // contratos num único negócio (WIN)
@@ -1024,7 +1027,18 @@ const ferr = JSON.stringify({ ativos: LISTA.filter((a) => todos[a].length).map((
   const c = todos[a].filter((m) => m.hp && diaBr(m.t) >= ds[0]);
   return { nome: a, tick: ATIVOS[a].tick, gex: gexDe(a), gexHist: histDe(a), t: c.map((m) => m.t), hp: c.map((m) => m.hp) };
 }) });
-if (fs.existsSync(CUSTOM)) gerarIndicadores(win, topo, ferr);
+if (fs.existsSync(CUSTOM) && !RAPIDO) gerarIndicadores(win, topo, ferr);
+// hoje "ao vivo" (custom/qt-vivo.json): o terminal busca a cada poucos segundos e redesenha footprint, bolhas,
+// perfil e CVD sem recarregar a pagina
+if (fs.existsSync(CUSTOM)) {
+  const vivo = { versao: Date.now(), fonte: 'win-sync', ativos: {} };
+  for (const a of LISTA) {
+    const hj = todos[a].filter((m) => m.hp && diaBr(m.t) === iso(hojeD));
+    if (hj.length) vivo.ativos[a] = { tick: ATIVOS[a].tick, t: hj.map((m) => m.t), hp: hj.map((m) => m.hp) };
+  }
+  const tmp = path.join(CUSTOM, 'qt-vivo.json.tmp');
+  fs.writeFileSync(tmp, JSON.stringify(vivo)); fs.renameSync(tmp, path.join(CUSTOM, 'qt-vivo.json'));
+}
 // ordens grandes (Big Trades): custom/bigtrades.json, que o indicador Big Trades le
 if (fs.existsSync(CUSTOM)) {
   const bt = { gerado: new Date().toISOString(), agregacaoMs: AGREGACAO_MS, ativos: {} };
@@ -1083,7 +1097,7 @@ if (fs.existsSync(CUSTOM)) {
   const atual = fs.existsSync(destino) ? fs.readFileSync(destino, 'utf8') : null;
   if (novo && novo.includes('export default') && versao(novo) > versao(atual)) fs.writeFileSync(destino, novo);
 }
-const desenhos = instalarDesenhos(RAIZ);
+const desenhos = RAPIDO ? 'ok' : instalarDesenhos(RAIZ);
 if (desenhos === 'instalado') console.log('Desenhos extras instalados no terminal.');
 else if (desenhos !== 'ok') console.log('Aviso: os desenhos extras nao foram instalados (' + desenhos + ').');
 
