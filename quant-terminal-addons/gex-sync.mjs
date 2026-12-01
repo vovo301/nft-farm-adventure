@@ -338,7 +338,7 @@ import { instalarDesenhos } from './qt-desenhos.mjs';
 const ALVOS = {
   WIN:    { arquivo: 'gex-win',    nome: 'GEX WIN - use no grafico ^BVSP', curto: 'GEX WIN', escala: 1,        dec: 0 },
   WDO:    { arquivo: 'gex-wdo',    nome: 'GEX WDO - use no grafico BRL=X', curto: 'GEX WDO', escala: 1 / 1000, dec: 4 },
-  BIT:    { arquivo: 'gex-bitreal', nome: 'GEX BIT real (bitcoin, Deribit) - use no grafico CSV:BIT', curto: 'GEX BIT real', escala: 1, dec: 0, passo: 20 },
+  BIT:    { arquivo: 'gex-bitreal', nome: 'GEX BIT real - use no grafico CSV:BIT', curto: 'GEX BIT real', escala: 1, dec: 0, passo: 20 },
   BOVA11: { arquivo: 'gex-bova11', nome: 'GEX BOVA11', curto: 'GEX BOVA11',                     escala: 1,        dec: 2 },
   PETR4:  { arquivo: 'gex-petr4',  nome: 'GEX PETR4', curto: 'GEX PETR4',                      escala: 1,        dec: 2 },
   VALE3:  { arquivo: 'gex-vale3',  nome: 'GEX VALE3', curto: 'GEX VALE3',                      escala: 1,        dec: 2 },
