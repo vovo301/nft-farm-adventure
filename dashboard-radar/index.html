@@ -1262,9 +1262,14 @@ function termometro(ativo = 'WIN') {
   return { nota, sinal, cor, texto, itens, faltas };
 }
 // no semaforo do terminal: no lugar do texto, quanto estrangeiros e bancos estao comprados/vendidos e agredindo
+const BANDEIRA_BR = '<svg width="20" height="14" viewBox="0 0 20 14" style="vertical-align:-2px;border-radius:2px"><rect width="20" height="14" fill="#009c3b"/><path d="M10 1.6 18.2 7 10 12.4 1.8 7z" fill="#ffdf00"/><circle cx="10" cy="7" r="3.1" fill="#002776"/><path d="M7.1 6.3q2.9-.9 5.8.6" stroke="#fff" stroke-width=".6" fill="none"/></svg>';
+const BANDEIRA_EUA = '<svg width="20" height="14" viewBox="0 0 20 14" style="vertical-align:-2px;border-radius:2px"><rect width="20" height="14" fill="#fff"/><g fill="#b22234">' + [0, 2, 4, 6, 8, 10, 12].map((i) => `<rect y="${i * 14 / 13}" width="20" height="${14 / 13}"/>`).join('') + '</g><rect width="8.5" height="7.6" fill="#3c3b6e"/></svg>';
 function fluxoMini(ativo) {
   const F = S.fluxo, n = ativo === 'WDO' ? 'dolar' : 'indice', h = F && F[n] && F[n].hoje;
-  if (!h) return `<div class="txt fluxo">Fluxo de estrangeiros/bancos: sem dados (Dados → Atualizar WIN e WDO)</div>`;
+  if (!h) {
+    const motivo = S.fluxoErro ? S.fluxoErro : !F ? 'aguardando o terminal mandar o fluxo' : 'o arquivo não tem este ativo';
+    return `<div class="txt fluxo">Fluxo de estrangeiros/bancos: ${esc(motivo)}. Rode Dados → Atualizar WIN e WDO.</div>`;
+  }
   const bi = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v / 1e9).toFixed(2).replace('.', ',')} bi`, cor = (v) => (v >= 0 ? '#10b981' : '#ef4444');
   const lado = (v) => (v >= 0 ? 'comprado' : 'vendido');
   const curva = F[n].curva || [], ult = curva.length ? curva[curva.length - 1][0] : null;
@@ -1278,7 +1283,7 @@ function renderTermo(ativo = 'WIN') {
   $('termoHora').textContent = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const pos = isFinite(T.nota) ? 50 + T.nota / 2 : 50;
   const cor = T.cor === 'up' ? '#10b981' : T.cor === 'down' ? '#ef4444' : '#f59e0b';
-  const band = ativo === 'WDO' ? '🇺🇸' : '🇧🇷', nome = ativo === 'WDO' ? 'WDO · dólar' : 'WIN · índice';
+  const band = ativo === 'WDO' ? BANDEIRA_EUA : BANDEIRA_BR, nome = ativo === 'WDO' ? 'WDO · dólar' : 'WIN · índice';
   el.innerHTML = `<div class="cab"><span class="band">${band}</span><span>${nome}</span>
       <span class="sinal" style="background:${cor}22;color:${cor};border:1px solid ${cor}">${esc(T.sinal)} ${isFinite(T.nota) ? (T.nota > 0 ? '+' : '') + T.nota : ''}</span></div>
     <div class="barra"><i style="left:calc(${pos}% - 2px)"></i></div>
@@ -1324,7 +1329,11 @@ function renderCena() {
 }
 // Fluxo Estrangeiros x Bancos: o terminal manda (semaforo) ou vem da versao online (GitHub Pages)
 S.fluxo = null;
-window.addEventListener('message', (ev) => { const d = ev.data; if (d && d.tipo === 'qt-fluxo' && d.dados) { S.fluxo = { ...d.dados, recebido: Date.now(), origem: 'terminal' }; render(); } });
+window.addEventListener('message', (ev) => {
+  const d = ev.data; if (!d || d.tipo !== 'qt-fluxo') return;
+  if (d.dados) { S.fluxo = { ...d.dados, recebido: Date.now(), origem: 'terminal' }; S.fluxoErro = null; } else if (d.erro) S.fluxoErro = d.erro;
+  render();
+});
 async function carregarFluxo() {
   if (S.fluxo && S.fluxo.origem === 'terminal' && Date.now() - S.fluxo.recebido < 5 * 60e3) return;
   try { const d = await getJSON('https://vovo301.github.io/nft-farm-adventure/custom/fluxo-players.json?t=' + Date.now(), 15000); if (d && d.indice) { S.fluxo = { ...d, recebido: Date.parse(d.gerado) || Date.now(), origem: 'online' }; render(); } } catch (e) { /* sem versao online */ }
