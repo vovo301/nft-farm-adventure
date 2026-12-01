@@ -76,8 +76,8 @@ function contratoWdo(dia) { // WDO vence no 1º dia útil do mês: o vigente é 
   return null;
 }
 const ATIVOS = {
-  WIN: { nome: 'mini indice', tick: 5, contrato: contratoWin, lote: 100 },
-  WDO: { nome: 'mini dolar', tick: 0.5, contrato: contratoWdo, lote: 50 },
+  WIN: { nome: 'mini indice', tick: 5, contrato: contratoWin, lote: 100, piso: 300 },
+  WDO: { nome: 'mini dolar', tick: 0.5, contrato: contratoWdo, lote: 50, piso: 150 },
 };
 const LISTA = String(process.argv[3] || 'WIN,WDO').toUpperCase().split(',').filter((a) => ATIVOS[a]);
 
@@ -102,12 +102,18 @@ async function baixar(ticker, data) {
 
 // Lê os negócios em fluxo (o arquivo aberto passa de 400 MB) e monta, para cada minuto:
 // a vela, o volume agredido na compra e na venda (regra do tick), os lotes grandes e o saldo de cada corretora.
-async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE) {
+// Ordens agressoras: negocios do mesmo lado em ate AGREGACAO_MS somados numa ordem so (uma ordem a mercado
+// grande sai em varios negocios pequenos no mesmo instante). Guarda as ordens a partir de "piso" contratos e o
+// total de ordens do dia (para o modo automatico do Big Trades achar os 0,1% maiores).
+const AGREGACAO_MS = 100;
+async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE, piso = 200) {
   const nl = zip.readUInt16LE(26), el = zip.readUInt16LE(28);
   const fluxo = Readable.from([zip.subarray(30 + nl + el)]).pipe(zlib.createInflateRaw());
   const linhas = readline.createInterface({ input: fluxo, crlfDelay: Infinity });
   const min = new Map();
-  let n = 0, cab = true, ultPreco = 0, ultLado = 0;
+  let n = 0, cab = true, ultPreco = 0, ultLado = 0, hLeilao = null, totalOrdens = 0, g = null;
+  const ordens = [];
+  const fechaOrdem = () => { if (g) { totalOrdens++; if (g.q >= piso) ordens.push([Math.round(g.ini) / 1000, Math.round(g.pq / g.q / tick) * tick, g.q, g.lado]); } g = null; };
   const base = Date.UTC(+data.slice(0, 4), +data.slice(5, 7) - 1, +data.slice(8, 10)) / 1000 + FUSO;
   try {
     for await (const l of linhas) {
@@ -125,6 +131,13 @@ async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE) {
       // regra do tick: subiu = agressão de compra, caiu = de venda, igual = mesmo lado do anterior
       const lado = preco > ultPreco ? 1 : preco < ultPreco ? -1 : ultLado;
       ultPreco = preco; ultLado = lado;
+      // agregacao das ordens (o leilao de abertura, no primeiro instante do dia, fica de fora)
+      if (hLeilao === null) hLeilao = h;
+      if (h !== hLeilao && lado !== 0) {
+        const tms = (base + hh * 3600 + mm * 60 + +h.slice(-5, -3)) * 1000 + +h.slice(-3);
+        if (g && g.lado === lado && tms - g.fim <= AGREGACAO_MS) { g.q += qtd; g.pq += preco * qtd; g.fim = tms; }
+        else { fechaOrdem(); g = { lado, q: qtd, pq: preco * qtd, ini: tms, fim: tms }; }
+      }
       if (lado > 0) m.ba += qtd; else if (lado < 0) m.sa += qtd;
       { let x = m.pv.get(preco); if (!x) m.pv.set(preco, (x = [0, 0, 0])); if (lado < 0) x[1] += qtd; else x[0] += qtd; x[2]++; }
       if (qtd >= lote) { if (lado > 0) m.gb += qtd; else if (lado < 0) m.gs += qtd; m.gp += preco * qtd; }
@@ -141,7 +154,8 @@ async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE) {
     for (let k = 0; k <= np; k++) { const x = m.pv.get(Math.round((lo + k * tick) * 100) / 100) || [0, 0, 0]; hp.push(x[0], x[1], x[2]); }
     m.hp = hp; delete m.pv;
   }
-  return { minutos: [...min.values()].sort((a, b) => a.t - b.t), negocios: n };
+  fechaOrdem();
+  return { minutos: [...min.values()].sort((a, b) => a.t - b.t), negocios: n, ordens: { total: totalOrdens, lista: ordens } };
 }
 
 // ---------- indicadores gerados ----------
@@ -903,21 +917,25 @@ const dias = [];
 for (const d = new Date(hojeD); dias.length < DIAS && hojeD - d < 60 * 864e5; d.setUTCDate(d.getUTCDate() - 1)) if (util(d)) dias.push(new Date(d));
 dias.reverse();
 
-const todos = {};
+const todos = {}, grandes = {};
 for (const ativo of LISTA) {
-  const A = ATIVOS[ativo]; todos[ativo] = [];
+  const A = ATIVOS[ativo]; todos[ativo] = []; grandes[ativo] = {};
   console.log(`--- ${ativo} (${A.nome}) ---`);
   for (const dia of dias) {
     const data = iso(dia), tk = A.contrato(dia), arqCache = path.join(CACHE, `${tk}-${data}.v4.json`);
+    const arqOrdens = path.join(CACHE, `${tk}-${data}.ordens.json`);
     const fechado = data < iso(hojeD);
-    if (fechado && fs.existsSync(arqCache)) {
+    if (fechado && fs.existsSync(arqCache) && fs.existsSync(arqOrdens)) {
       const ms = JSON.parse(fs.readFileSync(arqCache, 'utf8'));
+      grandes[ativo][data] = JSON.parse(fs.readFileSync(arqOrdens, 'utf8'));
       todos[ativo].push(...ms); console.log(`${data} ${tk}: ${ms.length} minutos (guardados)`); continue;
     }
     process.stdout.write(`${data} ${tk}: baixando os negocios da B3... `);
     const zip = await baixar(tk, data);
     if (!zip) { console.log('sem negocios nesse dia'); continue; }
-    const { minutos, negocios } = await minutosDoArquivo(zip, data, A.tick, A.lote);
+    const { minutos, negocios, ordens } = await minutosDoArquivo(zip, data, A.tick, A.lote, A.piso);
+    grandes[ativo][data] = ordens;
+    if (fechado) fs.writeFileSync(arqOrdens, JSON.stringify(ordens));
     console.log(`${negocios.toLocaleString('pt-BR')} negocios, ${minutos.length} minutos`);
     if (fechado && minutos.length) fs.writeFileSync(arqCache, JSON.stringify(minutos));
     todos[ativo].push(...minutos);
@@ -946,6 +964,23 @@ const ferr = JSON.stringify({ ativos: LISTA.filter((a) => todos[a].length).map((
   return { nome: a, tick: ATIVOS[a].tick, gex: gexDe(a), gexHist: histDe(a), t: c.map((m) => m.t), hp: c.map((m) => m.hp) };
 }) });
 if (fs.existsSync(CUSTOM)) gerarIndicadores(win, topo, ferr);
+// ordens grandes (Big Trades): custom/bigtrades.json, que o indicador Big Trades le
+if (fs.existsSync(CUSTOM)) {
+  const bt = { gerado: new Date().toISOString(), agregacaoMs: AGREGACAO_MS, ativos: {} };
+  for (const a of LISTA) bt.ativos[a] = { tick: ATIVOS[a].tick, piso: ATIVOS[a].piso, gexHist: histDe(a), dias: grandes[a] };
+  const tmp = path.join(CUSTOM, 'bigtrades.json.tmp');
+  fs.writeFileSync(tmp, JSON.stringify(bt)); fs.renameSync(tmp, path.join(CUSTOM, 'bigtrades.json'));
+  // o indicador Big Trades: copia (ou baixa) a versao nova; se voce mexeu nele, salve com outro nome no Indicator editor
+  const versao = (t) => +((/\/\/ versao: (\d+)/.exec(t || '') || [])[1] || 0);
+  const destino = path.join(CUSTOM, 'big-trades.js'), modelo = path.join(path.dirname(fileURLToPath(import.meta.url)), 'big-trades.js');
+  let novo = fs.existsSync(modelo) ? fs.readFileSync(modelo, 'utf8') : null;
+  if (!novo) try {
+    const r = await fetch('https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/big-trades.js', { signal: AbortSignal.timeout(20000) });
+    if (r.ok) novo = await r.text();
+  } catch (e) { /* sem internet: fica o que ja tem */ }
+  const atual = fs.existsSync(destino) ? fs.readFileSync(destino, 'utf8') : null;
+  if (novo && novo.includes('export default') && versao(novo) > versao(atual)) fs.writeFileSync(destino, novo);
+}
 const desenhos = instalarDesenhos(RAIZ);
 if (desenhos === 'instalado') console.log('Desenhos extras instalados no terminal.');
 else if (desenhos !== 'ok') console.log('Aviso: os desenhos extras nao foram instalados (' + desenhos + ').');
@@ -955,4 +990,4 @@ for (const a of LISTA) {
   console.log(`Pronto ${a}: ${todos[a].length} velas de 1 minuto (ultimo preco ${ult.c.toLocaleString('pt-BR')}, ${new Date((ult.t - FUSO) * 1000).toISOString().slice(11, 16)} de Brasilia).`);
 }
 if (topo.length) console.log(`Corretoras que mais negociaram o WIN: ${topo.map((b) => `#${b} ${CORRETORAS[b] || ''}`.trim()).join(', ')}`);
-console.log('No terminal: Ctrl+F5 e abra CSV:WIN ou CSV:WDO. Em Indicators: "Big Bubbles", "CVD", "Fluxo WIN"; no menu de tipo de grafico: "Footprint".');
+console.log('No terminal: Ctrl+F5 e abra CSV:WIN ou CSV:WDO. Em Indicators: "Big Trades", "Big Bubbles", "CVD", "Fluxo WIN"; no menu de tipo de grafico: "Footprint".');

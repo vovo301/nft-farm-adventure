@@ -14,7 +14,7 @@
     panes: [{
       type: 'footprint', symbol: 'CSV:WIN', tf: '1m', compare: [],
       indicators: [
-        { uid: 'on-bolhas', id: 'custom:bolhas-win', params: {} },
+        { uid: 'on-bigtrades', id: 'custom:big-trades', params: {} },
         { uid: 'on-gex', id: 'custom:gex-winreal', params: {} },
       ],
     }],

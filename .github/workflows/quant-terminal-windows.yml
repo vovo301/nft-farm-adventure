@@ -35,6 +35,7 @@ jobs:
           New-Item -ItemType Directory addons | Out-Null
           Copy-Item ../*.mjs addons/
           Copy-Item ../bubbles-volume.js addons/
+          Copy-Item ../big-trades.js addons/
           Copy-Item ../QT_Fluxo.mq5 addons/
           Get-ChildItem addons | Select-Object Name, Length
 

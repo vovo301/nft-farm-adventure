@@ -26,6 +26,7 @@ fs.mkdirSync(custom, { recursive: true });
 const agora = Date.now();
 const lista = [];
 for (const f of fs.readdirSync(path.join(origem, 'custom'))) {
+  if (f.endsWith('.json') && f !== 'index.json') { fs.copyFileSync(path.join(origem, 'custom', f), path.join(custom, f)); continue; } // dados (bigtrades.json)
   if (!f.endsWith('.js')) continue;
   fs.copyFileSync(path.join(origem, 'custom', f), path.join(custom, f));
   lista.push({ file: f, id: `custom:${f.replace(/\.js$/, '')}`, mtime: agora, error: null });
