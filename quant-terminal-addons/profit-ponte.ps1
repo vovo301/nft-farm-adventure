@@ -63,6 +63,7 @@ function FontesDaPasta($wb) {
         if ($h -eq 'ultimo') { $col.ult = $c } elseif ($h -eq 'quantidade') { $col.qtt = $c }
         elseif ($h -eq 'agr. compra') { $col.agc = $c } elseif ($h -eq 'agr. venda') { $col.agv = $c }
         elseif ($h -eq 'asset' -or $h -eq 'ativo') { $col.ativo = $c }
+        elseif ($h -eq 'negocios') { $col.neg = $c }
       }
       if (-not ($col.ult -and $col.qtt)) { continue }
       if (-not $col.ativo) { $col.ativo = 1 }
@@ -114,6 +115,10 @@ Write-Host 'Ponte Profit -> Quant Terminal ligada. Deixe o Profit e o Excel aber
 $est = @{}
 $ultimoAviso = [DateTime]::MinValue
 $falhas = 0
+# status para conferir (o programa mostra no titulo; tambem em data\profit\status.txt)
+$arqStatus = Join-Path $pasta 'status.txt'
+$gravados = @{ WIN = 0; WDO = 0 }; $leitura = @{}; $ultimoStatus = [DateTime]::MinValue
+$quedas = @{ WIN = 0; WDO = 0 } # "Quantidade" que cai = e a do ultimo negocio, nao o total do dia
 while ($true) {
   $dia = [DateTime]::UtcNow.AddHours(-3).ToString('yyyyMMdd')
   foreach ($f in $fontes) {
@@ -124,6 +129,9 @@ while ($true) {
       $qtt = Num $sh.Cells.Item($l, $col.qtt).Value2
       $agc = if ($col.agc) { Num $sh.Cells.Item($l, $col.agc).Value2 } else { [double]::NaN }
       $agv = if ($col.agv) { Num $sh.Cells.Item($l, $col.agv).Value2 } else { [double]::NaN }
+      $neg = if ($col.neg) { Num $sh.Cells.Item($l, $col.neg).Value2 } else { [double]::NaN }
+      $leitura[$a] = 'ult=' + $sh.Cells.Item($l, $col.ult).Text + ' qtd=' + $sh.Cells.Item($l, $col.qtt).Text +
+        $(if ($col.agc) { ' agrC=' + $sh.Cells.Item($l, $col.agc).Text + ' agrV=' + $sh.Cells.Item($l, $col.agv).Text } else { '' })
       $falhas = 0
     } catch {
       $falhas++
@@ -131,15 +139,19 @@ while ($true) {
       continue
     }
     if (-not ($ult -gt 0) -or -not ($qtt -ge 0)) { continue }
-    if ([double]::IsNaN($agc)) { $agc = 0 }; if ([double]::IsNaN($agv)) { $agv = 0 }
+    if ([double]::IsNaN($agc)) { $agc = 0 }; if ([double]::IsNaN($agv)) { $agv = 0 }; if ([double]::IsNaN($neg)) { $neg = 0 }
     $e = $est[$a]
-    if ($null -eq $e -or $e.dia -ne $dia -or $qtt -lt $e.qtt) {
-      $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; ult = $ult; dia = $dia }
+    if ($null -eq $e -or $e.dia -ne $dia) {
+      $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; neg = $neg; ult = $ult; dia = $dia }
       continue
     }
-    $dq = [Math]::Round($qtt - $e.qtt)
+    if ($qtt -lt $e.qtt) { $quedas[$a]++ }
+    $dc = [Math]::Max(0, $agc - $e.agc); $dv = [Math]::Max(0, $agv - $e.agv); $dn = [Math]::Max(0, $neg - $e.neg)
+    if ($quedas[$a] -lt 3) { $dq = [Math]::Max(0, [Math]::Round($qtt - $e.qtt)) }          # Quantidade = total do dia
+    elseif (($dc + $dv) -gt 0) { $dq = [Math]::Round($dc + $dv) }                          # agressao acumulada
+    elseif ($dn -gt 0) { $dq = [Math]::Round($dn * [Math]::Max(1, $qtt)) }                  # negocios x quantidade do ultimo
+    else { $dq = 0 }
     if ($dq -gt 0) {
-      $dc = [Math]::Max(0, $agc - $e.agc); $dv = [Math]::Max(0, $agv - $e.agv)
       if (($dc + $dv) -gt 0) { $qc = [Math]::Round($dq * $dc / ($dc + $dv)); $qv = $dq - $qc }
       elseif ($ult -gt $e.ult) { $qc = $dq; $qv = 0 }
       elseif ($ult -lt $e.ult) { $qc = 0; $qv = $dq }
@@ -151,9 +163,17 @@ while ($true) {
       if ($qc -gt 0) { $txt += "$ms;$p;$qc;1`n" }
       if ($qv -gt 0) { $txt += "$ms;$p;$qv;-1`n" }
       if ($q0 -gt 0) { $txt += "$ms;$p;$q0;0`n" }
-      if ($txt) { [IO.File]::AppendAllText((Join-Path $pasta "qt_${a}_$dia.csv"), $txt) }
+      if ($txt) { [IO.File]::AppendAllText((Join-Path $pasta "qt_${a}_$dia.csv"), $txt); $gravados[$a] += $dq }
     }
-    $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; ult = $ult; dia = $dia }
+    $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; neg = $neg; ult = $ult; dia = $dia }
+  }
+  if (([DateTime]::UtcNow - $ultimoStatus).TotalSeconds -ge 2) {
+    $ultimoStatus = [DateTime]::UtcNow
+    $st = [DateTime]::UtcNow.AddHours(-3).ToString('HH:mm:ss') + "`n" + (($fontes | ForEach-Object {
+      $x = $est[$_.ativo]
+      "$($_.ativo) ($($_.nome)) lido do Excel: $($leitura[$_.ativo]) | contratos gravados: $($gravados[$_.ativo])" + $(if ($quedas[$_.ativo] -ge 3) { ' | modo agressao' } else { '' }) + $(if (-not $x) { ' | AINDA SEM NUMERO VALIDO' } else { '' })
+    }) -join "`n")
+    try { [IO.File]::WriteAllText($arqStatus, $st) } catch { }
   }
   if (([DateTime]::UtcNow - $ultimoAviso).TotalSeconds -ge 60) {
     $ultimoAviso = [DateTime]::UtcNow

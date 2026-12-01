@@ -243,8 +243,22 @@ function autoTick(forcar = false) {
 const ARQ_PROFIT = () => path.join(PASTA, 'data', 'app-profit.json');
 function profitLigado() { try { return JSON.parse(fs.readFileSync(ARQ_PROFIT(), 'utf8')).ligado === true; } catch { return false; } }
 function salvarProfit(ligado) { fs.mkdirSync(path.dirname(ARQ_PROFIT()), { recursive: true }); fs.writeFileSync(ARQ_PROFIT(), JSON.stringify({ ligado })); }
-let procPonte = null, procVivo = null, logPonte = '';
+let procPonte = null, procVivo = null, logPonte = '', timerStatus = null;
+// titulo da janela: o que a ponte esta lendo do Excel (data\profit\status.txt, gravado a cada 2 s)
+function mostrarStatusProfit() {
+  if (!janela || !procPonte) return;
+  const arq = path.join(PASTA, 'data', 'profit', 'status.txt');
+  let txt = '';
+  try { const st = fs.statSync(arq); if (Date.now() - st.mtimeMs < 15000) txt = fs.readFileSync(arq, 'utf8'); } catch { /* ainda nao */ }
+  if (!txt) {
+    const ult = logPonte.trim().split(/\r?\n/).pop() || 'abrindo o Excel...';
+    return janela.setTitle('Quant Terminal - Profit: ' + ult.slice(0, 160));
+  }
+  const linhas = txt.trim().split(/\r?\n/).slice(1).map((l) => l.replace(/ lido do Excel: /, ': ').replace(/\(([A-Z0-9_]+)\)/, ''));
+  janela.setTitle('Quant Terminal - TEMPO REAL Profit | ' + linhas.join(' || ').slice(0, 300));
+}
 function pararProfit() {
+  clearInterval(timerStatus); timerStatus = null;
   for (const p of [procPonte, procVivo]) { try { p && p.kill(); } catch { /* ja saiu */ } }
   procPonte = null; procVivo = null;
   try { fs.unlinkSync(path.join(PASTA, 'data', 'vivo-ativo.json')); } catch { /* ok */ }
@@ -269,7 +283,8 @@ function ligarProfit(avisar = true) {
   });
   procVivo = spawn(process.execPath, [sync, '--pasta', path.join(PASTA, 'data', 'profit'), '--fuso', '0'], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
   procVivo.on('close', () => { procVivo = null; });
-  if (janela) janela.setTitle('Quant Terminal - TEMPO REAL pelo Profit (RTD)');
+  if (janela) janela.setTitle('Quant Terminal - TEMPO REAL pelo Profit (RTD): abrindo o Excel...');
+  clearInterval(timerStatus); timerStatus = setInterval(mostrarStatusProfit, 3000);
   return true;
 }
 
