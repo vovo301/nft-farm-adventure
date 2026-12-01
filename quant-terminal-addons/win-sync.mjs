@@ -972,9 +972,27 @@ if (fs.existsSync(CUSTOM)) {
   const bt = { gerado: new Date().toISOString(), agregacaoMs: AGREGACAO_MS, ativos: {} };
   for (const a of LISTA) {
     // saldo de agressao (delta) de cada vela de 1 minuto, por dia (sem o 1o minuto = leilao de abertura)
-    const porDia = {};
-    for (const m of todos[a]) { const d = new Date((m.t - FUSO) * 1000).toISOString().slice(0, 10); (porDia[d] ||= []).push([m.t, m.ba - m.sa]); }
-    for (const [d, L] of Object.entries(porDia)) { if (grandes[a][d]) grandes[a][d].delta = L.sort((x, y) => x[0] - y[0]).slice(1); }
+    // e a agressao nos PAVIOS: [t, compra no pavio de cima, venda no pavio de cima, preco com mais compra ali,
+    //                            venda no pavio de baixo, compra no pavio de baixo, preco com mais venda ali]
+    const porDia = {}, pavDia = {}, tk = ATIVOS[a].tick;
+    for (const m of todos[a]) {
+      const d = new Date((m.t - FUSO) * 1000).toISOString().slice(0, 10);
+      (porDia[d] ||= []).push([m.t, m.ba - m.sa]);
+      if (!m.hp) continue;
+      const topo = Math.max(m.o, m.c), fundo = Math.min(m.o, m.c), h = m.hp;
+      let uB = 0, uS = 0, uP = 0, uM = -1, dS = 0, dB = 0, dP = 0, dM = -1;
+      for (let k = 0, q = h[0]; 1 + 3 * k < h.length; k++, q = Math.round((h[0] + k * tk) * 100) / 100) {
+        const cb = h[1 + 3 * k], cs = h[2 + 3 * k];
+        if (q > topo) { uB += cb; uS += cs; if (cb > uM) { uM = cb; uP = q; } }
+        if (q < fundo) { dS += cs; dB += cb; if (cs > dM) { dM = cs; dP = q; } }
+      }
+      if (uB || dS) (pavDia[d] ||= []).push([m.t, uB, uS, uP, dS, dB, dP]);
+    }
+    for (const [d, L] of Object.entries(porDia)) if (grandes[a][d]) {
+      L.sort((x, y) => x[0] - y[0]);
+      grandes[a][d].delta = L.slice(1);
+      grandes[a][d].pavios = (pavDia[d] || []).filter((x) => x[0] !== L[0][0]).sort((x, y) => x[0] - y[0]);
+    }
     bt.ativos[a] = { tick: ATIVOS[a].tick, piso: ATIVOS[a].piso, gexHist: histDe(a), dias: grandes[a] };
   }
   const tmp = path.join(CUSTOM, 'bigtrades.json.tmp');
