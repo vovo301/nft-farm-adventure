@@ -281,31 +281,7 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
     const bit = await gexBitcoin(posicoes, refPric, log);
     if (bit) out.ativos.BIT = bit; else out.avisos.push('BIT: sem dados de opcoes da Deribit');
   } catch (e) { out.avisos.push('BIT: Deribit indisponivel (' + e.message + ')'); }
-  // ---- EWZ: opcoes negociadas nos EUA (Cboe, cotacoes com atraso de 15 min), niveis em US$
-  try {
-    const ewz = await gexEwz(log);
-    if (ewz) out.ativos.EWZ = ewz; else out.avisos.push('EWZ: sem dados de opcoes da Cboe');
-  } catch (e) { out.avisos.push('EWZ: Cboe indisponivel (' + e.message + ')'); }
   return out;
-}
-
-export async function gexEwz(log = () => {}) {
-  const r = await fetch('https://cdn.cboe.com/api/global/delayed_quotes/options/EWZ.json', { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RadarGEX/1.0)', Origin: 'https://raw.githack.com' } });
-  log('Cboe EWZ: HTTP ' + r.status + ' | CORS: ' + (r.headers.get('access-control-allow-origin') || 'nenhum'));
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const j = await r.json(), d = j.data || {};
-  const S0 = +d.current_price || +d.close; if (!(S0 > 0)) return null;
-  const agora = Date.now(), opts = [];
-  for (const o of d.options || []) {
-    const m = /^EWZ(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(o.option || ''); if (!m) continue;
-    const venc = Date.UTC(2000 + +m[1], +m[2] - 1, +m[3], 21); // vence no fechamento (16h de Nova York)
-    const T = (venc - agora) / (365 * 864e5), oi = +o.open_interest, iv = +o.iv;
-    if (!(T > 0) || T > 75 / 365 || !(oi > 0) || !(iv > 0)) continue;
-    opts.push({ K: +m[5] / 1000, T, call: m[4] === 'C', oi, mult: 100, iv });
-  }
-  if (opts.length < 6) return null;
-  const n = niveis(opts, S0, 0.04, false, null); if (!n) return null;
-  return { ...n, unidade: 'US$', fonte: `Opções de EWZ (Cboe, ${opts.length} séries, atraso de 15 min)`, precoCboe: S0, prevCboe: +d.prev_day_close || null };
 }
 
 const MES_EN = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
