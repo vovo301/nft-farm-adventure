@@ -148,9 +148,11 @@ while ($true) {
     }
     # leitura com defeito (o Excel recalculando, celula vazia por um instante): descarta sem mexer no estado
     if ($quedas[$a] -lt 3 -and $qtt -lt $e.qtt) { $quedas[$a]++; continue }   # total do dia nao diminui
-    if ([Math]::Abs($ult / $e.ult - 1) -gt 0.006) {                           # salto de mais de 0,6% em 1/4 de segundo
+    $salto = [Math]::Abs($ult / $e.ult - 1)
+    if ($salto -gt 0.05) { continue }                                         # mais de 5%: e a linha de outro ativo, nunca
+    if ($salto -gt 0.006) {                                                   # 0,6% a 5%: so se durar mais de 2 segundos
       $saltos[$a]++
-      if ($saltos[$a] -lt 3) { continue }                                       # so aceita se repetir 3 leituras seguidas
+      if ($saltos[$a] -lt 9) { continue }
     }
     $saltos[$a] = 0
     $dc = [Math]::Max(0, $agc - $e.agc); $dv = [Math]::Max(0, $agv - $e.agv); $dn = [Math]::Max(0, $neg - $e.neg)

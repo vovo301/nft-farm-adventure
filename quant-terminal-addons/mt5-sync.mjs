@@ -52,10 +52,15 @@ function ler(a) {
     const c = l.split(';'); if (c.length < 4) continue;
     const ms = Number(c[0]) + FUSO_MS, preco = Number(c[1]), qtd = Number(c[2]), lado = Number(c[3]);
     if (!(preco > 0) || !(qtd > 0)) continue;
-    // filtro de defeitos: lote absurdo, ou preco mais de 0,6% longe do ultimo (so aceita se repetir 3 vezes seguidas)
+    // filtro de defeitos: lote absurdo, ou salto de preco impossivel
     if (qtd > ATIVOS[a].maxLote) continue;
-    if (E.ultPreco && Math.abs(preco / E.ultPreco - 1) > 0.006) { E.saltos = (E.saltos || 0) + 1; if (E.saltos < 3) continue; }
-    E.saltos = 0; E.ultPreco = preco;
+    // filtro de saltos: mais de 5% nunca (e a linha de outro ativo); de 0,6% a 5% so se durar mais de 2 segundos
+    if (E.ultPreco) {
+      const salto = Math.abs(preco / E.ultPreco - 1);
+      if (salto > 0.05) continue;
+      if (salto > 0.006) { if (!E.saltoDesde) E.saltoDesde = ms; if (ms - E.saltoDesde < 2000) continue; }
+    }
+    E.saltoDesde = 0; E.ultPreco = preco;
     const t = Math.floor(ms / 60000) * 60;
     let m = E.min.get(t);
     if (!m) E.min.set(t, (m = { t, o: preco, h: preco, l: preco, c: preco, v: 0, pv: new Map() }));
@@ -115,9 +120,13 @@ function lerFpHoje(a) {
 const BATIMENTO = path.join(RAIZ, 'data', 'vivo-ativo.json');
 function gravarVelas(a, lista) {
   if (!lista.length) return;
-  const ini = lista[0].m.t;
-  const antes = historico[a].filter((l) => Date.parse(l.slice(0, 20)) / 1000 < ini);
-  const hoje = lista.map(({ m }) => `${new Date(m.t * 1000).toISOString().replace('.000Z', 'Z')},${m.o},${m.h},${m.l},${m.c},${m.v}`);
+  const ini = lista[0].m.t, fim = lista[lista.length - 1].m.t, vivos = new Set(lista.map((x) => x.m.t));
+  // B3: tudo antes da ponte ligar e os minutos em que ela ficou desligada (buracos), quando a B3 ja tiver
+  const linhas = [];
+  for (const l of historico[a]) { const t = Date.parse(l.slice(0, 20)) / 1000; if (t < ini || (t < fim && !vivos.has(t))) linhas.push([t, l]); }
+  for (const { m } of lista) linhas.push([m.t, `${new Date(m.t * 1000).toISOString().replace('.000Z', 'Z')},${m.o},${m.h},${m.l},${m.c},${m.v}`]);
+  linhas.sort((x, y) => x[0] - y[0]);
+  const antes = [], hoje = linhas.map((x) => x[1]);
   fs.mkdirSync(IMPORTS, { recursive: true });
   return gravarSeguro(path.join(IMPORTS, `${a}.csv`), ['time,open,high,low,close,volume', ...antes, ...hoje].join('\n') + '\n');
 }
@@ -145,8 +154,11 @@ async function cicloCorpo() {
       // minutos de hoje antes da ponte: footprint da B3; dali em diante: a ponte
       const ini = lista.length ? lista[0].m.t : Infinity, B = fpHoje[a] || { t: [], hp: [] };
       const t = [], hp = [];
-      for (let i = 0; i < B.t.length; i++) if (B.t[i] < ini) { t.push(B.t[i]); hp.push(B.hp[i]); }
-      for (const x of lista) { t.push(x.m.t); hp.push(x.hp); }
+      const fim = lista.length ? lista[lista.length - 1].m.t : -Infinity, vivos = new Set(lista.map((x) => x.m.t)), pares = [];
+      for (let i = 0; i < B.t.length; i++) if (B.t[i] < ini || (B.t[i] < fim && !vivos.has(B.t[i]))) pares.push([B.t[i], B.hp[i]]);
+      for (const x of lista) pares.push([x.m.t, x.hp]);
+      pares.sort((x, y) => x[0] - y[0]);
+      for (const [tt, h] of pares) { t.push(tt); hp.push(h); }
       vivo.ativos[a] = { tick: ATIVOS[a].tick, t, hp };
       // ultimos candles (o terminal atualiza o candle atual direto daqui, a cada meio segundo)
       vivo.velas[a] = lista.slice(-3).map(({ m }) => ({ time: m.t, open: m.o, high: m.h, low: m.l, close: m.c, volume: m.v }));
