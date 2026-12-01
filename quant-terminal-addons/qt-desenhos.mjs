@@ -195,8 +195,9 @@ const RESET = `    { // gex-sync reset
     }
 `;
 function aplicarReset(b) {
-  // ao abrir: 100 candles na tela (eram 160, ficava espremido)
-  b = b.replace('from: Math.max(0, this.shown.length - 160),', 'from: Math.max(0, this.shown.length - 100), // gex-sync zoom inicial');
+  // ao abrir: 60 candles na tela (eram 160, ficava espremido)
+  b = b.replace('from: Math.max(0, this.shown.length - 160),', 'from: Math.max(0, this.shown.length - 60), // gex-sync zoom inicial');
+  b = b.replace('from: Math.max(0, this.shown.length - 100), // gex-sync zoom inicial', 'from: Math.max(0, this.shown.length - 60), // gex-sync zoom inicial');
   if (b.includes('// gex-sync reset')) return b;
   if (!b.includes(RESET_ANCORA)) return null;
   return b.replace(RESET_ANCORA, RESET + RESET_ANCORA);
