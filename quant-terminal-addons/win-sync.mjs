@@ -61,10 +61,12 @@ function vencIbov(y, m) { // quarta-feira mais próxima do dia 15 (dia útil seg
   const x = new Date(d15.getTime() + off * 864e5); while (!util(x)) x.setUTCDate(x.getUTCDate() + 1); return x;
 }
 function contratoWin(dia) { // contrato vigente naquele dia (meses pares, vence na quarta perto do dia 15)
+  // no dia util anterior ao vencimento e no proprio dia o volume ja esta no seguinte: troca automatica
   const LET = 'FGHJKMNQUVXZ';
+  const prox = new Date(dia); do prox.setUTCDate(prox.getUTCDate() + 1); while (!util(prox));
   for (let k = 0; k < 14; k++) {
     const y = dia.getUTCFullYear() + Math.floor((dia.getUTCMonth() + k) / 12), m = (dia.getUTCMonth() + k) % 12;
-    if (m % 2 === 1 && vencIbov(y, m) >= dia) return 'WIN' + LET[m] + String(y).slice(2);
+    if (m % 2 === 1 && vencIbov(y, m) > prox) return 'WIN' + LET[m] + String(y).slice(2);
   }
   return null;
 }
@@ -960,20 +962,15 @@ function ultimoVencWin(ref) {
   return v;
 }
 const diasDe = (ativo) => {
-  if (ativo === 'WDO') { // WDO: desde o primeiro dia do contrato vigente (sem misturar com o contrato que venceu)
-    const atual = contratoWdo(hojeD), lista = [];
-    for (const d = new Date(hojeD); hojeD - d < 45 * 864e5; d.setUTCDate(d.getUTCDate() - 1)) {
-      if (!util(d)) continue;
-      if (contratoWdo(d) !== atual) break;
-      lista.push(new Date(d));
-    }
-    return lista.reverse();
+  // WIN e WDO: desde o primeiro dia do contrato vigente (sem misturar com o que venceu). Quando o contrato troca,
+  // o grafico recomeca sozinho no contrato novo
+  const contrato = ATIVOS[ativo].contrato, atual = contrato(hojeD), lista = [];
+  for (const d = new Date(hojeD); hojeD - d < 75 * 864e5; d.setUTCDate(d.getUTCDate() - 1)) {
+    if (!util(d)) continue;
+    if (contrato(d) !== atual) break;
+    lista.push(new Date(d));
   }
-  if (ativo !== 'WIN') return dias;
-  const v = ultimoVencWin(hojeD); if (!v) return dias;
-  const lista = [];
-  for (const d = new Date(v.getTime() + 864e5); d <= hojeD; d.setUTCDate(d.getUTCDate() + 1)) if (util(d)) lista.push(new Date(d));
-  return lista.length >= dias.length ? lista : dias;
+  return lista.reverse();
 };
 const FP_DIAS = 3; // footprint, bolhas e perfil embutidos so nos ultimos 3 pregoes (os outros carregam no replay)
 

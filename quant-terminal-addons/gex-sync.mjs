@@ -328,7 +328,9 @@ function codigoWin(hoje) {
   for (let k = 0; k < 14; k++) {
     const y = hoje.getUTCFullYear() + Math.floor((hoje.getUTCMonth() + k) / 12), m = (hoje.getUTCMonth() + k) % 12;
     if (m % 2 !== 1) continue;
-    if (vIbov(y, m) >= D(hoje.getUTCFullYear(), hoje.getUTCMonth(), hoje.getUTCDate())) return 'WIN' + LET[m] + String(y).slice(2);
+    // no dia util anterior ao vencimento e no proprio dia o volume ja esta no seguinte: troca automatica
+    const prox = D(hoje.getUTCFullYear(), hoje.getUTCMonth(), hoje.getUTCDate()); do prox.setUTCDate(prox.getUTCDate() + 1); while (!util(prox));
+    if (vIbov(y, m) > prox) return 'WIN' + LET[m] + String(y).slice(2);
   }
   return null;
 }
