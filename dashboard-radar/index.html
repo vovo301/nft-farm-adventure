@@ -1059,7 +1059,8 @@ function tese(a) {
   }
   if (isFinite(L.emMin) && isFinite(L.emMax)) partes.push(P > L.emMax ? 'O preço está <b>acima do Expected Move</b>: movimento esticado.' : P < L.emMin ? 'O preço está <b>abaixo do Expected Move</b>: movimento esticado.' : `Dentro do Expected Move (${fmtN(L.emMin, d)}–${fmtN(L.emMax, d)}).`);
   if (a.divergente) partes.push('⚠ O regime mudou desde o relatório (o preço cruzou o Flip).');
-  if (L.auto && L.g) partes.push(`Níveis calculados com ${L.g.nOpcoes} opções da B3 (fechamento de ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')}${L.g.ivDe ? `; volatilidade com preços de ${L.g.ivDe.split('-').reverse().slice(0, 2).join('/')}, pois a B3 não publicou os do dia` : ''}).`);
+  if (L.auto && L.g && L.tk === 'BIT') partes.push(`Níveis calculados com ${L.g.nOpcoes} opções de BTC da Deribit (${new Date(S.gex.geradoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 17)}), em dólar, convertidos para o BIT pelo dólar da B3 (${(L.g.escala || 0).toFixed(4)}). A B3 não tem opções de Bitcoin em aberto.`);
+  else if (L.auto && L.g) partes.push(`Níveis calculados com ${L.g.nOpcoes} opções da B3 (fechamento de ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')}${L.g.ivDe ? `; volatilidade com preços de ${L.g.ivDe.split('-').reverse().slice(0, 2).join('/')}, pois a B3 não publicou os do dia` : ''}).`);
   if (a.vencido) partes.push(`⚠ <b>Os níveis são do vencimento de ${ddmm(a.venc.ref)}, que já passou</b>. O próximo é ${ddmm(a.venc.prox)}: atualize os níveis.`);
   else if (a.venc) partes.push(`Vencimento de referência: ${ddmm(a.venc.ref)}.`);
   if (a.warns.length) partes.push(`⚠ Níveis suspeitos: ${esc(a.warns.join(', '))}.`);
