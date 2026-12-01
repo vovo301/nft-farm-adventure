@@ -28,7 +28,7 @@ const IMPORTS = path.join(DADOS, 'imports');
 const RAPIDO = process.argv.includes('--rapido');
 // ponte ao vivo ligada (profit-ponte / mt5-sync gravam data/vivo-ativo.json a cada 2 s)?
 const AO_VIVO = (() => { try { return Date.now() - JSON.parse(fs.readFileSync(path.join(process.env.WIN_ROOT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), 'data', 'vivo-ativo.json'), 'utf8')).em < 30000; } catch { return false; } })();
-if (RAPIDO && AO_VIVO) { console.log('Tempo real ligado (Profit/MT5): hoje vem so da ponte, nada a baixar da B3.'); process.exit(0); }
+// com a ponte ao vivo ligada, o modo rapido continua baixando a B3 so para o historico e o fluxo de estrangeiros/bancos
 const DIAS = Math.max(1, Math.min(30, parseInt(process.argv[2] || '5', 10) || 5));
 const FUSO = 3 * 3600;      // horário de Brasília = UTC-3
 const LOTE_GRANDE = 100;    // contratos num único negócio (WIN)
@@ -42,6 +42,8 @@ const CORRETORAS = {
   262: 'Mirae', 308: 'Clear', 386: 'Rico', 1099: 'Inter', 1130: 'StoneX', 1618: 'Ideal', 1982: 'Modal', 4090: 'Toro',
 };
 const ESTRANGEIRAS = [8, 13, 16, 40, 45, 77, 238, 251]; // UBS, Merrill, JPM, MS, CS, Citi, Goldman, BNP
+const BANCOS = [27, 72, 85, 114]; // Santander, Bradesco, BTG Pactual, Itau
+const GRUPO = Object.fromEntries([...ESTRANGEIRAS.map((c) => [String(c), 'e']), ...BANCOS.map((c) => [String(c), 'b'])]);
 
 // ---------- calendário B3 ----------
 function pascoa(y) {
@@ -166,6 +168,7 @@ async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE, piso = 
       if (qtd >= lote) { if (lado > 0) m.gb += qtd; else if (lado < 0) m.gs += qtd; m.gp += preco * qtd; }
       const cp = c[9], vd = c[10];
       if (cp !== vd) { m.net[cp] = (m.net[cp] || 0) + qtd; m.net[vd] = (m.net[vd] || 0) - qtd; }
+      { const ag = lado > 0 ? cp : lado < 0 ? vd : null, g = ag && GRUPO[ag]; if (g && cp !== vd) { m.ag ||= { e: 0, b: 0 }; m.ag[g] += lado * qtd; } } // agressao por grupo
     }
   } catch (e) {
     if (!min.size) throw e; // arquivo cortado no fim: fica com o que deu para ler
@@ -1114,6 +1117,76 @@ if (fs.existsSync(CUSTOM)) {
   } catch (e) { /* sem internet: fica o que ja tem */ }
   const atual = fs.existsSync(destino) ? fs.readFileSync(destino, 'utf8') : null;
   if (novo && novo.includes('export default') && versao(novo) > versao(atual)) fs.writeFileSync(destino, novo);
+}
+// ---------- fluxo de ESTRANGEIROS x BANCOS (corretoras da B3), em R$: indice = WIN + IND, dolar = WDO + DOL ----------
+// Posicao: corretora compradora soma, vendedora subtrai. Agressao: quem bateu no preco (regra do tick).
+// Dados da B3 (~15 min de atraso). O semaforo do terminal e o Radar leem custom/fluxo-players.json.
+const MULT_RS = { WIN: 0.2, IND: 1, WDO: 10, DOL: 50 }; // R$ por ponto por contrato (WDO/DOL: pontos = R$ por US$ 1.000)
+async function fluxoCheio(tk, data, mult) { // IND e DOL (arquivos pequenos): por minuto [t, est, ban, agrEst, agrBan] em R$
+  const zip = await baixar(tk, data); if (!zip) return null;
+  const nl = zip.readUInt16LE(26), el = zip.readUInt16LE(28);
+  const linhas = readline.createInterface({ input: Readable.from([zip.subarray(30 + nl + el)]).pipe(zlib.createInflateRaw()), crlfDelay: Infinity });
+  const base = Date.UTC(+data.slice(0, 4), +data.slice(5, 7) - 1, +data.slice(8, 10)) / 1000 + FUSO;
+  const min = new Map(); let cab = true, ult = 0, lado = 0;
+  try {
+    for await (const l of linhas) {
+      if (cab) { cab = false; continue; }
+      const c = l.split(';'); if (c.length < 11 || c[2] !== '0' || c[8] !== data) continue;
+      const p = parseFloat(c[3].replace(',', '.')), q = parseInt(c[4], 10), h = c[5]; if (!(p > 0) || !(q > 0) || h.length < 7) continue;
+      lado = p > ult ? 1 : p < ult ? -1 : lado; ult = p;
+      const t = base + +h.slice(0, h.length - 7) * 3600 + +h.slice(-7, -5) * 60, v = p * q * mult, cp = c[9], vd = c[10];
+      let m = min.get(t); if (!m) min.set(t, (m = [t, 0, 0, 0, 0]));
+      if (cp === vd) continue;
+      const gc = GRUPO[cp], gv = GRUPO[vd];
+      if (gc === 'e') m[1] += v; if (gv === 'e') m[1] -= v; if (gc === 'b') m[2] += v; if (gv === 'b') m[2] -= v;
+      const ga = lado > 0 ? gc : lado < 0 ? gv : null; if (ga === 'e') m[3] += lado * v; if (ga === 'b') m[4] += lado * v;
+    }
+  } catch (e) { if (!min.size) return null; }
+  return [...min.values()].sort((a, b) => a[0] - b[0]);
+}
+function fluxoDosMinutos(ms, mult) { // WIN e WDO: do saldo por corretora que ja esta em cada minuto
+  return ms.map((m) => {
+    let e = 0, b = 0;
+    for (const [k, v] of Object.entries(m.net || {})) { const g = GRUPO[k]; if (g === 'e') e += v; else if (g === 'b') b += v; }
+    const f = m.c * mult;
+    return [m.t, e * f, b * f, ((m.ag && m.ag.e) || 0) * f, ((m.ag && m.ag.b) || 0) * f];
+  });
+}
+if (fs.existsSync(CUSTOM)) {
+  try {
+    const grupos = { indice: [['WIN', 'IND']], dolar: [['WDO', 'DOL']] }, saida = { gerado: new Date().toISOString(), fonte: 'B3 (corretoras), atraso ~15 min', estrangeiras: ESTRANGEIRAS.map((c) => CORRETORAS[c] || c), bancos: BANCOS.map((c) => CORRETORAS[c] || c) };
+    for (const [nome, [[mini, cheio]]] of Object.entries(grupos)) {
+      const porDia = {}; // data -> mapa minuto -> [t, e, b, ae, ab]
+      const soma = (lista) => { for (const r of lista) { const d = new Date((r[0] - FUSO) * 1000).toISOString().slice(0, 10), M = (porDia[d] ||= new Map()); const x = M.get(r[0]) || M.set(r[0], [r[0], 0, 0, 0, 0]).get(r[0]); for (let i = 1; i < 5; i++) x[i] += r[i]; } };
+      // ultimos 22 pregoes, cada dia com o contrato vigente naquele dia (o fluxo de dinheiro nao depende do contrato)
+      const ultimos = []; for (const d = new Date(hojeD); ultimos.length < 22 && hojeD - d < 45 * 864e5; d.setUTCDate(d.getUTCDate() - 1)) if (util(d)) ultimos.unshift(new Date(d));
+      const jaTem = new Set((todos[mini] || []).map((m) => new Date((m.t - FUSO) * 1000).toISOString().slice(0, 10)));
+      if (todos[mini] && todos[mini].length) soma(fluxoDosMinutos(todos[mini], MULT_RS[mini]));
+      for (const dia of ultimos) { // mini de dias do contrato anterior: do que ja esta guardado
+        const data = iso(dia); if (jaTem.has(data)) continue;
+        const arq = path.join(CACHE, `${ATIVOS[mini].contrato(dia)}-${data}.v4.json`);
+        if (fs.existsSync(arq)) { try { soma(fluxoDosMinutos(JSON.parse(fs.readFileSync(arq, 'utf8')), MULT_RS[mini])); } catch { /* ok */ } }
+      }
+      // contrato cheio: dias fechados ficam guardados
+      for (const dia of ultimos) {
+        const data = iso(dia), tk = cheio + ATIVOS[mini].contrato(dia).slice(3), arq = path.join(CACHE, `${tk}-${data}.fluxo.json`);
+        const fechado = data < iso(hojeD);
+        let lista = null;
+        if (fechado && fs.existsSync(arq)) lista = JSON.parse(fs.readFileSync(arq, 'utf8'));
+        else if (!(RAPIDO && fechado)) { try { lista = await fluxoCheio(tk, data, MULT_RS[cheio]); } catch (e) { lista = null; } if (lista && fechado) fs.writeFileSync(arq, JSON.stringify(lista)); }
+        if (lista) soma(lista);
+      }
+      const dias = Object.keys(porDia).sort();
+      const resumo = dias.map((d) => { const v = [...porDia[d].values()]; return { data: d, est: Math.round(v.reduce((a, x) => a + x[1], 0)), ban: Math.round(v.reduce((a, x) => a + x[2], 0)), agrEst: Math.round(v.reduce((a, x) => a + x[3], 0)), agrBan: Math.round(v.reduce((a, x) => a + x[4], 0)) }; });
+      const ult = dias[dias.length - 1], curva = []; let ce = 0, cb = 0, ae = 0, ab = 0;
+      if (ult) for (const x of [...porDia[ult].values()].sort((a, b) => a[0] - b[0])) { ce += x[1]; cb += x[2]; ae += x[3]; ab += x[4]; curva.push([x[0], Math.round(ce), Math.round(cb), Math.round(ae), Math.round(ab)]); }
+      saida[nome] = { hoje: resumo[resumo.length - 1] || null, curva, dias: resumo.slice(-22) };
+    }
+    const tmp = path.join(CUSTOM, 'fluxo-players.json.tmp');
+    fs.writeFileSync(tmp, JSON.stringify(saida)); fs.renameSync(tmp, path.join(CUSTOM, 'fluxo-players.json'));
+    const bi = (v) => (v >= 0 ? '+' : '') + (v / 1e9).toFixed(2) + ' bi';
+    for (const n of ['indice', 'dolar']) { const h = saida[n].hoje; if (h) console.log(`Fluxo ${n === 'indice' ? 'indice (WIN+IND)' : 'dolar (WDO+DOL)'} ${h.data}: estrangeiros ${bi(h.est)}, bancos ${bi(h.ban)}`); }
+  } catch (e) { console.log('Aviso: nao consegui calcular o fluxo de estrangeiros/bancos (' + e.message + ').'); }
 }
 const desenhos = RAPIDO ? 'ok' : instalarDesenhos(RAIZ);
 if (desenhos === 'instalado') console.log('Desenhos extras instalados no terminal.');

@@ -231,7 +231,7 @@ function salvarAuto(ligado) { fs.mkdirSync(path.dirname(ARQ_AUTO()), { recursive
 let autoRodando = false;
 function autoTick(forcar = false) {
   if (!janela || rodando || autoRodando || (!forcar && !autoLigado())) return;
-  if (procPonte) return; // tempo real do Profit ligado: nada de dados atrasados da B3 para hoje
+  // com o tempo real do Profit ligado, a B3 continua vindo so para o fluxo de estrangeiros/bancos e o historico
   const b = new Date(Date.now() - 3 * 3600e3), dow = b.getUTCDay(), min = b.getUTCHours() * 60 + b.getUTCMinutes();
   if (!forcar && (dow === 0 || dow === 6 || min < 9 * 60 + 3 || min > 18 * 60 + 45)) return;
   const arq = path.join(PASTA, 'scripts', 'win-sync.mjs'); if (!fs.existsSync(arq)) return;

@@ -325,6 +325,21 @@ function aplicarPosicaoChart(b) {
   return b;
 }
 
+// index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/3c1746e9321ae995f08b992761d959ec2969f4cf/dashboard-radar/index.html?semaforo=1';
+const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
+          <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
+          <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0" style="width:100%;height:330px;border:0;display:block;background:transparent"></iframe>
+          <script>try{if(localStorage.getItem('qtSemaforoRecolhido')==='1'){document.getElementById('qtSemaforoFrame').style.display='none';document.getElementById('qtSemaforoBtn').textContent='\u25BC semaforo';}}catch(e){}</script>
+        </div><!-- /gex-sync semaforo -->
+        `;
+function aplicarSemaforo(h) {
+  h = h.replace(/<!-- gex-sync semaforo -->[\s\S]*?<!-- \/gex-sync semaforo -->\s*/, '');
+  const ancora = '<div class="tabs" id="sideTabs">';
+  if (!h.includes(ancora)) return h; // outra versao do terminal: sem semaforo, sem quebrar nada
+  return h.replace(ancora, SEMAFORO_HTML + ancora);
+}
+
 // app.js: salvar o alvo da posição junto com o desenho
 const VIVO_APP = `    // >>> gex-sync vivo
     // redesenha sem perder o zoom: guarda a faixa de tempo (se nao estiver no fim) e a de preco (se ajustada a mao)
@@ -366,6 +381,15 @@ const VIVO_APP = `    // >>> gex-sync vivo
     };
     const vivo = async () => { // dados ao vivo do MT5 (mt5-sync): redesenha o WIN e o WDO quando mudam
       protegerZoom();
+      // fluxo Estrangeiros x Bancos (win-sync) para o semaforo do painel da direita, a cada minuto
+      if (Date.now() - (globalThis.QT_FLUXO_EM || 0) > 60000) {
+        globalThis.QT_FLUXO_EM = Date.now();
+        try {
+          const rf = await fetch("/custom/fluxo-players.json?t=" + Date.now(), { cache: "no-store" });
+          const fr = document.getElementById("qtSemaforoFrame");
+          if (rf.ok && fr && fr.contentWindow) fr.contentWindow.postMessage({ tipo: "qt-fluxo", dados: await rf.json() }, "*");
+        } catch { /* sem fluxo */ }
+      }
       try {
         const r = await fetch("/custom/qt-vivo.json?t=" + Date.now(), { cache: "no-store" });
         if (r.ok) {
@@ -461,7 +485,12 @@ export function instalarDesenhos(raiz) {
   const t = t0 === null ? null : aplicarApp(t0);
   if (t0 !== null && t === null) return 'esta versao do terminal mudou (salvar posicao); me avise no chat';
   if (t !== t0) fs.writeFileSync(ap, t);
-  if (a === a0 && b === b0 && c === c0) return t !== t0 ? 'instalado' : 'ok';
+  // semaforo de direcao no topo do painel da direita (antes de Watchlist / Alerts / Calendar / News)
+  const ix = path.join(raiz, 'public', 'index.html');
+  const h0 = fs.existsSync(ix) ? fs.readFileSync(ix, 'utf8') : null;
+  const h = h0 === null ? null : aplicarSemaforo(h0);
+  if (h !== null && h !== h0) fs.writeFileSync(ix, h);
+  if (a === a0 && b === b0 && c === c0) return t !== t0 || h !== h0 ? 'instalado' : 'ok';
   fs.writeFileSync(vp, a); fs.writeFileSync(ch, b);
   if (c !== c0) fs.writeFileSync(dr, c);
   return 'instalado';
