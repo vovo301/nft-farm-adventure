@@ -252,7 +252,8 @@
   </style>
   <style>
     body.mini > *:not(#termoCard):not(style):not(script) { display: none !important; }
-    html.mini, body.mini { background: var(--qt-bg, #1e222d) !important; color: var(--qt-texto, #d1d4dc); }
+    body.mini { background: var(--qt-bg, #1e222d) !important; color: var(--qt-texto, #d1d4dc); }
+    html.mini { background: var(--qt-bg, #1e222d); scrollbar-width: none; }
     body.mini { padding: 4px !important; margin: 0 !important; }
     body.mini #termoCard, body.mini .termo { background: var(--qt-bg, #1e222d) !important; }
     body.mini #termoCard { margin: 0 !important; padding: 6px !important; border: 0; }
@@ -270,7 +271,7 @@
     body.mini .fluxo .fl { display: grid; grid-template-columns: 66px 58px 52px 1fr; gap: 3px; align-items: baseline; line-height: 1.45; white-space: nowrap; font-size: .66rem; }
     body.mini .fluxo .ag { opacity: .85; text-align: right; }
     body.mini .fluxo .rod { font-size: .58rem; opacity: .55; text-align: right; margin-top: -2px; }
-    html.mini, body.mini { overflow: hidden !important; }
+    body.mini::-webkit-scrollbar, html.mini::-webkit-scrollbar { display: none; width: 0; }
     body.mini .termos { margin-top: 0 !important; }
     body.mini #termoCard { margin: 0 !important; padding: 2px !important; }
     body.mini .termo .fat span { font-size: .6rem; padding: 0 4px; }
