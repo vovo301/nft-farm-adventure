@@ -4,11 +4,10 @@
 # (lado 1 = agressao compradora, -1 = vendedora, 0 = sem lado), com a agressao REAL do Profit (AGRVOLC / AGRVOLV).
 # O mt5-sync.mjs le esses arquivos e atualiza o grafico (velas, footprint, bolhas) a cada 2 segundos.
 #
-# Duas formas (a ponte tenta nesta ordem):
-#  1) Planilha que VOCE abriu: no Profit, Exportar em Tempo Real > RTD > Copiar, e cole no Excel (celula A1).
-#     A ponte acha as linhas WINFUT / WDOFUT (ou DOLFUT) e as colunas Ultimo, Quantidade, Agr. Compra e Agr. Venda.
-#  2) Se nao achar, abre o Excel e cria a planilha sozinha com as formulas RTD.
-param([int]$IntervaloMs = 250, [string]$Win = 'WINFUT_F_0', [string]$Wdo = 'WDOFUT_F_0')
+# Usa a SUA planilha (profit-rtd.xlsx, em Documentos ou subpastas): no Profit, Exportar em Tempo Real > RTD > Copiar,
+# colado no Excel. Abre essa planilha no EXCEL da Microsoft (EXCEL.EXE, nao o WPS) e acha as linhas WINFUT / WDOFUT
+# (ou DOLFUT) e as colunas Ultimo, Quantidade, Agr. Compra e Agr. Venda.
+param([int]$IntervaloMs = 250, [string]$Arquivo = '', [string]$Win = 'WINFUT_F_0', [string]$Wdo = 'WDOFUT_F_0')
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent $PSScriptRoot
 $pasta = Join-Path $raiz 'data\profit'
@@ -30,77 +29,84 @@ function Tentar($bloco, [int]$vezes = 20) { # o Excel recusa chamadas enquanto e
   for ($i = 1; $i -le $vezes; $i++) { try { return & $bloco } catch { if ($i -eq $vezes) { throw }; Start-Sleep -Milliseconds 500 } }
 }
 
-# ---------- 1) planilha colada do Profit num Excel ja aberto ----------
-function AcharColada() {
-  try { $xl = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application') } catch { return $null }
-  foreach ($wb in $xl.Workbooks) {
-    foreach ($sh in $wb.Worksheets) {
-      $uso = $sh.UsedRange
-      $nl = [Math]::Min($uso.Rows.Count + $uso.Row, 60); $nc = [Math]::Min($uso.Columns.Count + $uso.Column, 40)
-      for ($l = 1; $l -le $nl; $l++) {
-        $col = @{}
-        for ($c = 1; $c -le $nc; $c++) {
-          $h = SemAcento $sh.Cells.Item($l, $c).Text
-          if ($h -eq 'ultimo') { $col.ult = $c } elseif ($h -eq 'quantidade') { $col.qtt = $c }
-          elseif ($h -eq 'agr. compra') { $col.agc = $c } elseif ($h -eq 'agr. venda') { $col.agv = $c }
-          elseif ($h -eq 'asset' -or $h -eq 'ativo') { $col.ativo = $c }
-        }
-        if (-not ($col.ult -and $col.qtt)) { continue }
-        if (-not $col.ativo) { $col.ativo = 1 }
-        $fontes = @()
-        for ($k = $l + 1; $k -le $nl; $k++) {
-          $nome = ("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper()
-          $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*') { 'WDO' } else { $null }
-          if ($a -and -not ($fontes | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col } }
-        }
-        if ($fontes.Count) { return $fontes }
+# ---------- a planilha profit-rtd e o Excel da Microsoft ----------
+function AcharArquivo() {
+  if ($Arquivo -and (Test-Path -LiteralPath $Arquivo)) { return (Resolve-Path -LiteralPath $Arquivo).Path }
+  $cfg = Join-Path $raiz 'data\profit-arquivo.txt'
+  if (Test-Path $cfg) { $c = (Get-Content -LiteralPath $cfg -Encoding UTF8 -TotalCount 1).Trim(); if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
+  foreach ($base in @([Environment]::GetFolderPath('MyDocuments'), (Join-Path $env:USERPROFILE 'Documents'), (Join-Path $env:USERPROFILE 'OneDrive'), (Join-Path $env:USERPROFILE 'Desktop'))) {
+    if (-not $base -or -not (Test-Path -LiteralPath $base)) { continue }
+    $f = Get-ChildItem -LiteralPath $base -Recurse -Depth 4 -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -like 'profit-rtd*.xls*' -or $_.Name -like 'profit rtd*.xls*' -or $_.Name -like 'profit_rtd*.xls*' } |
+      Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($f) { return $f.FullName }
+  }
+  return $null
+}
+function AcharExcel() {
+  foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe')) {
+    try { $v = (Get-ItemProperty -LiteralPath $k -ErrorAction Stop).'(default)'; if ($v -and (Test-Path -LiteralPath $v)) { return $v } } catch { }
+  }
+  foreach ($p in @("$env:ProgramFiles\Microsoft Office\root\Office16\EXCEL.EXE", "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\EXCEL.EXE",
+                    "$env:ProgramFiles\Microsoft Office\Office16\EXCEL.EXE", "${env:ProgramFiles(x86)}\Microsoft Office\Office16\EXCEL.EXE",
+                    "$env:ProgramFiles\Microsoft Office\root\Office15\EXCEL.EXE")) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
+  return $null
+}
+function FontesDaPasta($wb) {
+  foreach ($sh in $wb.Worksheets) {
+    $uso = $sh.UsedRange
+    $nl = [Math]::Min($uso.Rows.Count + $uso.Row, 60); $nc = [Math]::Min($uso.Columns.Count + $uso.Column, 40)
+    for ($l = 1; $l -le $nl; $l++) {
+      $col = @{}
+      for ($c = 1; $c -le $nc; $c++) {
+        $h = SemAcento $sh.Cells.Item($l, $c).Text
+        if ($h -eq 'ultimo') { $col.ult = $c } elseif ($h -eq 'quantidade') { $col.qtt = $c }
+        elseif ($h -eq 'agr. compra') { $col.agc = $c } elseif ($h -eq 'agr. venda') { $col.agv = $c }
+        elseif ($h -eq 'asset' -or $h -eq 'ativo') { $col.ativo = $c }
       }
+      if (-not ($col.ult -and $col.qtt)) { continue }
+      if (-not $col.ativo) { $col.ativo = 1 }
+      $fontes = @()
+      for ($k = $l + 1; $k -le $nl; $k++) {
+        $nome = ("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper()
+        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*') { 'WDO' } else { $null }
+        if ($a -and -not ($fontes | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col } }
+      }
+      if ($fontes.Count) { return $fontes }
     }
   }
   return $null
 }
 
-# ---------- 2) cria a planilha sozinha ----------
-function CriarPlanilha() {
-  $xl = New-Object -ComObject Excel.Application
-  $xl.Visible = $true
-  $xl.DisplayAlerts = $false
-  Start-Sleep -Seconds 2
-  $wb = Tentar { $xl.Workbooks.Add() }
-  $sh = Tentar { $wb.Worksheets.Item(1) }
-  $cab = @('Asset', 'Ultimo', 'Quantidade', 'Agr. Compra', 'Agr. Venda', 'Negocios', 'Hora')
-  $cod = @('', 'ULT', 'QTT', 'AGRVOLC', 'AGRVOLV', 'NEG', 'HOR')
-  for ($c = 0; $c -lt $cab.Count; $c++) { $cc = $c + 1; Tentar { $sh.Cells.Item(1, $cc).Value2 = $cab[$c] } | Out-Null }
-  $lin = 1; $fontes = @()
-  foreach ($par in @(@('WIN', $Win), @('WDO', $Wdo))) {
-    $lin++; $l = $lin
-    Tentar { $sh.Cells.Item($l, 1).Value2 = $par[1] } | Out-Null
-    for ($c = 1; $c -lt $cab.Count; $c++) {
-      $cc = $c + 1
-      $en = '=RTD("RTDTrading.RTDServer",,"' + $par[1] + '","' + $cod[$c] + '")'
-      $pt = '=RTD("RTDTrading.RTDServer";;"' + $par[1] + '";"' + $cod[$c] + '")'
-      try { Tentar { $sh.Cells.Item($l, $cc).Formula = $en } 6 | Out-Null }
-      catch { Tentar { $sh.Cells.Item($l, $cc).FormulaLocal = $pt } 6 | Out-Null }
-    }
-    $fontes += @{ ativo = $par[0]; nome = $par[1]; sh = $sh; lin = $l; col = @{ ult = 2; qtt = 3; agc = 4; agv = 5; ativo = 1 } }
-  }
-  try { $xl.RTD.ThrottleInterval = 0 } catch { }
-  Tentar { $sh.Cells.Item(5, 1).Value2 = 'Deixe esta planilha aberta (pode minimizar). Fechar o Excel desliga o tempo real.' } | Out-Null
-  return $fontes
+$arq = AcharArquivo
+if (-not $arq) {
+  Write-Host 'Nao achei a planilha profit-rtd.xlsx em Documentos. Salve a planilha do Profit (RTD > Copiar > colar no Excel, celula A1)'
+  Write-Host 'com o nome profit-rtd.xlsx em Documentos (pode ser numa subpasta) e ligue de novo.'
+  exit 1
 }
-
-$fontes = AcharColada
-if ($fontes) { Write-Host ("Usando a planilha do Profit que ja esta aberta no Excel: " + (($fontes | ForEach-Object { $_.nome }) -join ', ')) }
-else {
-  try { $fontes = CriarPlanilha; Write-Host 'Criei a planilha RTD no Excel.' }
-  catch {
-    Write-Host ('Nao consegui criar a planilha no Excel (' + $_.Exception.Message + ').')
-    Write-Host 'Faca assim: no Profit, Exportar em Tempo Real > marque RTD > Copiar; abra o Excel e cole na celula A1.'
-    Write-Host 'A ponte fica esperando essa planilha...'
-    while (-not $fontes) { Start-Sleep -Seconds 5; $fontes = AcharColada }
-    Write-Host ("Achei a planilha: " + (($fontes | ForEach-Object { $_.nome }) -join ', '))
-  }
+Write-Host "Planilha: $arq"
+$excel = AcharExcel
+if (-not $excel) { Write-Host 'Nao achei o Excel da Microsoft (EXCEL.EXE) neste computador. O RTD do Profit precisa do Excel.'; exit 1 }
+Write-Host "Excel: $excel"
+# abre a planilha no Excel da Microsoft (se ja estiver aberta, so traz para frente)
+Start-Process -FilePath $excel -ArgumentList ('"' + $arq + '"')
+# espera a janela do EXCEL mostrar a planilha (pegar o arquivo antes disso poderia abrir no WPS)
+$nomeArq = [IO.Path]::GetFileNameWithoutExtension($arq)
+$pronto = $false
+for ($i = 0; $i -lt 90 -and -not $pronto; $i++) {
+  Start-Sleep -Seconds 1
+  $pronto = [bool](Get-Process -Name EXCEL -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$nomeArq*" })
 }
+$wb = $null
+for ($i = 0; $i -lt 20 -and $pronto -and -not $wb; $i++) {
+  try { $wb = [Runtime.InteropServices.Marshal]::BindToMoniker($arq); $null = $wb.Name } catch { $wb = $null; Start-Sleep -Seconds 1 }
+}
+if (-not $wb) { Write-Host 'O Excel nao abriu a planilha a tempo. Abra o profit-rtd.xlsx no Excel e ligue de novo.'; exit 1 }
+try { $wb.Application.RTD.ThrottleInterval = 0 } catch { }
+$fontes = $null
+for ($i = 0; $i -lt 30 -and -not $fontes; $i++) { try { $fontes = FontesDaPasta $wb } catch { }; if (-not $fontes) { Start-Sleep -Seconds 1 } }
+if (-not $fontes) { Write-Host 'Na planilha nao achei as linhas WINFUT/WDOFUT com as colunas Ultimo e Quantidade (cole o RTD do Profit na celula A1).'; exit 1 }
+Write-Host ("Lendo: " + (($fontes | ForEach-Object { $_.nome }) -join ', '))
 if ($fontes | Where-Object { $_.nome -like 'DOL*' }) { Write-Host 'Aviso: DOLFUT e o dolar cheio (contratos 5x maiores que o WDO). Para o mini dolar use WDOFUT no Profit.' }
 if ($fontes | Where-Object { -not $_.col.agc }) { Write-Host 'Aviso: sem as colunas Agr. Compra / Agr. Venda o lado do agressor sera estimado pelo preco.' }
 

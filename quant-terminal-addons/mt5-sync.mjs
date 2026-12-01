@@ -123,7 +123,9 @@ async function ciclo() {
   }
   try { fs.writeFileSync(BATIMENTO, JSON.stringify({ em: Date.now(), pasta: PASTA })); } catch { /* ok */ }
   if (Object.values(estado).some((E) => E.mudou)) {
-    const vivo = { versao: Date.now(), ativos: {} };
+    const vivo = { versao: Date.now(), fonte: 'ao-vivo', ativos: {}, velas: {} };
+    const gravarCsv = Date.now() - (ciclo.csvEm || 0) > 3000; // o arquivo de velas a cada 3 s; o candle atual vai no qt-vivo
+    if (gravarCsv) ciclo.csvEm = Date.now();
     for (const a of Object.keys(ATIVOS)) {
       const lista = compacto(a);
       // minutos de hoje antes da ponte: footprint da B3; dali em diante: a ponte
@@ -132,8 +134,9 @@ async function ciclo() {
       for (let i = 0; i < B.t.length; i++) if (B.t[i] < ini) { t.push(B.t[i]); hp.push(B.hp[i]); }
       for (const x of lista) { t.push(x.m.t); hp.push(x.hp); }
       vivo.ativos[a] = { tick: ATIVOS[a].tick, t, hp };
-      if (estado[a].mudou) gravarVelas(a, lista);
-      estado[a].mudou = false;
+      // ultimos candles (o terminal atualiza o candle atual direto daqui, a cada meio segundo)
+      vivo.velas[a] = lista.slice(-3).map(({ m }) => ({ time: m.t, open: m.o, high: m.h, low: m.l, close: m.c, volume: m.v }));
+      if (estado[a].mudou && gravarCsv) { gravarVelas(a, lista); estado[a].mudou = false; }
     }
     const tmp = VIVO + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(vivo)); fs.renameSync(tmp, VIVO);
@@ -143,6 +146,6 @@ async function ciclo() {
     const r = Object.keys(ATIVOS).map((a) => { const ms = [...estado[a].min.values()]; const u = ms.at(-1); return u ? `${a} ${u.c} (${ms.length} min)` : `${a} sem negocios ainda`; });
     console.log(`${new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(11, 19)} ${r.join(' | ')}`);
   }
-  setTimeout(ciclo, 2000);
+  setTimeout(ciclo, 500);
 }
 ciclo();

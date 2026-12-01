@@ -364,7 +364,15 @@ const VIVO_APP = `    // >>> gex-sync vivo
           const j = await r.json();
           if (j && j.versao !== globalThis.QT_VIVO?.versao) {
             globalThis.QT_VIVO = j;
-            for (const p of this.panes) if (/^CSV:(WIN|WDO)/.test(p.cfg.symbol || "")) redesenhar(p);
+            const agora = Date.now(), cheio = agora - (globalThis.QT_VIVO_REDESENHO || 0) > 2000;
+            if (cheio) globalThis.QT_VIVO_REDESENHO = agora;
+            for (const p of this.panes) {
+              const m = /^CSV:(WIN|WDO)/.exec(p.cfg.symbol || ""); if (!m) continue;
+              // candle atual ao vivo (grafico de 1 minuto): anda como na corretora
+              const vs = j.velas && j.velas[m[1]];
+              if (vs && vs.length && p.cfg.tf === "1m" && !p.replay) { try { p.merge(vs); } catch { /* ok */ } }
+              if (cheio) redesenhar(p); // footprint, bolhas e indicadores: a cada 2 s
+            }
           }
         }
       } catch { /* sem dados ao vivo */ }
@@ -389,7 +397,8 @@ const VIVO_APP = `    // >>> gex-sync vivo
         }
         if (novo) { F.versao++; for (const p of this.panes) if (/^CSV:(WIN|WDO)/.test(p.cfg.symbol || "")) redesenhar(p); }
       }
-      setTimeout(vivo, globalThis.QT_FP_PEDIR && globalThis.QT_FP_PEDIR.size ? 300 : 1500);
+      const aoVivo = globalThis.QT_VIVO && globalThis.QT_VIVO.fonte === "ao-vivo" && Date.now() - globalThis.QT_VIVO.versao < 15000;
+      setTimeout(vivo, (globalThis.QT_FP_PEDIR && globalThis.QT_FP_PEDIR.size) || aoVivo ? 400 : 1500);
     };
     vivo();
     // <<< gex-sync vivo

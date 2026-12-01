@@ -28,6 +28,7 @@ const IMPORTS = path.join(DADOS, 'imports');
 const RAPIDO = process.argv.includes('--rapido');
 // ponte ao vivo ligada (profit-ponte / mt5-sync gravam data/vivo-ativo.json a cada 2 s)?
 const AO_VIVO = (() => { try { return Date.now() - JSON.parse(fs.readFileSync(path.join(process.env.WIN_ROOT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), 'data', 'vivo-ativo.json'), 'utf8')).em < 30000; } catch { return false; } })();
+if (RAPIDO && AO_VIVO) { console.log('Tempo real ligado (Profit/MT5): hoje vem so da ponte, nada a baixar da B3.'); process.exit(0); }
 const DIAS = Math.max(1, Math.min(30, parseInt(process.argv[2] || '5', 10) || 5));
 const FUSO = 3 * 3600;      // horário de Brasília = UTC-3
 const LOTE_GRANDE = 100;    // contratos num único negócio (WIN)
