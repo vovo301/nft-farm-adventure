@@ -327,6 +327,18 @@ function aplicarPosicaoChart(b) {
 
 // app.js: salvar o alvo da posição junto com o desenho
 const VIVO_APP = `    // >>> gex-sync vivo
+    // redesenha sem perder o zoom: guarda a faixa de tempo (se nao estiver no fim) e a de preco (se ajustada a mao)
+    const redesenhar = (p) => {
+      const ts = p.chart.timeScale(), r = ts.getVisibleLogicalRange(), ps = p.chart.priceScale("right");
+      let pr = null; try { if (ps.options().autoScale === false) pr = ps.getVisibleRange(); } catch { /* ok */ }
+      const fim = r && r.to >= p.shown.length - 3;
+      p.render(false);
+      try {
+        if (r && !fim && !p.replay) ts.setVisibleLogicalRange(r);
+        if (pr) { ps.applyOptions({ autoScale: false }); ps.setVisibleRange(pr); }
+      } catch { /* ok */ }
+    };
+    globalThis.QT_REDESENHAR = redesenhar;
     const vivo = async () => { // dados ao vivo do MT5 (mt5-sync): redesenha o WIN e o WDO quando mudam
       try {
         const r = await fetch("/custom/qt-vivo.json?t=" + Date.now(), { cache: "no-store" });
@@ -334,7 +346,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
           const j = await r.json();
           if (j && j.versao !== globalThis.QT_VIVO?.versao) {
             globalThis.QT_VIVO = j;
-            for (const p of this.panes) if (/^CSV:(WIN|WDO)/.test(p.cfg.symbol || "")) p.render(false);
+            for (const p of this.panes) if (/^CSV:(WIN|WDO)/.test(p.cfg.symbol || "")) redesenhar(p);
           }
         }
       } catch { /* sem dados ao vivo */ }
@@ -357,7 +369,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
             (F.ativos[nome] ||= {})[dia] = await r.json(); novo = true;
           } catch { F.falhou[k] = 1; }
         }
-        if (novo) { F.versao++; for (const p of this.panes) if (/^CSV:(WIN|WDO)/.test(p.cfg.symbol || "")) p.render(false); }
+        if (novo) { F.versao++; for (const p of this.panes) if (/^CSV:(WIN|WDO)/.test(p.cfg.symbol || "")) redesenhar(p); }
       }
       setTimeout(vivo, globalThis.QT_FP_PEDIR && globalThis.QT_FP_PEDIR.size ? 300 : 1500);
     };
