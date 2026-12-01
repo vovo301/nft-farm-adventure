@@ -242,7 +242,7 @@
     .termo .txt { font-size: .78rem; opacity: .85; margin-top: 4px; }
     .termo .fat { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
     .termo .fat span { font-size: .72rem; padding: 1px 6px; border-radius: 5px; background: rgba(148,163,184,.12); }
-    .cena { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 10px; }
+    .cena { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 10px; }
     @media (max-width: 900px) { .cena { grid-template-columns: 1fr 1fr; } }
     .cena .bloco { border: 1px solid rgba(148,163,184,.2); border-radius: 10px; padding: 6px 8px; }
     .cena .bloco b { font-size: .8rem; }
@@ -553,7 +553,7 @@ async function getJSON(url, ms = 10000) {
 }
 // curva de juros (DI) e ativos de fora (Finnhub, plano gratuito: ETFs e ADRs dos EUA)
 const CURVA_DI = (() => { const y = new Date().getUTCFullYear() % 100; return [y + 1, y + 3, y + 5, y + 7].map((a) => 'DI1F' + String(a).padStart(2, '0')); })();
-const FINNHUB_LISTA = ['EWZ', 'SPY', 'QQQ', 'VIXY', 'UUP', 'TLT', 'EWG', 'EWJ', 'FXI', 'VALE', 'PBR', 'ITUB', 'NU'];
+const FINNHUB_LISTA = ['EWZ', 'SPY', 'QQQ', 'VIXY', 'UUP', 'TLT', 'EWG', 'EWJ', 'FXI', 'VALE', 'PBR', 'ITUB', 'NU', 'EEM', 'EWW', 'ECH', 'EZA', 'INDA', 'CEW'];
 const B3_TICKERS = ['BOVA11', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
 const BRAPI_TESTE = ['PETR4', 'VALE3', 'ITUB4'];
 S.diag = {}; S.lastBrapi = 0; S.b3 = 'off';
@@ -1154,6 +1154,7 @@ const FATORES_WDO = [
   { id: 'DI', nome: 'Curva de juros DI (risco fiscal)', peso: 15, escala: 0.08, curvaDi: true, maxIdade: 3 * 60e3, emPontos: true },
   { id: 'VIX', nome: 'Medo (VIX)', peso: 5, escala: 4, ler: (q) => q.VIXY, maxIdade: 20 * 60e3 },
   { id: 'COMMOD', nome: 'Commodities (VALE3+PETR4, invertido)', peso: 10, escala: 1.0, inv: true, cesta: ['VALE3', 'PETR4'] },
+  { id: 'CEW', nome: 'Moedas emergentes (CEW, invertido)', peso: 10, escala: 0.3, inv: true, ler: (q) => q.CEW, maxIdade: 20 * 60e3 },
 ];
 const FATORES = [
   { id: 'EWZ', nome: 'EWZ (estrangeiro)', peso: 25, escala: 1.2, ler: (q) => q.EWZ, maxIdade: 20 * 60e3 },
@@ -1209,6 +1210,15 @@ function termometro(ativo = 'WIN') {
     if (nota >= 35) { sinal = 'SÓ COMPRA'; cor = 'up'; texto = 'O fluxo favorece alta. Procure só compras (em recuos). Não venda topo.'; }
     else if (nota <= -35) { sinal = 'SÓ VENDA'; cor = 'down'; texto = 'O fluxo favorece queda. Procure só vendas (em repiques). Não compre fundo.'; }
   } else if (travas.length) { sinal = travas[0].startsWith('Dados') ? 'SEM DADOS' : 'DIVERGÊNCIA'; texto = 'Não entre: ' + travas.join(' '); }
+  // Brasil x emergentes: o movimento e do mundo ou so do Brasil?
+  const ewz = q.EWZ, eem = q.EEM, fresco = (x) => x && isFinite(x.price) && isFinite(x.prev) && !(x.time && agora - x.time > 20 * 60e3);
+  if (fresco(ewz) && fresco(eem)) {
+    const rel = pct(ewz.price, ewz.prev) - pct(eem.price, eem.prev);
+    const dirB = ativo === 'WDO' ? -1 : 1; // para o dolar, Brasil fraco = dolar forte
+    if (rel <= -1) texto += ` Brasil ${rel.toFixed(1)} p.p. pior que os emergentes: fraqueza É DO BRASIL (risco local), costuma durar. ${dirB > 0 ? 'Não compre fundo.' : 'Não venda o dólar.'}`;
+    else if (rel >= 1) texto += ` Brasil +${rel.toFixed(1)} p.p. melhor que os emergentes: força É DO BRASIL (capital entrando). ${dirB > 0 ? 'Não venda topo.' : 'Não compre o dólar.'}`;
+    else texto += ` Brasil junto com os emergentes (${rel >= 0 ? '+' : ''}${rel.toFixed(1)} p.p.): movimento global, siga o VIX e o S&P.`;
+  }
   if (semEua) texto += ' (Sem EWZ e S&P agora: leitura só com os fatores do Brasil; antes da abertura dos EUA vale menos.)';
   if (curto) texto += ` ${ativo} abaixo do Flip (${fmtN(L.flip, ativo === 'WDO' ? 1 : 0)}): short gamma, movimentos aceleram. Nunca opere contra o movimento.`;
   if (ativo === 'WDO') texto = texto.replace('favorece alta', 'favorece alta do dólar').replace('favorece queda', 'favorece queda do dólar');
@@ -1246,6 +1256,7 @@ function renderCena() {
     `<div class="bloco"><b>🇧🇷 Blue chips IBOV</b>${['VALE3', 'PETR4', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'].map((t) => linha(t, q[t])).join('')}</div>` +
     `<div class="bloco"><b>🌎 Mercados internacionais</b>${[['🇺🇸 S&P', 'SPY'], ['🇺🇸 Nasdaq', 'QQQ'], ['😨 VIX', 'VIXY', 1], ['🇩🇪 Alemanha', 'EWG'], ['🇯🇵 Japão', 'EWJ'], ['🇨🇳 China', 'FXI'], ['💵 Dólar DXY', 'UUP', 1]].map(([r, t, inv]) => linha(r, q[t], false, inv)).join('')}</div>` +
     `<div class="bloco"><b>📈 Curva de juros (DI)</b>${CURVA_DI.map((t) => linha(t.replace('DI1', 'DI '), q[t], true)).join('')}<div class="lin" style="opacity:.7"><span>juros fechando (verde) = bom para a bolsa</span></div></div>` +
+    `<div class="bloco"><b>🌍 Emergentes (Brasil × pares)</b>${[['🇧🇷 Brasil', 'EWZ'], ['🌎 Emergentes', 'EEM'], ['🇲🇽 México', 'EWW'], ['🇨🇱 Chile', 'ECH'], ['🇿🇦 Áfr. do Sul', 'EZA'], ['🇮🇳 Índia', 'INDA'], ['💱 Moedas EM', 'CEW']].map(([r, t]) => linha(r, q[t])).join('')}</div>` +
     `<div class="bloco"><b>🇺🇸 ADRs (Brasil em NY)</b>${[['EWZ', 'EWZ'], ['VALE', 'VALE'], ['PBR', 'PBR'], ['ITUB', 'ITUB'], ['NU', 'NU']].map(([r, t]) => linha(r, q[t])).join('')}<div class="lin" style="opacity:.7"><span>${$('kFinn').value.trim() ? 'apagado = EUA fechados' : 'cole a chave da Finnhub na ⚙'}</span></div></div>`;
 }
 // GEX do EWZ calculado aqui no navegador (Cboe); se a Cboe nao deixar, fica o aviso no diagnostico
@@ -1436,7 +1447,7 @@ window.addEventListener('DOMContentLoaded', () => {
   carregarGex().then(carregarEwz);
   setInterval(carregarEwz, 15 * 60e3);
   setInterval(precoRapido, 5000);
-  setInterval(() => { if (!document.hidden && $('kFinn').value.trim()) fonteFinnhub().then(render).catch(() => {}); }, 20000); // 13 cotacoes a cada 20 s (limite gratuito: 60/min)
+  setInterval(() => { if (!document.hidden && $('kFinn').value.trim()) fonteFinnhub().then(render).catch(() => {}); }, 25000); // 19 cotacoes a cada 25 s (limite gratuito: 60/min)
   render();
   atualizar();
   agendar();
