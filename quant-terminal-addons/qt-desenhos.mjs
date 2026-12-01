@@ -184,9 +184,9 @@ const RESET = `    { // gex-sync reset
       bt.addEventListener("mousedown", (e) => e.stopPropagation(), true);
       bt.addEventListener("click", (e) => {
         e.stopPropagation();
-        const ts = this.chart.timeScale();
-        try { ts.resetTimeScale(); } catch { /* versao antiga */ }
-        ts.scrollToRealTime();
+        const ts = this.chart.timeScale(), n = (this.shown || []).length;
+        // mesmo enquadramento de quando o grafico abre: os ultimos 60 candles
+        if (n) ts.setVisibleLogicalRange({ from: Math.max(0, n - 60), to: n + 8 }); else ts.scrollToRealTime();
         try { this.chart.priceScale("right").applyOptions({ autoScale: true }); } catch { /* ok */ }
       });
       const casa = this.chartEl.parentElement || this.chartEl;
@@ -198,7 +198,7 @@ function aplicarReset(b) {
   // ao abrir: 60 candles na tela (eram 160, ficava espremido)
   b = b.replace('from: Math.max(0, this.shown.length - 160),', 'from: Math.max(0, this.shown.length - 60), // gex-sync zoom inicial');
   b = b.replace('from: Math.max(0, this.shown.length - 100), // gex-sync zoom inicial', 'from: Math.max(0, this.shown.length - 60), // gex-sync zoom inicial');
-  if (b.includes('// gex-sync reset')) return b;
+  b = b.replace(/    \{ \/\/ gex-sync reset[\s\S]*?casa\.appendChild\(bt\);\n    \}\n/, ''); // troca pela versao atual
   if (!b.includes(RESET_ANCORA)) return null;
   return b.replace(RESET_ANCORA, RESET + RESET_ANCORA);
 }
