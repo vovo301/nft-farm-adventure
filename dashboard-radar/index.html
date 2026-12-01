@@ -252,7 +252,9 @@
   </style>
   <style>
     body.mini > *:not(#termoCard):not(style):not(script) { display: none !important; }
-    body.mini { padding: 4px !important; margin: 0 !important; background: transparent; }
+    html.mini, body.mini { background: var(--qt-bg, #1e222d) !important; color: var(--qt-texto, #d1d4dc); }
+    body.mini { padding: 4px !important; margin: 0 !important; }
+    body.mini #termoCard, body.mini .termo { background: var(--qt-bg, #1e222d) !important; }
     body.mini #termoCard { margin: 0 !important; padding: 6px !important; border: 0; }
     body.mini .termos { grid-template-columns: 1fr; gap: 6px; }
     body.mini .cena { display: none; }
@@ -1459,7 +1461,9 @@ function agendar() {
 const MINI = new URLSearchParams(location.search).has('semaforo');
 window.addEventListener('DOMContentLoaded', () => {
   if (MINI) {
-    document.body.classList.add('mini');
+    document.body.classList.add('mini'); document.documentElement.classList.add('mini');
+    // cores do terminal (ele manda a cada atualizacao)
+    window.addEventListener('message', (ev) => { const d = ev.data; if (d && d.tipo === 'qt-tema') { if (d.bg) document.documentElement.style.setProperty('--qt-bg', d.bg); if (d.texto) document.documentElement.style.setProperty('--qt-texto', d.texto); } });
     if (document.getElementById('termoCard').parentElement !== document.body) document.body.prepend(document.getElementById('termoCard'));
     const atual = () => $('miniChave').classList.toggle('falta', !$('kFinn').value.trim());
     setTimeout(atual, 500);
