@@ -1,4 +1,4 @@
-// versao: 5
+// versao: 6
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -12,7 +12,8 @@
 // Estudo (nov/2026, B3): WIN ~900 mil ordens/dia, p99,9 ~650 a 1000 contratos; WDO ~150 mil/dia, p99,9 ~1100.
 // Em gamma negativo o WIN teve corte maior (~940) que em gamma positivo (~740), mais por volume que por regime.
 //
-// LEITURA "NIVEIS GEX + FLUXO" (padrao, a mais simples): quando o preco TOCA um nivel GEX do dia (Call Wall,
+// PADRAO: bolhas das ordens grandes (as 0,02% maiores, 1 por vela), sem setas e sem filtros.
+// LEITURA "NIVEIS GEX + FLUXO" (opcional): quando o preco TOCA um nivel GEX do dia (Call Wall,
 // Put Wall, Flip, maior strike) vindo de longe (3x o range normal de 1 min), o indicador olha o fluxo nessa vela:
 //  - SEM ordem grande empurrando o nivel -> seta de REJEICAO (COMPRA no nivel vindo de cima, VENDE vindo de baixo)
 //  - COM ordem grande empurrando (agressor tentando romper) -> quadrado cinza "ROMPE?" (nao operar contra)
@@ -197,7 +198,7 @@ export default {
     { key: 'sessoes', label: 'Automatico: aprender com as ultimas N sessoes', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
     { key: 'minWDO', label: 'Manual: minimo de contratos no WDO', type: 'int', default: ATIVOS_PADRAO.WDO, min: 1 },
-    { key: 'leitura', label: 'Leitura', type: 'select', default: 'Niveis GEX + fluxo (setas)', options: ['Niveis GEX + fluxo (setas)', 'So agressao sem recompensa (preco nao deslocou)', 'Todas as ordens grandes'] },
+    { key: 'leitura', label: 'Leitura', type: 'select', default: 'Bolhas das ordens grandes', options: ['Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
     { key: 'gRegime', label: 'Niveis GEX: regime', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (dia AMO)', 'So gamma negativo (dia AMP)'] },
     { key: 'gNiveis', label: 'Niveis GEX: quais', type: 'select', default: 'Call Wall, Put Wall, Flip e maior strike', options: ['Call Wall, Put Wall, Flip e maior strike', 'So Call Wall e Put Wall'] },
     { key: 'gLonge', label: 'Niveis GEX: vir de pelo menos N x o range normal de 1 min', type: 'float', default: 3, min: 0.5, max: 20, step: 0.5 },
