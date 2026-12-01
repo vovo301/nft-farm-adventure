@@ -267,8 +267,12 @@
     body.mini .termo .txt { font-size: .64rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     body.mini .termo .fat { gap: 3px; margin-top: 4px; }
     body.mini .fluxo { margin-top: 4px; font-size: .7rem; }
-    body.mini .fluxo .fl { display: grid; grid-template-columns: 92px auto 1fr auto; gap: 6px; align-items: baseline; line-height: 1.45; }
-    body.mini .fluxo .ag { opacity: .85; }
+    body.mini .fluxo .fl { display: grid; grid-template-columns: 66px 58px 52px 1fr; gap: 3px; align-items: baseline; line-height: 1.45; white-space: nowrap; font-size: .66rem; }
+    body.mini .fluxo .ag { opacity: .85; text-align: right; }
+    body.mini .fluxo .rod { font-size: .58rem; opacity: .55; text-align: right; margin-top: -2px; }
+    html.mini, body.mini { overflow: hidden !important; }
+    body.mini .termos { margin-top: 0 !important; }
+    body.mini #termoCard { margin: 0 !important; padding: 2px !important; }
     body.mini .termo .fat span { font-size: .6rem; padding: 0 4px; }
     #miniChave { display: none; margin-top: 6px; font-size: .72rem; }
     body.mini #miniChave.falta { display: flex; gap: 4px; }
@@ -1259,12 +1263,12 @@ function termometro(ativo = 'WIN') {
 function fluxoMini(ativo) {
   const F = S.fluxo, n = ativo === 'WDO' ? 'dolar' : 'indice', h = F && F[n] && F[n].hoje;
   if (!h) return `<div class="txt fluxo">Fluxo de estrangeiros/bancos: sem dados (Dados → Atualizar WIN e WDO)</div>`;
-  const bi = (v) => `${v >= 0 ? '+' : '−'}R$ ${Math.abs(v / 1e9).toFixed(2).replace('.', ',')} bi`, cor = (v) => (v >= 0 ? '#10b981' : '#ef4444');
+  const bi = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v / 1e9).toFixed(2).replace('.', ',')} bi`, cor = (v) => (v >= 0 ? '#10b981' : '#ef4444');
   const lado = (v) => (v >= 0 ? 'comprado' : 'vendido');
   const curva = F[n].curva || [], ult = curva.length ? curva[curva.length - 1][0] : null;
   const hora = ult ? new Date((ult - 3 * 3600) * 1000).toISOString().slice(11, 16) : '';
-  const lin = (rot, pos, agr) => `<div class="fl"><span>${rot}</span><b style="color:${cor(pos)}">${bi(pos)}</b><span style="color:${cor(pos)}">${lado(pos)}</span><span class="ag">agr. <b style="color:${cor(agr)}">${bi(agr)}</b></span></div>`;
-  return `<div class="fluxo">${lin('🌎 Estrangeiros', h.est, h.agrEst || 0)}${lin('🏦 Bancos', h.ban, h.agrBan || 0)}<div class="fl" style="opacity:.6"><span>${ativo === 'WDO' ? 'WDO+DOL' : 'WIN+IND'} · B3 ${hora}${h.data !== new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) ? ' (dia ' + h.data.slice(8, 10) + '/' + h.data.slice(5, 7) + ')' : ''}</span></div></div>`;
+  const lin = (rot, pos, agr) => `<div class="fl"><span>${rot}</span><b style="color:${cor(pos)}">${bi(pos)}</b><span style="color:${cor(pos)}">${lado(pos)}</span><span class="ag">agr <b style="color:${cor(agr)}">${bi(agr)}</b></span></div>`;
+  return `<div class="fluxo">${lin('🌎 Estrang.', h.est, h.agrEst || 0)}${lin('🏦 Bancos', h.ban, h.agrBan || 0)}<div class="rod">${ativo === 'WDO' ? 'WDO+DOL' : 'WIN+IND'} · B3 ${hora}${h.data !== new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) ? ' (dia ' + h.data.slice(8, 10) + '/' + h.data.slice(5, 7) + ')' : ''}</span></div></div>`;
 }
 function renderTermo(ativo = 'WIN') {
   const T = termometro(ativo), el = $(ativo === 'WDO' ? 'termoWdo' : 'termo'); if (!el) return;
@@ -1339,7 +1343,7 @@ function render() {
   mostrarVencAuto();
   try { renderTermo('WIN'); renderTermo('WDO'); renderCena(); } catch (e) { console.warn(e); }
   // modo semaforo: avisa o terminal (para pintar o fundo do grafico)
-  if (MINI && window.parent !== window && S.termo) { try { window.parent.postMessage({ tipo: 'qt-semaforo', estado: S.termo, em: Date.now() }, '*'); } catch (e) { /* ok */ } }
+  if (MINI && window.parent !== window && S.termo) { try { window.parent.postMessage({ tipo: 'qt-semaforo', estado: S.termo, em: Date.now(), altura: Math.ceil(document.getElementById('termoCard').getBoundingClientRect().height) + 6 }, '*'); } catch (e) { /* ok */ } }
   const dg = S.diag || {};
   $('diag').innerHTML = `<div><b>GEX (níveis):</b> ${esc(dg.gex || 'carregando…')}</div><div><b>B3 (IBOV, WIN, WDO, DI1, ações):</b> ${esc(dg.b3 || '—')}</div><div><b>Servidor Yahoo:</b> ${esc(dg.srv || '—')}</div><div><b>Brapi:</b> ${esc(dg.brapi || '—')}</div><div><b>Finnhub:</b> ${esc(dg.finn || '—')}</div><div><b>EWZ (opções, Cboe):</b> ${esc(dg.ewz || 'carregando…')}</div>`;
   setPill('pSrv', S.srv, 'SERVIDOR YAHOO', 'SÓ NA VERCEL');
