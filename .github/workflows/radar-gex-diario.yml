@@ -7,6 +7,7 @@ on:
   schedule:
     - cron: '17 11 * * 1-5'   # 08:17 em Brasília
     - cron: '47 13 * * 1-5'   # 10:47 em Brasília (se a B3 publicar mais tarde)
+    - cron: '23 */4 * * *'    # a cada 4 horas, todo dia: o Bitcoin (BIT, opções da Deribit) negocia 24 horas
 
 permissions:
   contents: write
@@ -27,17 +28,22 @@ jobs:
         working-directory: dashboard-radar
         run: |
           antes=$(node -e "try{console.log(require('./gex.json').dataArquivos)}catch{console.log('')}")
+          bitAntes=$(node -e "try{const b=require('./gex.json').ativos.BIT;console.log(b?[b.flip,b.pw1,b.cw1,b.regime].map(v=>typeof v==='number'?Math.round(v):v).join('|'):'')}catch{console.log('')}")
           node scripts/gex.mjs
           depois=$(node -e "console.log(require('./gex.json').dataArquivos)")
+          bitDepois=$(node -e "try{const b=require('./gex.json').ativos.BIT;console.log(b?[b.flip,b.pw1,b.cw1,b.regime].map(v=>typeof v==='number'?Math.round(v):v).join('|'):'')}catch{console.log('')}")
+          echo "BIT: antes $bitAntes, agora $bitDepois"
+          if [ "$bitAntes" != "$bitDepois" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "PUBLICAR=1" >> "$GITHUB_ENV"; fi
           echo "Arquivos da B3: antes $antes, agora $depois"
           echo "ANTES=$antes" >> "$GITHUB_ENV"
           echo "DEPOIS=$depois" >> "$GITHUB_ENV"
 
-      - name: Publicar no ramo do Radar (so quando ha dia novo)
-        if: env.DEPOIS != env.ANTES
+      - name: Publicar no ramo do Radar (dia novo da B3, niveis do BIT mudaram ou disparo manual)
+        if: env.DEPOIS != env.ANTES || env.PUBLICAR == '1'
         run: |
           git config user.name "radar-gex-bot"
           git config user.email "radar-gex-bot@users.noreply.github.com"
           git add dashboard-radar/gex.json
-          git commit -m "Radar: niveis GEX com os arquivos da B3 de $DEPOIS"
+          git diff --cached --quiet && exit 0
+          git commit -m "Radar: niveis GEX com os arquivos da B3 de $DEPOIS (e BIT da Deribit)"
           git push origin HEAD:claude/wonderful-curie-2umq45
