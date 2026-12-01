@@ -335,6 +335,8 @@ import { fileURLToPath } from 'node:url';
 import { instalarDesenhos } from './qt-desenhos.mjs';
 
 // Em qual gráfico do terminal cada nível é desenhado, e a escala para casar os preços
+// o terminal recusa indicador com nome de mais de 80 caracteres: usa a forma curta quando passar
+const nome80 = (longo, curto) => (longo.length <= 80 ? longo : curto.slice(0, 80));
 const ALVOS = {
   WIN:    { arquivo: 'gex-win',    nome: 'GEX WIN - use no grafico ^BVSP', curto: 'GEX WIN', escala: 1,        dec: 0 },
   WDO:    { arquivo: 'gex-wdo',    nome: 'GEX WDO - use no grafico BRL=X', curto: 'GEX WDO', escala: 1 / 1000, dec: 4 },
@@ -394,7 +396,7 @@ function indicador(alvo, a, dataArq, extra) {
   return `// Gerado por gex-sync.mjs em ${new Date().toISOString()} com os arquivos da B3 de ${dataArq}.
 // Regime ${a.regime}. Fonte: ${a.fonte}. Rode "node scripts/gex-sync.mjs" de novo para atualizar.
 ${nota}export default {
-  name: ${JSON.stringify(alvo.nome.replace(alvo.curto, alvo.curto + ' niveis') + ' (' + alvo.curto + ')')},
+  name: ${JSON.stringify(nome80(alvo.nome.replace(alvo.curto, alvo.curto + ' niveis') + ' (' + alvo.curto + ')', alvo.curto + ' niveis (' + alvo.curto + ')'))},
   overlay: true,
   inputs: [
     { key: 'nomes', label: 'Nomes nos niveis', type: 'select', default: 'Principais', options: ['Principais', 'Todos', 'Nenhum'] },
@@ -431,7 +433,7 @@ function indicadorStrikes(alvo, a, dataArq, extra) {
 const STRIKES = ${JSON.stringify(lista.map(({ price, call, put, dist, nome }) => ({ price, call: Math.round(call), put: Math.round(put), dist: Math.round(dist * 100) / 100, nome })))};
 const bi = (v) => { const a = Math.abs(v), s = v < 0 ? '-' : '+'; return a >= 1e9 ? s + (a / 1e9).toFixed(1).replace('.', ',') + 'bi' : s + Math.round(a / 1e6) + 'mi'; };
 export default {
-  name: ${JSON.stringify(alvo.nome.replace(alvo.curto, alvo.curto + ' perfil de strikes') + ' (' + alvo.curto + ' strikes)')},
+  name: ${JSON.stringify(nome80(alvo.nome.replace(alvo.curto, alvo.curto + ' perfil de strikes') + ' (' + alvo.curto + ' strikes)', alvo.curto + ' perfil de strikes (' + alvo.curto + ' strikes)'))},
   overlay: true,
   inputs: [
     { key: 'width', label: 'Largura maxima (% do grafico)', type: 'int', default: 25, min: 5, max: 60 },
