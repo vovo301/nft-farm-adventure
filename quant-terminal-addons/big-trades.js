@@ -1,4 +1,4 @@
-// versao: 4
+// versao: 5
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -12,7 +12,17 @@
 // Estudo (nov/2026, B3): WIN ~900 mil ordens/dia, p99,9 ~650 a 1000 contratos; WDO ~150 mil/dia, p99,9 ~1100.
 // Em gamma negativo o WIN teve corte maior (~940) que em gamma positivo (~740), mais por volume que por regime.
 //
-// LEITURA "SEM RECOMPENSA" (padrao): so fica a ordem grande em que o preco NAO deslocou a favor de quem agrediu:
+// LEITURA "NIVEIS GEX + FLUXO" (padrao, a mais simples): quando o preco TOCA um nivel GEX do dia (Call Wall,
+// Put Wall, Flip, maior strike) vindo de longe (3x o range normal de 1 min), o indicador olha o fluxo nessa vela:
+//  - SEM ordem grande empurrando o nivel -> seta de REJEICAO (COMPRA no nivel vindo de cima, VENDE vindo de baixo)
+//  - COM ordem grande empurrando (agressor tentando romper) -> quadrado cinza "ROMPE?" (nao operar contra)
+// Pesquisa com 20 pregoes da B3 (30/10 a 30/11), alvo 2x e stop 1x o range normal de 1 min, 60 min no maximo:
+//  WDO em gamma positivo: toque nos niveis rejeitou 75% (n=24); SEM ordem grande 87% (n=15), COM 56% (n=9).
+//  WIN (quase todo o periodo em gamma negativo): 43% (n=23), positivo com alvo 2:1, mas fraco; no WIN a ordem
+//  grande NAO separou rejeicao de rompimento (43% com ou sem), por isso o "ROMPE?" fica so no WDO por padrao.
+//  Ordem grande "sem recompensa" sozinha, fora dos niveis: SEM vantagem nos dias de teste (por isso saiu do padrao).
+// Amostra pequena: e leitura de contexto, nao garantia.
+// LEITURA "SEM RECOMPENSA": so fica a ordem grande em que o preco NAO deslocou a favor de quem agrediu:
 // nas N velas seguintes o preco nao passou mais que a folga alem do preco da ordem e a vela N fechou de volta
 // (vendedor batendo no fundo e o preco nao cai = absorvido/preso; comprador batendo no topo e o preco nao sobe).
 // A bolha aparece depois que as N velas fecham.
@@ -128,6 +138,54 @@ function presos(bars, A, p, dmin, itens) {
   }
 }
 
+// toque nos niveis GEX do dia + fluxo de ordens grandes na vela do toque
+function niveisGex(bars, A, p, markers, itens) {
+  const n = bars.length; if (n < 30) return;
+  const dias = new Map();
+  for (let i = 0; i < n; i++) { const d = diaDe(bars[i].time); (dias.get(d) || dias.set(d, []).get(d)).push(i); }
+  const lista = [...dias.keys()].sort();
+  const manual = A.nome === 'WDO' ? p.minWDO : p.minWIN;
+  for (let k = 1; k < lista.length; k++) {
+    const d = lista[k], I = dias.get(d), Ip = dias.get(lista[k - 1]);
+    const rg = Ip.map((i) => bars[i].high - bars[i].low).sort((a, b) => a - b), R = rg[Math.floor(rg.length / 2)];
+    if (!(R > 0)) continue;
+    let k0 = ''; for (const x of Object.keys(A.gexHist || {})) if (x < d && x > k0) k0 = x;
+    if (!k0) continue;
+    const g = A.gexHist[k0];
+    if (p.gRegime !== 'Todos' && (p.gRegime.includes('positivo') ? g.regime !== 'AMO' : g.regime !== 'AMP')) continue;
+    const niveis = [['CW', g.cw1], ['PW', g.pw1]];
+    if (!p.gNiveis.startsWith('So')) niveis.push(['FLIP', g.flip], ['STRIKE', g.block]);
+    // ordens grandes do dia (p99,9 aprendido) por vela
+    const O = A.dias[d]; const porBar = new Map();
+    if (O) {
+      const thr = Math.max(1, corteAuto(A, d, { percentil: 99.9, sessoes: p.sessoes }, manual));
+      for (const [t, preco, q, lado] of O.lista) { if (q < thr) continue; const b = barra(bars, t); if (b >= 0) (porBar.get(b) || porBar.set(b, []).get(b)).push([preco, q, lado]); }
+    }
+    const usados = new Set();
+    for (const [nome, L] of niveis) {
+      if (!(L > 0) || usados.has(L)) continue; usados.add(L);
+      const nomes = niveis.filter((x) => x[1] === L).map((x) => x[0]).join('/');
+      let longe = Math.abs(bars[I[0]].open - L) >= p.gLonge * R, toques = 0;
+      for (let j = 1; j < I.length && toques < p.gToques; j++) {
+        const i = I[j], b = bars[i];
+        if (!longe) { if (Math.abs(b.close - L) >= p.gLonge * R) longe = true; continue; }
+        if (!(b.low <= L && b.high >= L)) continue;
+        toques++; longe = false;
+        const dir = bars[i - 1].close > L ? 1 : -1; // rejeicao = voltar para o lado de onde veio
+        const usaRompe = p.gRompe === 'WIN e WDO' || (p.gRompe.startsWith('So no WDO') && A.nome === 'WDO');
+        const empurra = usaRompe ? (porBar.get(i) || []).filter((o) => o[2] === -dir) : [];
+        if (empurra.length) {
+          markers.push({ time: b.time, position: dir > 0 ? 'belowBar' : 'aboveBar', shape: 'square', color: '#90a4ae', text: `ROMPE? ${nomes}` });
+          const maior = empurra.sort((x, y) => y[1] - x[1])[0];
+          itens.push({ time: b.time, p: maior[0], lado: maior[2], r: 0.5, txt: p.texto === 'Sim' ? fmt(maior[1]) : '' });
+        } else {
+          markers.push({ time: b.time, position: dir > 0 ? 'belowBar' : 'aboveBar', shape: dir > 0 ? 'arrowUp' : 'arrowDown', color: dir > 0 ? '#00e5ff' : '#ff40ff', text: `${dir > 0 ? 'COMPRA' : 'VENDE'} ${nomes}`, size: 2 });
+        }
+      }
+    }
+  }
+}
+
 export default {
   name: 'Big Trades WIN WDO (ordens grandes)',
   overlay: true,
@@ -139,7 +197,12 @@ export default {
     { key: 'sessoes', label: 'Automatico: aprender com as ultimas N sessoes', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
     { key: 'minWDO', label: 'Manual: minimo de contratos no WDO', type: 'int', default: ATIVOS_PADRAO.WDO, min: 1 },
-    { key: 'leitura', label: 'Leitura', type: 'select', default: 'So agressao sem recompensa (preco nao deslocou)', options: ['So agressao sem recompensa (preco nao deslocou)', 'Todas as ordens grandes'] },
+    { key: 'leitura', label: 'Leitura', type: 'select', default: 'Niveis GEX + fluxo (setas)', options: ['Niveis GEX + fluxo (setas)', 'So agressao sem recompensa (preco nao deslocou)', 'Todas as ordens grandes'] },
+    { key: 'gRegime', label: 'Niveis GEX: regime', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (dia AMO)', 'So gamma negativo (dia AMP)'] },
+    { key: 'gNiveis', label: 'Niveis GEX: quais', type: 'select', default: 'Call Wall, Put Wall, Flip e maior strike', options: ['Call Wall, Put Wall, Flip e maior strike', 'So Call Wall e Put Wall'] },
+    { key: 'gLonge', label: 'Niveis GEX: vir de pelo menos N x o range normal de 1 min', type: 'float', default: 3, min: 0.5, max: 20, step: 0.5 },
+    { key: 'gToques', label: 'Niveis GEX: toques marcados por nivel por dia', type: 'int', default: 3, min: 1, max: 10 },
+    { key: 'gRompe', label: 'Niveis GEX: "ROMPE?" quando ordem grande empurra o nivel', type: 'select', default: 'So no WDO (onde ajudou)', options: ['So no WDO (onde ajudou)', 'WIN e WDO', 'Nao usar'] },
     { key: 'velas', label: 'Sem recompensa: velas seguintes para conferir', type: 'int', default: 3, min: 1, max: 30 },
     { key: 'folga', label: 'Sem recompensa: deslocamento maximo a favor (ticks)', type: 'int', default: 4, min: 0, max: 200 },
     { key: 'lado', label: 'Mostrar', type: 'select', default: 'Compradores e vendedores', options: ['Compradores e vendedores', 'So compradores', 'So vendedores'] },
@@ -172,6 +235,12 @@ export default {
     const manual = A.nome === 'WDO' ? p.minWDO : p.minWIN;
     const auto = String(p.modo).startsWith('Auto');
     const t0 = bars[0].time, t1 = bars[n - 1].time + 86400;
+    const markers = [];
+    if (String(p.leitura).startsWith('Niveis')) {
+      niveisGex(bars, A, p, markers, itens);
+      if (p.presos === 'Mostrar') presos(bars, A, p, dmin, itens);
+      return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : 'ciano' } };
+    }
     const grupos = new Map(), semRecompensa = String(p.leitura).startsWith('So');
     for (const d of Object.keys(A.dias).sort()) {
       const L = A.dias[d].lista; if (!L.length || L[L.length - 1][0] < t0 || L[0][0] > t1) continue;
