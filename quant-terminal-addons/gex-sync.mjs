@@ -279,8 +279,43 @@ async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxStrikesA
       log(`${tk}: ${opts.length}/${cand.length} opções`);
     }
   }
+  // ---- Bitcoin (BIT): opcoes de BTC da Deribit (a B3 nao tem opcoes de BTC em aberto), so para o dia de hoje
+  if (!data) {
+    try { const bit = await gexBitcoin(posicoes, refPric, log); if (bit) out.ativos.BIT = bit; else out.avisos.push('BIT: sem dados de opcoes da Deribit'); }
+    catch (e) { out.avisos.push('BIT: Deribit indisponivel (' + e.message + ')'); }
+  }
   return out;
 }
+const MES_EN = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
+async function gexBitcoin(posicoes, refPric, log = () => {}) {
+  const j = JSON.parse(await getText('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option', 30000));
+  const agora = Date.now(), opts = [];
+  for (const x of j.result || []) {
+    const m = /^BTC-(\d{1,2})([A-Z]{3})(\d{2})-(\d+)-([CP])$/.exec(x.instrument_name || ''); if (!m) continue;
+    const venc = Date.UTC(2000 + +m[3], MES_EN[m[2]], +m[1], 8);  // vence as 08:00 UTC
+    const T = (venc - agora) / (365 * 864e5), oi = +x.open_interest, iv = +x.mark_iv / 100;
+    if (!(T > 0) || T > 75 / 365 || !(oi > 0) || !(iv > 0)) continue;
+    opts.push({ K: +m[4], T, call: m[5] === 'C', oi, mult: 1, iv, F: +x.underlying_price });
+  }
+  if (opts.length < 6) return null;
+  const idx = JSON.parse(await getText('https://www.deribit.com/api/v2/public/get_index_price?index_name=btc_usd', 15000));
+  const S0 = idx.result && idx.result.index_price; if (!(S0 > 0)) return null;
+  const n = niveis(opts, S0, 0, true, null); if (!n) return null;
+  // contrato BIT vigente na B3 = o de maior posicao em aberto; dolar = WDO/DOL de maior posicao (R$ por US$ 1.000)
+  const maior = (re) => posicoes.filter((p) => re.test(p.TckrSymb || '')).sort((a, b) => num(b.OpnIntrst) - num(a.OpnIntrst))[0];
+  const cBit = maior(/^BIT[FGHJKMNQUVXZ]\d{2}$/), cDol = maior(/^(WDO|DOL)[FGHJKMNQUVXZ]\d{2}$/);
+  const dolar = cDol ? refPric.get(cDol.TckrSymb) / 1000 : NaN, pBit = cBit ? refPric.get(cBit.TckrSymb) : NaN;
+  if (!(dolar > 0)) return null;
+  const e = dolar, x = (v) => (isFinite(v) ? v * e : v);
+  return {
+    ...n, flip: x(n.flip), emMin: x(n.emMin), emMax: x(n.emMax), pw1: x(n.pw1), cw1: x(n.cw1), block: x(n.block), sig1: x(n.sig1), spotRef: x(n.spotRef),
+    strikes: n.strikes.map((k) => ({ ...k, k: k.k * e })), perfil: n.perfil.map((p) => ({ ...p, s: p.s * e })),
+    usd: { flip: n.flip, pw1: n.pw1, cw1: n.cw1, block: n.block, spot: S0 }, escala: e, contratoBit: cBit ? cBit.TckrSymb : null, bitRef: pBit,
+    unidade: 'R$ por 1 BTC (futuro BIT da B3)', fonte: `Opções de BTC da Deribit (${opts.length} séries), convertidas pelo dólar da B3 (${e.toFixed(4)})`,
+  };
+}
+
+
 
 // Opções sem preço de referência válido recebem a IV mediana do mesmo vencimento
 function preencherIv(opts) {
@@ -303,6 +338,7 @@ import { instalarDesenhos } from './qt-desenhos.mjs';
 const ALVOS = {
   WIN:    { arquivo: 'gex-win',    nome: 'GEX WIN - use no grafico ^BVSP', curto: 'GEX WIN', escala: 1,        dec: 0 },
   WDO:    { arquivo: 'gex-wdo',    nome: 'GEX WDO - use no grafico BRL=X', curto: 'GEX WDO', escala: 1 / 1000, dec: 4 },
+  BIT:    { arquivo: 'gex-bitreal', nome: 'GEX BIT real (bitcoin, Deribit) - use no grafico CSV:BIT', curto: 'GEX BIT real', escala: 1, dec: 0, passo: 20 },
   BOVA11: { arquivo: 'gex-bova11', nome: 'GEX BOVA11', curto: 'GEX BOVA11',                     escala: 1,        dec: 2 },
   PETR4:  { arquivo: 'gex-petr4',  nome: 'GEX PETR4', curto: 'GEX PETR4',                      escala: 1,        dec: 2 },
   VALE3:  { arquivo: 'gex-vale3',  nome: 'GEX VALE3', curto: 'GEX VALE3',                      escala: 1,        dec: 2 },
@@ -478,6 +514,7 @@ function guardarHistorico(o, ratio) {
   const dia = {};
   if (o.ativos.WIN && ratio) dia.WIN = { ...nv(o.ativos.WIN, ratio, 5), regime: o.ativos.WIN.regime };
   if (o.ativos.WDO) dia.WDO = { ...nv(o.ativos.WDO, 1, 0.5), regime: o.ativos.WDO.regime };
+  if (o.ativos.BIT) dia.BIT = { ...nv(o.ativos.BIT, 1, 20), regime: o.ativos.BIT.regime };
   if (!Object.keys(dia).length) return;
   hist[o.dataArquivos] = dia;
   fs.mkdirSync(path.dirname(arqHist), { recursive: true });
