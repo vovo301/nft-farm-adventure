@@ -71,7 +71,10 @@ function contratoWdo(dia) { // WDO vence no 1º dia útil do mês: o vigente é 
   for (let k = 0; k < 14; k++) {
     const y = dia.getUTCFullYear() + Math.floor((dia.getUTCMonth() + k) / 12), m = (dia.getUTCMonth() + k) % 12;
     const v = D(y, m, 1); while (!util(v)) v.setUTCDate(v.getUTCDate() + 1);
-    if (v > dia) return 'WDO' + LET[m] + String(y).slice(2);
+    // no ultimo dia util antes do vencimento o mercado ja negocia o seguinte (ex.: 30/11/2026: WDOZ26 80 mil
+    // negocios, WDOF27 com o volume de verdade), entao pula o contrato que vence no proximo dia util
+    const prox = new Date(dia); do prox.setUTCDate(prox.getUTCDate() + 1); while (!util(prox));
+    if (v > prox) return 'WDO' + LET[m] + String(y).slice(2);
   }
   return null;
 }
