@@ -236,7 +236,7 @@ function autoTick(forcar = false) {
   if (!forcar && (dow === 0 || dow === 6 || min < 9 * 60 + 3 || min > 18 * 60 + 45)) return;
   const arq = path.join(PASTA, 'scripts', 'win-sync.mjs'); if (!fs.existsSync(arq)) return;
   autoRodando = true; let saida = '';
-  const p = spawn(process.execPath, [arq, '5', 'WIN,WDO', '--rapido'], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
+  const p = spawn(process.execPath, [arq, '5', 'WIN,WDO,BIT', '--rapido'], { cwd: PASTA, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
   p.stdout.on('data', (d) => { saida += d; });
   p.stderr.on('data', (d) => { saida += d; });
   p.on('close', (codigo) => {

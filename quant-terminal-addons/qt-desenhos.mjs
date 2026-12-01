@@ -69,7 +69,7 @@ const TIPO = [
   ["    // candle colours from indicators (Pine's barcolor), only on charts drawn from the real bars\n", `    // >>> gex-sync footprint
     if (this.cfg.type === "footprint" && n && !this.cfg.indicators.some((x) => x.id === "custom:footprint-win" && !x.hidden)) {
       let fp = { barras: [], aviso: "Footprint: rode node scripts/win-sync.mjs e abra o CSV:WIN ou o CSV:WDO." };
-      if (BY_ID["custom:footprint-win"] && /^CSV:(WIN|WDO)/.test(this.cfg.symbol || "")) {
+      if (BY_ID["custom:footprint-win"] && /^CSV:(WIN|WDO|BIT)/.test(this.cfg.symbol || "")) {
         try { fp = compute("custom:footprint-win", bars, {}).footprint || fp; } catch { /* sem dados */ }
       } else if (BY_ID["custom:footprint-win"]) fp.aviso = "Footprint so tem dados no CSV:WIN e no CSV:WDO (negocios da B3). Aqui: candles.";
       const prim = new Footprint(this, { ...fp, tipo: true });
@@ -375,7 +375,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
             const agora = Date.now(), cheio = agora - (globalThis.QT_VIVO_REDESENHO || 0) > 2000;
             if (cheio) globalThis.QT_VIVO_REDESENHO = agora;
             for (const p of this.panes) {
-              const m = /^CSV:(WIN|WDO)/.exec(p.cfg.symbol || ""); if (!m) continue;
+              const m = /^CSV:(WIN|WDO|BIT)/.exec(p.cfg.symbol || ""); if (!m) continue;
               // candle atual ao vivo (grafico de 1 minuto): anda como na corretora
               const vs = j.velas && j.velas[m[1]];
               if (vs && vs.length && p.cfg.tf === "1m" && !p.replay) { try { p.merge(vs); } catch { /* ok */ } }
@@ -403,7 +403,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
             (F.ativos[nome] ||= {})[dia] = await r.json(); novo = true;
           } catch { F.falhou[k] = 1; }
         }
-        if (novo) { F.versao++; for (const p of this.panes) if (/^CSV:(WIN|WDO)/.test(p.cfg.symbol || "")) redesenhar(p); }
+        if (novo) { F.versao++; for (const p of this.panes) if (/^CSV:(WIN|WDO|BIT)/.test(p.cfg.symbol || "")) redesenhar(p); }
       }
       const aoVivo = globalThis.QT_VIVO && globalThis.QT_VIVO.fonte === "ao-vivo" && Date.now() - globalThis.QT_VIVO.versao < 15000;
       setTimeout(vivo, (globalThis.QT_FP_PEDIR && globalThis.QT_FP_PEDIR.size) || aoVivo ? 400 : 1500);

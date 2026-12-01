@@ -39,7 +39,7 @@ if (fs.existsSync(path.join(origem, 'custom', 'fp'))) copiar(path.join(origem, '
 const dados = path.join(saida, 'dados');
 fs.mkdirSync(dados, { recursive: true });
 const atualizado = {};
-for (const a of ['WIN', 'WDO']) {
+for (const a of ['WIN', 'WDO', 'BIT']) {
   const arq = path.join(origem, 'data', 'imports', `${a}.csv`);
   if (fs.existsSync(arq)) { fs.copyFileSync(arq, path.join(dados, `${a}.csv`)); atualizado[a] = fs.readFileSync(arq, 'utf8').trim().split('\n').at(-1).slice(0, 20); }
 }

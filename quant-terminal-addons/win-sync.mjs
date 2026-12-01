@@ -86,11 +86,23 @@ function contratoWdo(dia) { // WDO vence no 1º dia útil do mês: o vigente é 
   }
   return null;
 }
+function contratoBit(dia) { // futuro de Bitcoin (BIT): vence na ultima sexta-feira do mes (dia util anterior se feriado)
+  const LET = 'FGHJKMNQUVXZ';
+  for (let k = 0; k < 14; k++) {
+    const y = dia.getUTCFullYear() + Math.floor((dia.getUTCMonth() + k) / 12), m = (dia.getUTCMonth() + k) % 12;
+    const v = D(y, m + 1, 0); while (v.getUTCDay() !== 5) v.setUTCDate(v.getUTCDate() - 1);
+    while (!util(v)) v.setUTCDate(v.getUTCDate() - 1);
+    if (v > dia) return 'BIT' + LET[m] + String(y).slice(2); // troca no proprio dia do vencimento (26/11/2026: BITZ26 so 693 negocios)
+  }
+  return null;
+}
 const ATIVOS = {
   WIN: { nome: 'mini indice', tick: 5, contrato: contratoWin, lote: 100, piso: 300 },
   WDO: { nome: 'mini dolar', tick: 0.5, contrato: contratoWdo, lote: 50, piso: 150 },
+  BIT: { nome: 'futuro de bitcoin', tick: 20, contrato: contratoBit, lote: 20, piso: 5 },
 };
-const LISTA = String(process.argv[3] || 'WIN,WDO').toUpperCase().split(',').filter((a) => ATIVOS[a]);
+// (o programa do Windows ate a 1.0.8 pede 'WIN,WDO': o BIT entra junto)
+const LISTA = [...new Set(String(process.argv[3] || 'WIN,WDO,BIT').toUpperCase().replace(/^WIN,WDO$/, 'WIN,WDO,BIT').split(',').filter((a) => ATIVOS[a]))];
 
 // ---------- download e leitura do arquivo de negócios da B3 ----------
 async function baixar(ticker, data) {
@@ -211,8 +223,11 @@ const CONFERE = `
 let _vivoVer = null, _vivoBase = null;
 const _pedir = (bars) => {
   if (typeof window === 'undefined' || !bars || !bars.length) return;
-  const nome = bars[bars.length - 1].close > 20000 ? 'WIN' : 'WDO';
-  const D0 = DADOS.ativos.find((A) => A.nome === nome), ini = D0 && D0.t.length ? D0.t[0] : Infinity;
+  // qual ativo: o de preco mais parecido com o deste grafico (WIN ~180 mil, BIT ~330 mil, WDO ~5,5 mil)
+  const c = bars[bars.length - 1].close; let D0 = null, md = Infinity;
+  for (const A of DADOS.ativos) { const h = A.hp[A.hp.length - 1]; if (!h) continue; const dd = Math.abs(Math.log(c / h[0])); if (dd < md) { md = dd; D0 = A; } }
+  if (!D0 || md > 0.3) return;
+  const nome = D0.nome, ini = D0 && D0.t.length ? D0.t[0] : Infinity;
   const ped = globalThis.QT_FP_PEDIR || (globalThis.QT_FP_PEDIR = new Set()), vistos = new Set();
   for (let i = bars.length - 1; i >= 0 && vistos.size < 3; i--) {
     const d = new Date((bars[i].time - 10800) * 1000).toISOString().slice(0, 10);
@@ -1083,7 +1098,7 @@ if (fs.existsSync(CUSTOM)) {
   }
   { // indice dos dias que existem em custom/fp
     const pastaFp = path.join(CUSTOM, 'fp'), idx = {};
-    for (const f of fs.existsSync(pastaFp) ? fs.readdirSync(pastaFp) : []) { const m = /^(WIN|WDO)-(\d{4}-\d{2}-\d{2})\.json$/.exec(f); if (m) (idx[m[1]] ||= []).push(m[2]); }
+    for (const f of fs.existsSync(pastaFp) ? fs.readdirSync(pastaFp) : []) { const m = /^(WIN|WDO|BIT)-(\d{4}-\d{2}-\d{2})\.json$/.exec(f); if (m) (idx[m[1]] ||= []).push(m[2]); }
     for (const k of Object.keys(idx)) idx[k].sort();
     fs.writeFileSync(path.join(pastaFp, 'index.json'), JSON.stringify(idx));
   }

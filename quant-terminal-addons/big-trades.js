@@ -1,4 +1,4 @@
-// versao: 9
+// versao: 10
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -35,7 +35,8 @@
 // volume agredido nos pavios das sessoes anteriores. Opcional: esperar N velas sem o preco passar do pavio.
 // Estudo (24 a 30/11): volume agredido no pavio por vela no WIN mediana ~3,5k, 90% ate ~15k, 97% ate ~25k;
 // no WDO mediana ~600, 90% ate ~3k, 97% ate ~5,5k.
-const ATIVOS_PADRAO = { WIN: 3500, WDO: 900 };
+const ATIVOS_PADRAO = { WIN: 3500, WDO: 900, BIT: 30 };
+const deAtivo = (p, base, nome) => p[base + nome] ?? p[base + 'WIN']; // parametro do ativo (WIN, WDO ou BIT)
 let DADOS = null;
 let _fpVer = null, _ativos = null;
 async function carregar() {
@@ -68,7 +69,10 @@ function ativos() {
 }
 function pedir(bars) {
   if (typeof window === 'undefined' || !bars.length || !DADOS) return;
-  const nome = bars[bars.length - 1].close > 20000 ? 'WIN' : 'WDO', A = ativos()[nome]; if (!A) return;
+  // qual ativo: o de preco mais parecido com o deste grafico (WIN ~180 mil, BIT ~330 mil, WDO ~5,5 mil)
+  const c = bars[bars.length - 1].close; let A = null, md = Infinity;
+  for (const X of Object.values(ativos())) { const ds = Object.keys(X.dias).sort(); const L = ds.length ? X.dias[ds[ds.length - 1]].lista : null; if (!L || !L.length) continue; const dd = Math.abs(Math.log(c / L[L.length - 1][1])); if (dd < md) { md = dd; A = X; } }
+  if (!A || md > 0.3) return; const nome = A.nome;
   const ped = globalThis.QT_FP_PEDIR || (globalThis.QT_FP_PEDIR = new Set()), vistos = new Set();
   for (let i = bars.length - 1; i >= 0 && vistos.size < 6; i--) { // o dia do grafico e os anteriores (para o automatico aprender)
     const d = diaDe(bars[i].time); if (vistos.has(d)) continue; vistos.add(d);
@@ -137,7 +141,7 @@ function pavioAuto(A, d, p, manual) {
 }
 // quem agrediu no pavio e o preco voltou: bolha no nivel do pavio com mais agressao desse lado
 function presos(bars, A, p, dmin, itens) {
-  const n = bars.length, manual = A.nome === 'WDO' ? p.pWDO : p.pWIN, auto = String(p.pModo).startsWith('Auto');
+  const n = bars.length, manual = deAtivo(p, 'p', A.nome), auto = String(p.pModo).startsWith('Auto');
   const K = p.pConfirmar, pav = p.pPavio * A.tick;
   for (const d of Object.keys(A.dias).sort()) {
     const L = A.dias[d].pavios; if (!L || !L.length) continue;
@@ -172,7 +176,7 @@ function niveisGex(bars, A, p, markers, itens) {
   const dias = new Map();
   for (let i = 0; i < n; i++) { const d = diaDe(bars[i].time); (dias.get(d) || dias.set(d, []).get(d)).push(i); }
   const lista = [...dias.keys()].sort();
-  const manual = A.nome === 'WDO' ? p.minWDO : p.minWIN;
+  const manual = deAtivo(p, 'min', A.nome);
   for (let k = 1; k < lista.length; k++) {
     const d = lista[k], I = dias.get(d), Ip = dias.get(lista[k - 1]);
     const rg = Ip.map((i) => bars[i].high - bars[i].low).sort((a, b) => a - b), R = rg[Math.floor(rg.length / 2)];
@@ -222,10 +226,12 @@ export default {
     { key: 'modo', label: 'Tamanho minimo', type: 'select', default: 'Automatico (aprende com o grafico)', options: ['Automatico (aprende com o grafico)', 'Manual'] },
     { key: 'pctWIN', label: 'Automatico WIN: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.998, min: 95, max: 99.9999, step: 0.001 },
     { key: 'pctWDO', label: 'Automatico WDO: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.8, min: 95, max: 99.9999, step: 0.001 },
+    { key: 'pctBIT', label: 'Automatico BIT (bitcoin): mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.9, min: 90, max: 99.9999, step: 0.001 },
     { key: 'porvela', label: 'Bolhas grandes por vela (maximo, as maiores)', type: 'int', default: 1, min: 1, max: 10 },
     { key: 'sessoes', label: 'Automatico: aprender com as ultimas N sessoes', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
     { key: 'minWDO', label: 'Manual: minimo de contratos no WDO', type: 'int', default: ATIVOS_PADRAO.WDO, min: 1 },
+    { key: 'minBIT', label: 'Manual: minimo de contratos no BIT (bitcoin)', type: 'int', default: ATIVOS_PADRAO.BIT, min: 1 },
     { key: 'leitura', label: 'Leitura', type: 'select', default: 'Bolhas das ordens grandes', options: ['Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
     { key: 'gRegime', label: 'Niveis GEX: regime', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (dia AMO)', 'So gamma negativo (dia AMP)'] },
     { key: 'gNiveis', label: 'Niveis GEX: quais', type: 'select', default: 'Call Wall, Put Wall, Flip e maior strike', options: ['Call Wall, Put Wall, Flip e maior strike', 'So Call Wall e Put Wall'] },
@@ -247,6 +253,7 @@ export default {
     { key: 'pPercentil', label: 'Presos automatico: percentil (95 = 5% maiores)', type: 'float', default: 95, min: 50, max: 99.9, step: 0.5 },
     { key: 'pWIN', label: 'Presos manual: minimo WIN (contratos no pavio)', type: 'int', default: 15000, min: 1 },
     { key: 'pWDO', label: 'Presos manual: minimo WDO (contratos no pavio)', type: 'int', default: 3000, min: 1 },
+    { key: 'pBIT', label: 'Presos manual: minimo BIT (contratos no pavio)', type: 'int', default: 100, min: 1 },
     { key: 'pPavio', label: 'Presos: pavio minimo (ticks)', type: 'int', default: 3, min: 1, max: 100 },
     { key: 'pDomina', label: 'Presos: lado preso com pelo menos X% do volume do pavio', type: 'int', default: 55, min: 0, max: 100 },
     { key: 'pConfirmar', label: 'Presos: esperar N velas sem passar do pavio (0 = na hora)', type: 'int', default: 2, min: 0, max: 20 },
@@ -261,9 +268,9 @@ export default {
     const vazio = { corte, dmin, bolhas: { itens } };
     const A = escolher(bars);
     if (!A) return vazio;
-    const manual = A.nome === 'WDO' ? p.minWDO : p.minWIN;
+    const manual = deAtivo(p, 'min', A.nome);
     const auto = String(p.modo).startsWith('Auto');
-    p = { ...p, percentil: A.nome === 'WDO' ? p.pctWDO : p.pctWIN };
+    p = { ...p, percentil: deAtivo(p, 'pct', A.nome) };
     const t0 = bars[0].time, t1 = bars[n - 1].time + 86400;
     const markers = [];
     if (String(p.leitura).startsWith('Niveis')) {

@@ -70,7 +70,7 @@ function FontesDaPasta($wb) {
       $fontes = @()
       for ($k = $l + 1; $k -le $nl; $k++) {
         $nome = ("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper()
-        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*') { 'WDO' } else { $null }
+        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*') { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' } else { $null }
         if ($a -and -not ($fontes | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col } }
       }
       if ($fontes.Count) { return $fontes }
@@ -117,8 +117,8 @@ $ultimoAviso = [DateTime]::MinValue
 $falhas = 0
 # status para conferir (o programa mostra no titulo; tambem em data\profit\status.txt)
 $arqStatus = Join-Path $pasta 'status.txt'
-$gravados = @{ WIN = 0; WDO = 0 }; $leitura = @{}; $ultimoStatus = [DateTime]::MinValue
-$quedas = @{ WIN = 0; WDO = 0 } # "Quantidade" que cai = e a do ultimo negocio, nao o total do dia
+$gravados = @{ WIN = 0; WDO = 0; BIT = 0 }; $leitura = @{}; $ultimoStatus = [DateTime]::MinValue
+$quedas = @{ WIN = 0; WDO = 0; BIT = 0 } # "Quantidade" que cai = e a do ultimo negocio, nao o total do dia
 while ($true) {
   $dia = [DateTime]::UtcNow.AddHours(-3).ToString('yyyyMMdd')
   foreach ($f in $fontes) {

@@ -4,11 +4,11 @@
 // e os seus desenhos e listas, que ficam guardados neste aparelho (localStorage).
 (function () {
   var realFetch = window.fetch.bind(window);
-  var SIMBOLOS = { 'CSV:WIN': 'WIN', 'CSV:WDO': 'WDO' };
-  var NOMES = { WIN: 'Mini indice WIN (B3, atraso ~15 min)', WDO: 'Mini dolar WDO (B3, atraso ~15 min)' };
+  var SIMBOLOS = { 'CSV:WIN': 'WIN', 'CSV:WDO': 'WDO', 'CSV:BIT': 'BIT' };
+  var NOMES = { WIN: 'Mini indice WIN (B3, atraso ~15 min)', WDO: 'Mini dolar WDO (B3, atraso ~15 min)', BIT: 'Futuro de Bitcoin BIT (B3, atraso ~15 min)' };
   var ESTADO = 'qt-online-estado';
   var PADRAO = {
-    watchlists: { Main: ['CSV:WIN', 'CSV:WDO'] },
+    watchlists: { Main: ['CSV:WIN', 'CSV:WDO', 'CSV:BIT'] },
     activeWatchlist: 'Main',
     layout: '1',
     panes: [{

@@ -15,7 +15,7 @@ const RAIZ = process.env.WIN_ROOT || path.join(path.dirname(fileURLToPath(import
 const arg = (nome, padrao) => { const k = process.argv.indexOf(nome); return k > 0 && process.argv[k + 1] ? process.argv[k + 1] : padrao; };
 const PASTA = arg('--pasta', path.join(process.env.APPDATA || '', 'MetaQuotes', 'Terminal', 'Common', 'Files'));
 const FUSO_MS = -Number(arg('--fuso', '-3')) * 3600 * 1000; // soma ao horário do servidor para virar UTC
-const ATIVOS = { WIN: { tick: 5 }, WDO: { tick: 0.5 } };
+const ATIVOS = { WIN: { tick: 5 }, WDO: { tick: 0.5 }, BIT: { tick: 20 } };
 const IMPORTS = path.join(RAIZ, 'data', 'imports');
 const VIVO = path.join(RAIZ, 'custom', 'qt-vivo.json');
 
