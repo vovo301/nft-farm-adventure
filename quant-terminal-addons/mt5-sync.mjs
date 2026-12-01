@@ -77,6 +77,15 @@ function ler(a) {
 // minutos de hoje no mesmo formato do win-sync: [preço mínimo, compra, venda, negócios, ...] de tick em tick
 function compacto(a) {
   const tick = ATIVOS[a].tick, mins = [...estado[a].min.values()].sort((x, y) => x.t - y.t);
+  // leilao de fechamento (18:25 em diante, minutos depois do ultimo negocio normal) entra na ultima vela, como no Profit
+  {
+    const L = mins[mins.length - 1], A = mins[mins.length - 2], hora = L ? ((L.t - 3 * 3600) % 86400) / 60 : 0;
+    if (L && A && hora >= 18 * 60 + 25 && L.t - A.t >= 120) {
+      const B = { ...A, h: Math.max(A.h, L.h), l: Math.min(A.l, L.l), c: L.c, v: A.v + L.v, pv: new Map([...A.pv].map(([k, x]) => [k, x.slice()])) };
+      for (const [pr, x] of L.pv) { let y = B.pv.get(pr); if (!y) B.pv.set(pr, (y = [0, 0, 0])); y[0] += x[0]; y[1] += x[1]; y[2] += x[2]; }
+      mins.splice(mins.length - 2, 2, B);
+    }
+  }
   return mins.map((m) => {
     const ps = [...m.pv.keys()], lo = Math.min(...ps), hi = Math.max(...ps), hp = [lo];
     const np = Math.round((hi - lo) / tick);

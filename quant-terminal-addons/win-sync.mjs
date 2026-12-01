@@ -131,6 +131,19 @@ async function baixar(ticker, data) {
 // grande sai em varios negocios pequenos no mesmo instante). Guarda as ordens a partir de "piso" contratos e o
 // total de ordens do dia (para o modo automatico do Big Trades achar os 0,1% maiores).
 const AGREGACAO_MS = 100;
+// leilao de fechamento em minutos ja guardados (formato compacto, hp): junta na ultima vela, como no Profit
+function juntarLeilao(ms, tick) {
+  if (!ms || ms.length < 2) return ms;
+  const L = ms[ms.length - 1], A = ms[ms.length - 2], hora = ((L.t - FUSO) % 86400) / 60;
+  if (!(hora >= 18 * 60 + 25 && L.t - A.t >= 120)) return ms;
+  const mapa = new Map(), ler = (h) => { if (!h) return; for (let k = 0; 1 + 3 * k < h.length; k++) { const pr = Math.round((h[0] + k * tick) * 100) / 100, x = mapa.get(pr) || [0, 0, 0]; x[0] += h[1 + 3 * k]; x[1] += h[2 + 3 * k]; x[2] += h[3 + 3 * k]; mapa.set(pr, x); } };
+  ler(A.hp); ler(L.hp);
+  const B = { ...A, h: Math.max(A.h, L.h), l: Math.min(A.l, L.l), c: L.c, v: A.v + L.v, ba: (A.ba || 0) + (L.ba || 0), sa: (A.sa || 0) + (L.sa || 0), gb: (A.gb || 0) + (L.gb || 0), gs: (A.gs || 0) + (L.gs || 0), gp: (A.gp || 0) + (L.gp || 0), net: { ...(A.net || {}) } };
+  for (const [k, v] of Object.entries(L.net || {})) B.net[k] = (B.net[k] || 0) + v;
+  if (A.ag || L.ag) B.ag = { e: ((A.ag && A.ag.e) || 0) + ((L.ag && L.ag.e) || 0), b: ((A.ag && A.ag.b) || 0) + ((L.ag && L.ag.b) || 0) };
+  if (mapa.size) { const ps = [...mapa.keys()], lo = Math.min(...ps), hi = Math.max(...ps), np = Math.round((hi - lo) / tick), hp = [lo]; for (let k = 0; k <= np; k++) { const x = mapa.get(Math.round((lo + k * tick) * 100) / 100) || [0, 0, 0]; hp.push(x[0], x[1], x[2]); } B.hp = hp; }
+  return ms.slice(0, -2).concat([B]);
+}
 async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE, piso = 200) {
   const nl = zip.readUInt16LE(26), el = zip.readUInt16LE(28);
   const fluxo = Readable.from([zip.subarray(30 + nl + el)]).pipe(zlib.createInflateRaw());
@@ -172,6 +185,19 @@ async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE, piso = 
     }
   } catch (e) {
     if (!min.size) throw e; // arquivo cortado no fim: fica com o que deu para ler
+  }
+  // leilao de fechamento (18:25 em diante, alguns minutos depois do ultimo negocio normal): entra na ultima vela,
+  // como no Profit (a vela final fecha no preco do leilao)
+  {
+    const ord = [...min.values()].sort((x, y) => x.t - y.t), L = ord[ord.length - 1], A = ord[ord.length - 2];
+    const hora = L ? ((L.t - FUSO) % 86400) / 60 : 0;
+    if (L && A && hora >= 18 * 60 + 25 && L.t - A.t >= 120) {
+      A.h = Math.max(A.h, L.h); A.l = Math.min(A.l, L.l); A.c = L.c; A.v += L.v; A.ba += L.ba; A.sa += L.sa; A.gb += L.gb; A.gs += L.gs; A.gp += L.gp;
+      for (const [k, v] of Object.entries(L.net)) A.net[k] = (A.net[k] || 0) + v;
+      if (L.ag) { A.ag ||= { e: 0, b: 0 }; A.ag.e += L.ag.e; A.ag.b += L.ag.b; }
+      for (const [pr, x] of L.pv) { let y = A.pv.get(pr); if (!y) A.pv.set(pr, (y = [0, 0, 0])); y[0] += x[0]; y[1] += x[1]; y[2] += x[2]; }
+      min.delete(L.t);
+    }
   }
   // volume por preço, compacto: [preço mínimo, compra, venda, negócios, compra, venda, negócios, ...] de tick em tick
   for (const m of min.values()) {
@@ -1005,7 +1031,7 @@ for (const ativo of LISTA) {
     const arqOrdens = path.join(CACHE, `${tk}-${data}.ordens.json`);
     const fechado = data < iso(hojeD);
     if (fechado && fs.existsSync(arqCache) && fs.existsSync(arqOrdens)) {
-      const ms = JSON.parse(fs.readFileSync(arqCache, 'utf8'));
+      const ms = juntarLeilao(JSON.parse(fs.readFileSync(arqCache, 'utf8')), A.tick);
       grandes[ativo][data] = JSON.parse(fs.readFileSync(arqOrdens, 'utf8'));
       todos[ativo].push(...ms); console.log(`${data} ${tk}: ${ms.length} minutos (guardados)`); continue;
     }
