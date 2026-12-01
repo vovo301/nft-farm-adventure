@@ -1,4 +1,4 @@
-// versao: 1
+// versao: 2
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -11,6 +11,14 @@
 // usa o minimo manual do ativo.
 // Estudo (nov/2026, B3): WIN ~900 mil ordens/dia, p99,9 ~650 a 1000 contratos; WDO ~150 mil/dia, p99,9 ~1100.
 // Em gamma negativo o WIN teve corte maior (~940) que em gamma positivo (~740), mais por volume que por regime.
+//
+// AGRESSOR FORA DE POSICAO (caixa laranja com o delta): vela de 1 minuto com saldo de agressao (delta) extremo
+// na PONTA do movimento, ou seja, comprador agredindo forte na maxima das ultimas N velas (comprando topo) ou
+// vendedor agredindo forte na minima (vendendo fundo). Em long gamma (acima do Flip) os dealers vendem a alta e
+// compram a baixa, entao esse agressor costuma ficar preso. "Delta extremo" tambem aprende sozinho: e o
+// percentil escolhido do |delta| por minuto das sessoes anteriores.
+// Estudo (16 a 27/11): delta por minuto no WIN mediana ~3,5k, 90% ate ~12,5k, 97% ate ~20k, 99% ate ~25k,
+// maiores 31k a 48k. No WDO: mediana ~1k, 97% ate ~6k, 99% ate ~8k.
 const ATIVOS_PADRAO = { WIN: 1000, WDO: 1000 };
 let DADOS = null;
 async function carregar() {
@@ -73,6 +81,50 @@ function flipDoDia(A, d) {
   return k0 ? A.gexHist[k0].flip : null;
 }
 
+// delta extremo aprendido para o dia d: percentil do |delta| por minuto das N sessoes anteriores
+function deltaAuto(A, d, p, manual) {
+  const chave = `D|${A.nome}|${d}|${p.pPercentil}|${p.sessoes}`;
+  if (_cache.has(chave)) return _cache.get(chave);
+  const ant = Object.keys(A.dias).filter((x) => x < d && A.dias[x].delta?.length).sort().slice(-p.sessoes);
+  const ab = ant.flatMap((x) => A.dias[x].delta.map((v) => Math.abs(v[1]))).sort((a, b) => a - b);
+  const c = ab.length ? pct(ab, p.pPercentil / 100) : manual;
+  _cache.set(chave, c);
+  return c;
+}
+const fmtD = (v) => (v > 0 ? '+' : '-') + (Math.abs(v) >= 1000 ? (Math.abs(v) / 1000).toFixed(1).replace('.0', '') + 'k' : Math.abs(v));
+// comprador agredindo forte no topo / vendedor agredindo forte no fundo
+function foraDePosicao(bars, A, p, dmin, zonas) {
+  const n = bars.length, manual = A.nome === 'WDO' ? p.pWDO : p.pWIN, auto = String(p.pModo).startsWith('Auto');
+  const N = p.pPonta, K = p.pConfirmar;
+  for (const d of Object.keys(A.dias).sort()) {
+    const L = A.dias[d].delta; if (!L || !L.length) continue;
+    const lim = Math.max(1, auto ? deltaAuto(A, d, p, manual) : manual);
+    const flip = p.pRegime === 'Todos' ? null : flipDoDia(A, d);
+    // soma o delta de cada minuto na vela do grafico (em 5 min, o limite cresce com a raiz do n. de minutos)
+    const porVela = new Map();
+    for (const [t, v] of L) { const i = barra(bars, t); if (i >= 0) porVela.set(i, (porVela.get(i) || 0) + v); }
+    const passo = n > 1 ? Math.max(60, bars[n - 1].time - bars[n - 2].time) : 60, limV = lim * Math.sqrt(passo / 60);
+    for (const [i, delta] of porVela) {
+      dmin[i] = limV;
+      if (Math.abs(delta) < limV || i < N) continue;
+      const s = Math.sign(delta), b = bars[i];
+      if (flip && (p.pRegime.startsWith('So long') ? b.close < flip : b.close >= flip)) continue;
+      let ponta = true;
+      for (let j = i - N; j < i; j++) if (s > 0 ? bars[j].high > b.high : bars[j].low < b.low) { ponta = false; break; }
+      if (!ponta) continue;
+      if (K > 0) { // confirmacao: N velas seguintes sem passar da ponta
+        if (i + K >= n) continue;
+        let ok = true;
+        for (let j = i + 1; j <= i + K; j++) if (s > 0 ? bars[j].high > b.high : bars[j].low < b.low) { ok = false; break; }
+        if (!ok) continue;
+      }
+      const corpo = s > 0 ? Math.max(b.open, b.close) : Math.min(b.open, b.close);
+      zonas.push({ de: b.time, ate: bars[Math.min(n - 1, i + K)].time, pmax: s > 0 ? b.high : corpo, pmin: s > 0 ? corpo : b.low,
+        tipo: 'abs', lado: s, rotulo: `${s > 0 ? 'Comprador preso' : 'Vendedor preso'} ${fmtD(delta)}` });
+    }
+  }
+}
+
 export default {
   name: 'Big Trades WIN WDO (ordens grandes)',
   overlay: true,
@@ -90,11 +142,23 @@ export default {
     { key: 'texto', label: 'Mostrar contratos na bolha', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'cores', label: 'Cores', type: 'select', default: 'Ciano e magenta', options: ['Ciano e magenta', 'Verde e roxo'] },
     { key: 'tamanho', label: 'Tamanho das bolhas (%)', type: 'int', default: 100, min: 30, max: 300 },
+    { key: 'presos', label: 'Agressor fora de posicao (delta extremo na ponta)', type: 'select', default: 'Mostrar', options: ['Mostrar', 'Desligado'] },
+    { key: 'pRegime', label: 'Fora de posicao: regime', type: 'select', default: 'So long gamma (acima do Flip)', options: ['So long gamma (acima do Flip)', 'So short gamma (abaixo do Flip)', 'Todos'] },
+    { key: 'pModo', label: 'Fora de posicao: delta minimo', type: 'select', default: 'Automatico (aprende com o grafico)', options: ['Automatico (aprende com o grafico)', 'Manual'] },
+    { key: 'pPercentil', label: 'Fora de posicao automatico: percentil do delta (97 = 3% maiores)', type: 'float', default: 97, min: 80, max: 99.9, step: 0.5 },
+    { key: 'pWIN', label: 'Fora de posicao manual: delta minimo WIN', type: 'int', default: 20000, min: 1 },
+    { key: 'pWDO', label: 'Fora de posicao manual: delta minimo WDO', type: 'int', default: 6000, min: 1 },
+    { key: 'pPonta', label: 'Fora de posicao: ponta = maxima/minima das ultimas N velas', type: 'int', default: 15, min: 3, max: 120 },
+    { key: 'pConfirmar', label: 'Fora de posicao: esperar N velas sem passar da ponta (0 = na hora)', type: 'int', default: 0, min: 0, max: 20 },
   ],
-  outputs: [{ key: 'corte', label: 'Big player a partir de (contratos)', kind: 'line', color: '#00000000' }],
+  outputs: [
+    { key: 'corte', label: 'Big player a partir de (contratos)', kind: 'line', color: '#00000000' },
+    { key: 'dmin', label: 'Delta extremo a partir de', kind: 'line', color: '#00000000' },
+  ],
   calc(bars, p) {
     const n = bars.length, corte = new Array(n).fill(NaN), itens = [];
-    const vazio = { corte, bolhas: { itens } };
+    const dmin = new Array(n).fill(NaN), zonas = [];
+    const vazio = { corte, dmin, bolhas: { itens } };
     const A = escolher(bars);
     if (!A) return vazio;
     const manual = A.nome === 'WDO' ? p.minWDO : p.minWIN;
@@ -117,7 +181,8 @@ export default {
         if (g) g.q += q; else grupos.set(k, { b, preco, lado, q, c });
       }
     }
-    for (let i = 1; i < n; i++) if (isNaN(corte[i])) corte[i] = corte[i - 1];
+    if (p.presos === 'Mostrar') foraDePosicao(bars, A, p, dmin, zonas);
+    for (let i = 1; i < n; i++) { if (isNaN(corte[i])) corte[i] = corte[i - 1]; if (isNaN(dmin[i])) dmin[i] = dmin[i - 1]; }
     for (const g of grupos.values()) {
       itens.push({
         time: bars[g.b].time, p: g.preco, lado: g.lado,
@@ -125,6 +190,6 @@ export default {
         txt: p.texto === 'Sim' ? fmt(g.q) : '',
       });
     }
-    return { corte, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : 'ciano' } };
+    return { corte, dmin, bolhas: { itens, zonas, discreto: false, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : 'ciano' } };
   },
 };

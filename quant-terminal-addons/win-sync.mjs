@@ -967,7 +967,13 @@ if (fs.existsSync(CUSTOM)) gerarIndicadores(win, topo, ferr);
 // ordens grandes (Big Trades): custom/bigtrades.json, que o indicador Big Trades le
 if (fs.existsSync(CUSTOM)) {
   const bt = { gerado: new Date().toISOString(), agregacaoMs: AGREGACAO_MS, ativos: {} };
-  for (const a of LISTA) bt.ativos[a] = { tick: ATIVOS[a].tick, piso: ATIVOS[a].piso, gexHist: histDe(a), dias: grandes[a] };
+  for (const a of LISTA) {
+    // saldo de agressao (delta) de cada vela de 1 minuto, por dia (sem o 1o minuto = leilao de abertura)
+    const porDia = {};
+    for (const m of todos[a]) { const d = new Date((m.t - FUSO) * 1000).toISOString().slice(0, 10); (porDia[d] ||= []).push([m.t, m.ba - m.sa]); }
+    for (const [d, L] of Object.entries(porDia)) { if (grandes[a][d]) grandes[a][d].delta = L.sort((x, y) => x[0] - y[0]).slice(1); }
+    bt.ativos[a] = { tick: ATIVOS[a].tick, piso: ATIVOS[a].piso, gexHist: histDe(a), dias: grandes[a] };
+  }
   const tmp = path.join(CUSTOM, 'bigtrades.json.tmp');
   fs.writeFileSync(tmp, JSON.stringify(bt)); fs.renameSync(tmp, path.join(CUSTOM, 'bigtrades.json'));
   // o indicador Big Trades: copia (ou baixa) a versao nova; se voce mexeu nele, salve com outro nome no Indicator editor
