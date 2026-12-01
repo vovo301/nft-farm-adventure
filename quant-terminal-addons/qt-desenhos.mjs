@@ -178,6 +178,8 @@ function aplicarLegenda(b) {
 // Botao "Resetar" no canto do grafico: volta para o ultimo candle (no replay, o ultimo desenhado) e zoom normal
 const RESET_ANCORA = '    this.chart.subscribeCrosshairMove((p) => this.onCrosshair(p));\n';
 const RESET = `    { // gex-sync reset
+      // escala de preco mais aberta: os candles usam mais altura (margem de 5% em cima e 10% embaixo)
+      try { this.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.05, bottom: 0.1 } }); } catch { /* ok */ }
       const bt = document.createElement("button");
       bt.textContent = "\u21BB Resetar"; bt.title = "Voltar para o ultimo candle e zoom normal";
       bt.style.cssText = "position:absolute;right:78px;bottom:36px;z-index:6;padding:3px 9px;border:1px solid rgba(128,128,128,.45);border-radius:5px;background:rgba(30,34,45,.85);color:#d1d4dc;font-size:11px;cursor:pointer";
