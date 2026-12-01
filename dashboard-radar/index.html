@@ -242,7 +242,7 @@
     .termo .txt { font-size: .78rem; opacity: .85; margin-top: 4px; }
     .termo .fat { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
     .termo .fat span { font-size: .72rem; padding: 1px 6px; border-radius: 5px; background: rgba(148,163,184,.12); }
-    .cena { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 10px; }
+    .cena { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 10px; }
     @media (max-width: 900px) { .cena { grid-template-columns: 1fr 1fr; } }
     .cena .bloco { border: 1px solid rgba(148,163,184,.2); border-radius: 10px; padding: 6px 8px; }
     .cena .bloco b { font-size: .8rem; }
@@ -250,10 +250,21 @@
     .cena .barrinha { flex: 1; height: 6px; align-self: center; position: relative; background: rgba(148,163,184,.12); border-radius: 3px; }
     .cena .barrinha i { position: absolute; top: 0; height: 6px; border-radius: 3px; }
   </style>
+  <style>
+    body.mini > *:not(#termoCard):not(style):not(script) { display: none !important; }
+    body.mini { padding: 4px !important; margin: 0 !important; background: transparent; }
+    body.mini #termoCard { margin: 0 !important; padding: 6px !important; border: 0; }
+    body.mini .termos { grid-template-columns: 1fr; gap: 6px; }
+    body.mini .cena { display: none; }
+    body.mini .termo .txt { font-size: .7rem; }
+    #miniChave { display: none; margin-top: 6px; font-size: .72rem; }
+    body.mini #miniChave.falta { display: flex; gap: 4px; }
+  </style>
   <div class="card" id="termoCard">
     <div class="row between"><span class="title">Direção do fluxo</span><span class="pill" id="termoHora">--</span></div>
     <div class="termos" style="margin-top:8px"><div class="termo" id="termo">carregando…</div><div class="termo" id="termoWdo">carregando…</div></div>
     <div class="cena" id="cena"></div>
+    <div id="miniChave"><input id="miniFinn" placeholder="cole a chave da Finnhub" style="flex:1;font-size:.72rem"><button id="miniFinnOk" type="button">ok</button></div>
   </div>
 
   <!-- RESUMO -->
@@ -1153,6 +1164,8 @@ const FATORES_WDO = [
   { id: 'SPX', nome: 'S&P 500 (invertido)', peso: 15, escala: 0.8, inv: true, ler: (q) => q.SPX || q.SPY, maxIdade: 20 * 60e3 },
   { id: 'DI', nome: 'Curva de juros DI (risco fiscal)', peso: 15, escala: 0.08, curvaDi: true, maxIdade: 3 * 60e3, emPontos: true },
   { id: 'VIX', nome: 'Medo (VIX)', peso: 5, escala: 4, ler: (q) => q.VIXY, maxIdade: 20 * 60e3 },
+  { id: 'EST', nome: 'Estrangeiros no dólar (B3)', peso: 20, escala: 1.5e9, fluxo: ['dolar', 'est'] },
+  { id: 'BAN', nome: 'Bancos no dólar (B3)', peso: 10, escala: 1.5e9, fluxo: ['dolar', 'ban'] },
   { id: 'COMMOD', nome: 'Commodities (VALE3+PETR4, invertido)', peso: 10, escala: 1.0, inv: true, cesta: ['VALE3', 'PETR4'] },
   { id: 'CEW', nome: 'Moedas emergentes (CEW, invertido)', peso: 10, escala: 0.3, inv: true, ler: (q) => q.CEW, maxIdade: 20 * 60e3 },
 ];
@@ -1163,6 +1176,8 @@ const FATORES = [
   { id: 'DI', nome: 'Curva de juros DI (invertida)', peso: 15, escala: 0.08, inv: true, curvaDi: true, maxIdade: 3 * 60e3, emPontos: true },
   { id: 'SPX', nome: 'S&P 500', peso: 10, escala: 0.8, ler: (q) => q.SPX || q.SPY, maxIdade: 20 * 60e3 },
   { id: 'VIX', nome: 'Medo (VIX, invertido)', peso: 5, escala: 4, inv: true, ler: (q) => q.VIXY, maxIdade: 20 * 60e3 },
+  { id: 'EST', nome: 'Estrangeiros no índice (B3)', peso: 20, escala: 1e9, fluxo: ['indice', 'est'] },
+  { id: 'BAN', nome: 'Bancos no índice (B3)', peso: 10, escala: 1e9, fluxo: ['indice', 'ban'] },
 ];
 function termometro(ativo = 'WIN') {
   const LISTA = ativo === 'WDO' ? FATORES_WDO : FATORES;
@@ -1174,6 +1189,9 @@ function termometro(ativo = 'WIN') {
       const PESADAS = f.cesta;
       const vs = PESADAS.map((t) => q[t] && pct(q[t].price, q[t].prev)).filter((x) => isFinite(x));
       if (vs.length >= Math.min(3, PESADAS.length)) { v = vs.reduce((a, b) => a + b, 0) / vs.length; det = PESADAS.filter((t) => q[t] && isFinite(pct(q[t].price, q[t].prev))).map((t) => `${t} ${sign(pct(q[t].price, q[t].prev))}${pct(q[t].price, q[t].prev).toFixed(1)}%`).join(' · '); }
+    } else if (f.fluxo) { // saldo do dia (R$) de estrangeiros / bancos pelas corretoras da B3
+      const F = S.fluxo, h = F && F[f.fluxo[0]] && F[f.fluxo[0]].hoje, fresco = F && F.recebido && agora - F.recebido < 40 * 60e3;
+      if (h && fresco && h.data === new Date(agora - 3 * 3600e3).toISOString().slice(0, 10)) { v = h[f.fluxo[1]]; det = `${v >= 0 ? '+' : ''}${(v / 1e9).toFixed(2)} bi no dia`; }
     } else if (f.curvaDi) { // media da variacao (em pontos) dos vencimentos da curva que tiverem preco
       const vs = CURVA_DI.concat(['DI1']).map((t) => q[t] && isFinite(q[t].price) && isFinite(q[t].prev) ? q[t].price - q[t].prev : NaN).filter((x) => isFinite(x));
       if (vs.length) { v = vs.reduce((a, b) => a + b, 0) / vs.length; det = CURVA_DI.filter((t) => q[t] && isFinite(q[t].prev)).map((t) => `${t.slice(3)} ${sign(q[t].price - q[t].prev)}${((q[t].price - q[t].prev) * 100).toFixed(0)}`).join(' · ') + ' pontos-base'; }
@@ -1240,6 +1258,20 @@ function renderTermo(ativo = 'WIN') {
       return `<span title="${esc(i.det)}" style="color:${c}">${seta} ${esc(i.f.nome.replace(/ \(.*\)$/, ''))}</span>`;
     }).join('')}</div>`;
 }
+function blocoFluxo() {
+  const F = S.fluxo, bi = (v) => isFinite(v) ? `${v >= 0 ? '+' : ''}${(v / 1e9).toFixed(2)} bi` : '—', cor = (v) => (v >= 0 ? '#10b981' : '#ef4444');
+  if (!F) return `<div class="bloco"><b>🏦 Estrangeiros × Bancos</b><div class="lin" style="opacity:.7"><span>sem dados (abra pelo terminal ou aguarde a versão online)</span></div></div>`;
+  const lin = (rot, v) => `<div class="lin"><span>${rot}</span><span style="color:${cor(v)}">${bi(v)}</span></div>`;
+  const ult5 = (n, k) => (F[n] && F[n].dias ? F[n].dias.slice(-5).reduce((a, d) => a + d[k], 0) : NaN);
+  const hi = F.indice && F.indice.hoje, hd = F.dolar && F.dolar.hoje;
+  const leitura = hi && hd ? (hi.est > 0 && hd.est < 0 ? '➜ capital ENTRANDO (compra índice, vende dólar)' : hi.est < 0 && hd.est > 0 ? '➜ capital SAINDO (vende índice, compra dólar)' : 'índice e dólar sem a mesma história') : '';
+  return `<div class="bloco"><b>🏦 Estrangeiros × Bancos (B3)</b>` +
+    `<div class="lin" style="opacity:.75"><span>Índice (WIN+IND) hoje</span></div>${lin('🌎 Estrangeiros', hi && hi.est)}${lin('🏦 Bancos', hi && hi.ban)}` +
+    `<div class="lin" style="opacity:.75"><span>Dólar (WDO+DOL) hoje</span></div>${lin('🌎 Estrangeiros', hd && hd.est)}${lin('🏦 Bancos', hd && hd.ban)}` +
+    `<div class="lin" style="opacity:.75"><span>5 dias: índice ${bi(ult5('indice', 'est'))} · dólar ${bi(ult5('dolar', 'est'))}</span></div>` +
+    `<div class="lin"><b style="font-size:.72rem">${leitura}</b></div>` +
+    `<div class="lin" style="opacity:.6"><span>${F.origem === 'terminal' ? 'do terminal' : 'versão online'}, B3 ~15 min de atraso · ${new Date(F.recebido).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 5)}</span></div></div>`;
+}
 // Cenario macro (como no painel de fluxo): blue chips, mercados de fora, curva de juros e ADRs
 function renderCena() {
   const el = $('cena'); if (!el) return;
@@ -1256,8 +1288,16 @@ function renderCena() {
     `<div class="bloco"><b>🇧🇷 Blue chips IBOV</b>${['VALE3', 'PETR4', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'].map((t) => linha(t, q[t])).join('')}</div>` +
     `<div class="bloco"><b>🌎 Mercados internacionais</b>${[['🇺🇸 S&P', 'SPY'], ['🇺🇸 Nasdaq', 'QQQ'], ['😨 VIX', 'VIXY', 1], ['🇩🇪 Alemanha', 'EWG'], ['🇯🇵 Japão', 'EWJ'], ['🇨🇳 China', 'FXI'], ['💵 Dólar DXY', 'UUP', 1]].map(([r, t, inv]) => linha(r, q[t], false, inv)).join('')}</div>` +
     `<div class="bloco"><b>📈 Curva de juros (DI)</b>${CURVA_DI.map((t) => linha(t.replace('DI1', 'DI '), q[t], true)).join('')}<div class="lin" style="opacity:.7"><span>juros fechando (verde) = bom para a bolsa</span></div></div>` +
+    blocoFluxo() +
     `<div class="bloco"><b>🌍 Emergentes (Brasil × pares)</b>${[['🇧🇷 Brasil', 'EWZ'], ['🌎 Emergentes', 'EEM'], ['🇲🇽 México', 'EWW'], ['🇨🇱 Chile', 'ECH'], ['🇿🇦 Áfr. do Sul', 'EZA'], ['🇮🇳 Índia', 'INDA'], ['💱 Moedas EM', 'CEW']].map(([r, t]) => linha(r, q[t])).join('')}</div>` +
     `<div class="bloco"><b>🇺🇸 ADRs (Brasil em NY)</b>${[['EWZ', 'EWZ'], ['VALE', 'VALE'], ['PBR', 'PBR'], ['ITUB', 'ITUB'], ['NU', 'NU']].map(([r, t]) => linha(r, q[t])).join('')}<div class="lin" style="opacity:.7"><span>${$('kFinn').value.trim() ? 'apagado = EUA fechados' : 'cole a chave da Finnhub na ⚙'}</span></div></div>`;
+}
+// Fluxo Estrangeiros x Bancos: o terminal manda (semaforo) ou vem da versao online (GitHub Pages)
+S.fluxo = null;
+window.addEventListener('message', (ev) => { const d = ev.data; if (d && d.tipo === 'qt-fluxo' && d.dados) { S.fluxo = { ...d.dados, recebido: Date.now(), origem: 'terminal' }; render(); } });
+async function carregarFluxo() {
+  if (S.fluxo && S.fluxo.origem === 'terminal' && Date.now() - S.fluxo.recebido < 5 * 60e3) return;
+  try { const d = await getJSON('https://vovo301.github.io/nft-farm-adventure/custom/fluxo-players.json?t=' + Date.now(), 15000); if (d && d.indice) { S.fluxo = { ...d, recebido: Date.parse(d.gerado) || Date.now(), origem: 'online' }; render(); } } catch (e) { /* sem versao online */ }
 }
 // GEX do EWZ calculado aqui no navegador (Cboe); se a Cboe nao deixar, fica o aviso no diagnostico
 async function carregarEwz() {
@@ -1406,7 +1446,15 @@ function agendar() {
   const s = Math.max(10, parseInt($('every').value, 10) || 30);
   S.timer = setInterval(atualizar, s * 1000);
 }
+const MINI = new URLSearchParams(location.search).has('semaforo');
 window.addEventListener('DOMContentLoaded', () => {
+  if (MINI) {
+    document.body.classList.add('mini');
+    if (document.getElementById('termoCard').parentElement !== document.body) document.body.prepend(document.getElementById('termoCard'));
+    const atual = () => $('miniChave').classList.toggle('falta', !$('kFinn').value.trim());
+    setTimeout(atual, 500);
+    $('miniFinnOk').onclick = () => { const k = $('miniFinn').value.trim(); if (k) { $('kFinn').value = k; save('kFinn', k); atual(); fonteFinnhub().then(render).catch(() => {}); } };
+  }
   // Migração: apaga o texto de níveis de exemplo das versões anteriores, se ainda estiver salvo
   if (load('payload', null) === EXEMPLO_ANTIGO) save('payload', '');
   // Migração: datas fixas antigas (padrão das versões anteriores) passam a ser automáticas
@@ -1445,6 +1493,7 @@ window.addEventListener('DOMContentLoaded', () => {
   S.levels = montarNiveis();
   $('lvlMode').addEventListener('change', () => { S.levels = montarNiveis(); render(); });
   carregarGex().then(carregarEwz);
+  carregarFluxo(); setInterval(carregarFluxo, 2 * 60e3);
   setInterval(carregarEwz, 15 * 60e3);
   setInterval(precoRapido, 5000);
   setInterval(() => { if (!document.hidden && $('kFinn').value.trim()) fonteFinnhub().then(render).catch(() => {}); }, 25000); // 19 cotacoes a cada 25 s (limite gratuito: 60/min)
