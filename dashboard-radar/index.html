@@ -1205,6 +1205,28 @@ async function carregarGex() {
   if (S.gex) S.diag.gex = `✔ ${Object.keys(S.gex.ativos).join(', ')} · fechamento B3 de ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} (${S.gexFonte})${S.gex.avisos && S.gex.avisos.length ? ' · ⚠ ' + S.gex.avisos.join(' · ') : ''}`;
   S.levels = montarNiveis(); render();
 }
+// Preço rápido: a cada 5 s busca só WIN, WDO e IBOV na B3 e redesenha (o resto segue no intervalo normal)
+async function precoRapido() {
+  if (document.hidden || S.busy || S.rapido) return;
+  S.rapido = true;
+  try {
+    const alvos = { WIN: codigoWin(), WDO: codigoWdo(), IBOV: 'IBOV' };
+    let mudou = false;
+    await Promise.all(Object.entries(alvos).map(async ([key, sym]) => {
+      if (!sym) return;
+      try {
+        const d = await getJSON(`https://cotacao.b3.com.br/mds/api/v1/instrumentQuotation/${sym}`, 4500);
+        const t = d && d.Trad && d.Trad[0] && d.Trad[0].scty, q = t && t.SctyQtn;
+        if (!q || !isFinite(q.curPrc)) return;
+        const prev = isFinite(q.prcFlcn) ? q.curPrc / (1 + q.prcFlcn / 100) : null, ant = S.quotes[key];
+        if (!ant || ant.price !== q.curPrc || ant.sym !== sym) mudou = true;
+        S.quotes[key] = { ...(ant && ant.sym === sym ? ant : {}), price: q.curPrc, prev, open: q.opngPric, high: q.maxPric, low: q.minPric, time: Date.now(), src: 'B3', sym };
+      } catch (e) { /* tenta de novo em 5 s */ }
+    }));
+    $('lastUpd').textContent = 'preço ' + new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    if (mudou) render();
+  } finally { S.rapido = false; }
+}
 function agendar() {
   clearInterval(S.timer);
   const s = Math.max(10, parseInt($('every').value, 10) || 30);
@@ -1248,6 +1270,7 @@ window.addEventListener('DOMContentLoaded', () => {
   S.levels = montarNiveis();
   $('lvlMode').addEventListener('change', () => { S.levels = montarNiveis(); render(); });
   carregarGex();
+  setInterval(precoRapido, 5000);
   render();
   atualizar();
   agendar();
