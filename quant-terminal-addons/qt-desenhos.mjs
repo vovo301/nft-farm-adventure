@@ -326,10 +326,10 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/b6757849a89db8c07ea8947b5d5f83b4a4b61d7b/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/68121a2bc59d2b1e0edc1542a5bb6b2c1baa6c7e/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
-          <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0" style="width:100%;height:330px;border:0;display:block;background:transparent"></iframe>
+          <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" style="width:100%;height:330px;border:0;display:block;background:transparent"></iframe>
           <script>try{if(localStorage.getItem('qtSemaforoRecolhido')==='1'){document.getElementById('qtSemaforoFrame').style.display='none';document.getElementById('qtSemaforoBtn').textContent='\u25BC semaforo';}}catch(e){}</script>
         </div><!-- /gex-sync semaforo -->
         `;
@@ -354,29 +354,12 @@ const VIVO_APP = `    // >>> gex-sync vivo
       } catch { /* ok */ }
     };
     globalThis.QT_REDESENHAR = redesenhar;
-    // fundo do grafico com a cor do semaforo (WIN pelo semaforo do WIN, WDO pelo do WDO)
-    window.addEventListener("message", (ev) => {
-      const d = ev.data;
-      if (d && d.tipo === "qt-semaforo" && d.estado) { globalThis.QT_SEMAFORO = { ...d.estado, recebido: Date.now() }; pintarFundo(); }
-    });
-    const misturar = (base, rgb, a) => {
-      const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(base).trim());
-      const b = m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [19, 23, 34];
-      return "rgb(" + b.map((x, i) => Math.round(x * (1 - a) + rgb[i] * a)).join(",") + ")";
+    // o semaforo (iframe) usa as cores do terminal
+    const temaSemaforo = () => {
+      const fr = document.getElementById("qtSemaforoFrame"); if (!fr || !fr.contentWindow) return;
+      const cs = getComputedStyle(document.documentElement);
+      fr.contentWindow.postMessage({ tipo: "qt-tema", bg: (cs.getPropertyValue("--panel") || cs.getPropertyValue("--bg") || "#131722").trim(), texto: (cs.getPropertyValue("--text") || "#d1d4dc").trim() }, "*");
     };
-    const pintarFundo = () => {
-      const S = globalThis.QT_SEMAFORO, velho = !S || Date.now() - S.recebido > 120000;
-      const base = getComputedStyle(document.documentElement).getPropertyValue("--bg") || "#131722";
-      for (const p of this.panes || []) {
-        const m = /^CSV:(WIN|WDO)/.exec((p.cfg && p.cfg.symbol) || "");
-        const e = m && !velho ? S[m[1]] : null, sinal = e && e.sinal ? String(e.sinal) : "";
-        const rgb = /COMPRA/.test(sinal) ? [16, 185, 129] : /VENDA/.test(sinal) ? [239, 68, 68] : /DIVERG/.test(sinal) ? [245, 158, 11] : null;
-        const cor = rgb ? misturar(base, rgb, /DIVERG/.test(sinal) ? 0.06 : 0.1) : base.trim();
-        if (p.__qtFundo === cor) continue;
-        try { p.chart.applyOptions({ layout: { background: { type: "solid", color: cor } } }); p.__qtFundo = cor; } catch { /* ok */ }
-      }
-    };
-    // qualquer redesenho do terminal (candle novo, indicador, dados ao vivo) mantem o zoom do eixo de preco ajustado a mao
     const protegerZoom = () => {
     const proto = this.panes[0] && Object.getPrototypeOf(this.panes[0]);
     if (proto && !proto.__qtZoom) {
@@ -403,7 +386,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
     };
     const vivo = async () => { // dados ao vivo do MT5 (mt5-sync): redesenha o WIN e o WDO quando mudam
       protegerZoom();
-      pintarFundo();
+      temaSemaforo();
       // fluxo Estrangeiros x Bancos (win-sync) para o semaforo do painel da direita, a cada minuto
       if (Date.now() - (globalThis.QT_FLUXO_EM || 0) > 60000) {
         globalThis.QT_FLUXO_EM = Date.now();
