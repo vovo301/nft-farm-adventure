@@ -281,6 +281,20 @@ function aplicarEstilo(c) {
         dist = x >= Math.min(a.x, b.x) - 4 && x <= Math.max(a.x, b.x) + 4 && y >= Math.min(a.y, b.y) - 4 && y <= Math.max(a.y, b.y) + 4 ? 3 : Infinity;
       }
       else if (d.type === "long" || d.type === "short") { // gex-sync posicao hit`),
+    passo('// gex-sync hit preciso', `      else if (d.type === "ellipse") { // gex-sync estilo hit
+        dist = x >= Math.min(a.x, b.x) - 4 && x <= Math.max(a.x, b.x) + 4 && y >= Math.min(a.y, b.y) - 4 && y <= Math.max(a.y, b.y) + 4 ? 3 : Infinity;
+      }
+`, `      else if (d.type === "ellipse") { // gex-sync hit preciso: so na borda ou no interior do circulo
+        const rx = Math.max(1, Math.abs(b.x - a.x) / 2), ry = Math.max(1, Math.abs(b.y - a.y) / 2), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+        const k = Math.hypot((x - cx) / rx, (y - cy) / ry);
+        dist = k <= 1 ? 3 : Math.abs(k - 1) * Math.min(rx, ry);
+      }
+      else if (d.type === "rect") { // gex-sync hit preciso: so na borda ou no interior do retangulo
+        const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x), y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y);
+        const fx = Math.max(x1 - x, 0, x - x2), fy = Math.max(y1 - y, 0, y - y2);
+        dist = fx || fy ? Math.hypot(fx, fy) : 3;
+      }
+`),
   ];
   if (ok.some((x) => !x)) return null;
   return c.split('ctx.globalAlpha = 1;').join('ctx.globalAlpha = alfa0;');
