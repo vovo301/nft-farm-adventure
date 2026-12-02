@@ -724,11 +724,17 @@ async function fonteBrapi() {
     : '';
   S.diag.brapi = `${ok.length ? '✔ ' + ok.join(', ') : 'nada recebido'}${negados.length ? ' · ⚠ sem acesso: ' + negados.join(', ') : ''}${plano}${!plano && msgs.size ? ' · ' + [...msgs][0] : ''}${!tk ? ' · sem token (só ativos de teste)' : ''}`;
 }
-async function fonteFinnhub() {
+// limite gratis da Finnhub: 60 consultas/min somando TODAS as telas abertas (Radar + semaforo do terminal).
+// Semaforo: so as 7 do termometro a cada 30 s (14/min). Radar: as 19 a cada 60 s (19/min).
+const FINNHUB_TERMO = ['EWZ', 'SPY', 'VIXY', 'UUP', 'TLT', 'CEW', 'EEM'];
+async function fonteFinnhub(forcar = false) {
   const k = $('kFinn').value.trim();
   if (!k) { S.finn = 'off'; S.diag.finn = 'sem chave'; return; }
+  const intervalo = MINI ? 30e3 : 60e3;
+  if (!forcar && Date.now() - (S.finnEm || 0) < intervalo - 2000) return;
+  S.finnEm = Date.now();
   const ok = [], falhas = [];
-  await Promise.all(FINNHUB_LISTA.map(async (sym) => {
+  await Promise.all((MINI ? FINNHUB_TERMO : FINNHUB_LISTA).map(async (sym) => {
     try {
       const d = await getJSON(`https://finnhub.io/api/v1/quote?symbol=${sym}&token=${encodeURIComponent(k)}`);
       if (d && d.c) { S.quotes[sym] = { price: d.c, prev: d.pc, open: d.o, high: d.h, low: d.l, time: d.t * 1000, src: 'FINNHUB' }; ok.push(sym); } else falhas.push(sym);
@@ -1222,7 +1228,8 @@ function termometro(ativo = 'WIN') {
       const vs = PESADAS.map((t) => q[t] && varHoje(q[t])).filter((x) => isFinite(x));
       if (vs.length >= Math.min(3, PESADAS.length)) { v = vs.reduce((a, b) => a + b, 0) / vs.length; det = PESADAS.filter((t) => q[t] && isFinite(varHoje(q[t]))).map((t) => `${t} ${sign(varHoje(q[t]))}${varHoje(q[t]).toFixed(1)}%`).join(' · ') + ' (desde a abertura)'; }
     } else if (f.fluxo) { // saldo do dia (R$) de estrangeiros / bancos pelas corretoras da B3
-      const F = S.fluxo, h = F && F[f.fluxo[0]] && F[f.fluxo[0]].hoje, fresco = F && F.recebido && agora - F.recebido < 40 * 60e3;
+      const F = S.fluxo, h = F && F[f.fluxo[0]] && F[f.fluxo[0]].hoje, cv = F && F[f.fluxo[0]] && F[f.fluxo[0]].curva, tUlt = cv && cv.length ? cv[cv.length - 1][0] * 1000 : 0;
+      const fresco = F && F.recebido && agora - F.recebido < 40 * 60e3 && (!tUlt || agora - tUlt < 45 * 60e3); // a B3 atrasa ~15 min; parado ha mais de 45 min fica de fora
       if (h && fresco && h.data === new Date(agora - 3 * 3600e3).toISOString().slice(0, 10)) { v = h[f.fluxo[1]]; det = `${v >= 0 ? '+' : ''}${(v / 1e9).toFixed(2)} bi no dia`; }
     } else if (f.curvaDi) { // media da variacao (em pontos) dos vencimentos da curva que tiverem preco
       const vs = CURVA_DI.concat(['DI1']).map((t) => q[t] && isFinite(q[t].price) && isFinite(q[t].prev) ? ptsHoje(q[t]) : NaN).filter((x) => isFinite(x));
@@ -1289,7 +1296,8 @@ function fluxoMini(ativo) {
   const bi = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v / 1e9).toFixed(2).replace('.', ',')} bi`, cor = (v) => (v >= 0 ? '#10b981' : '#ef4444');
   const lado = (v) => (v >= 0 ? 'comprado' : 'vendido');
   const curva = F[n].curva || [], ult = curva.length ? curva[curva.length - 1][0] : null;
-  const hora = ult ? new Date((ult - 3 * 3600) * 1000).toISOString().slice(11, 16) : '';
+  const parado = ult && Date.now() - ult * 1000 > 45 * 60e3 && h.data === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  const hora = (ult ? new Date((ult - 3 * 3600) * 1000).toISOString().slice(11, 16) : '') + (parado ? ' ⚠ PARADO (fora da nota)' : '');
   const lin = (rot, pos, agr) => `<div class="fl"><span>${rot}</span><b style="color:${cor(pos)}">${bi(pos)}</b><span style="color:${cor(pos)}">${lado(pos)}</span><span class="ag">agr <b style="color:${cor(agr)}">${bi(agr)}</b></span></div>`;
   return `<div class="fluxo">${lin('🌎 Estrang.', h.est, h.agrEst || 0)}${lin('🏦 Bancos', h.ban, h.agrBan || 0)}<div class="rod">${ativo === 'WDO' ? 'WDO+DOL' : 'WIN+IND'} · B3 ${hora}${h.data !== new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) ? ' (dia ' + h.data.slice(8, 10) + '/' + h.data.slice(5, 7) + ')' : ''}</span></div></div>`;
 }
@@ -1542,7 +1550,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (document.getElementById('termoCard').parentElement !== document.body) document.body.prepend(document.getElementById('termoCard'));
     const atual = () => $('miniChave').classList.toggle('falta', !$('kFinn').value.trim());
     setTimeout(atual, 500);
-    $('miniFinnOk').onclick = () => { const k = $('miniFinn').value.trim(); if (k) { $('kFinn').value = k; save('kFinn', k); atual(); fonteFinnhub().then(render).catch(() => {}); } };
+    $('miniFinnOk').onclick = () => { const k = $('miniFinn').value.trim(); if (k) { $('kFinn').value = k; save('kFinn', k); atual(); fonteFinnhub(true).then(render).catch(() => {}); } };
   }
   // Migração: apaga o texto de níveis de exemplo das versões anteriores, se ainda estiver salvo
   if (load('payload', null) === EXEMPLO_ANTIGO) save('payload', '');
@@ -1551,7 +1559,7 @@ window.addEventListener('DOMContentLoaded', () => {
   Object.entries(CAMPOS).forEach(([id, def]) => {
     $(id).value = load(id, def);
     $(id).addEventListener('change', () => { save(id, $(id).value); if (id === 'every') agendar(); if (id !== 'payload') render(); });
-    if (id === 'kFinn' || id === 'kBrapi') $(id).addEventListener('input', () => { save(id, $(id).value.trim()); if (id === 'kFinn' && $(id).value.trim().length > 15) fonteFinnhub().then(render).catch(() => {}); });
+    if (id === 'kFinn' || id === 'kBrapi') $(id).addEventListener('input', () => { save(id, $(id).value.trim()); if (id === 'kFinn' && $(id).value.trim().length > 15) fonteFinnhub(true).then(render).catch(() => {}); });
   });
   const v = proxVencWin();
   if (v) { $('du').value = duAte(v); $('duHint').textContent = `(auto: venc. ${v.toISOString().slice(8, 10)}/${v.toISOString().slice(5, 7)})`; }
@@ -1586,7 +1594,7 @@ window.addEventListener('DOMContentLoaded', () => {
   carregarTerminal(); setInterval(() => { if (S.terminal.ok || Date.now() - (S.terminal.tentou || 0) > 30e3) { S.terminal.tentou = Date.now(); carregarTerminal(); } }, 2000);
   setInterval(carregarEwz, 15 * 60e3);
   setInterval(precoRapido, 5000);
-  setInterval(() => { if (!document.hidden && $('kFinn').value.trim()) fonteFinnhub().then(render).catch(() => {}); }, 25000); // 19 cotacoes a cada 25 s (limite gratuito: 60/min)
+  setInterval(() => { if ($('kFinn').value.trim()) fonteFinnhub().then(render).catch(() => {}); }, 5000); // a propria funcao segura o ritmo (limite gratuito: 60/min)
   render();
   atualizar();
   agendar();
