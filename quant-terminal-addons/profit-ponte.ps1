@@ -67,13 +67,18 @@ function FontesDaPasta($wb) {
       }
       if (-not ($col.ult -and $col.qtt)) { continue }
       if (-not $col.ativo) { $col.ativo = 1 }
-      $fontes = @()
+      $fontes = @(); $temWdo = $false
+      for ($k = $l + 1; $k -le $nl; $k++) { if (("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper().Trim() -like 'WDO*') { $temWdo = $true } }
       for ($k = $l + 1; $k -le $nl; $k++) {
-        $nome = ("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper()
-        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*') { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' } else { $null }
-        if ($a -and -not ($fontes | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col } }
+        $nome = ("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper().Trim()
+        if (-not $nome) { continue }
+        $extra = $false
+        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*' -and -not $temWdo) { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' } else { $null }
+        # as outras linhas (DI1F29, INDZ26, DOLF27, VALE3...): so o ultimo preco, para o termometro do Radar
+        if (-not $a) { if ($nome -match '^[A-Z0-9_]{4,24}$') { $a = 'X:' + $nome; $extra = $true } else { continue } }
+        if (-not ($fontes | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col; extra = $extra } }
       }
-      if ($fontes.Count) { return $fontes }
+      if ($fontes | Where-Object { -not $_.extra }) { return $fontes }
     }
   }
   return $null
@@ -108,8 +113,8 @@ $fontes = $null
 for ($i = 0; $i -lt 30 -and -not $fontes; $i++) { try { $fontes = FontesDaPasta $wb } catch { }; if (-not $fontes) { Start-Sleep -Seconds 1 } }
 if (-not $fontes) { Write-Host 'Na planilha nao achei as linhas WINFUT/WDOFUT com as colunas Ultimo e Quantidade (cole o RTD do Profit na celula A1).'; exit 1 }
 Write-Host ("Lendo: " + (($fontes | ForEach-Object { $_.nome }) -join ', '))
-if ($fontes | Where-Object { $_.nome -like 'DOL*' }) { Write-Host 'Aviso: DOLFUT e o dolar cheio (contratos 5x maiores que o WDO). Para o mini dolar use WDOFUT no Profit.' }
-if ($fontes | Where-Object { -not $_.col.agc }) { Write-Host 'Aviso: sem as colunas Agr. Compra / Agr. Venda o lado do agressor sera estimado pelo preco.' }
+if ($fontes | Where-Object { $_.nome -like 'DOL*' -and -not $_.extra }) { Write-Host 'Aviso: DOLFUT e o dolar cheio (contratos 5x maiores que o WDO). Para o mini dolar use WDOFUT no Profit.' }
+if ($fontes | Where-Object { -not $_.extra -and -not $_.col.agc }) { Write-Host 'Aviso: sem as colunas Agr. Compra / Agr. Venda o lado do agressor sera estimado pelo preco.' }
 
 Write-Host 'Ponte Profit -> Quant Terminal ligada. Deixe o Profit e o Excel abertos durante o pregao.'
 $est = @{}
@@ -119,10 +124,13 @@ $falhas = 0
 $arqStatus = Join-Path $pasta 'status.txt'
 $gravados = @{ WIN = 0; WDO = 0; BIT = 0 }; $leitura = @{}; $ultimoStatus = [DateTime]::MinValue
 $quedas = @{ WIN = 0; WDO = 0; BIT = 0 }
+$ultimaCot = [DateTime]::MinValue; $arqCot = Join-Path $pasta 'cotacoes.json'; $tmpCot = Join-Path $pasta 'cotacoes.tmp'
+$principais = @($fontes | Where-Object { -not $_.extra })
 $saltos = @{ WIN = 0; WDO = 0; BIT = 0 } # saltos de preco suspeitos seguidos # "Quantidade" que cai = e a do ultimo negocio, nao o total do dia
 while ($true) {
   $dia = [DateTime]::UtcNow.AddHours(-3).ToString('yyyyMMdd')
   foreach ($f in $fontes) {
+    if ($f.extra) { continue }
     $a = $f.ativo
     try {
       $sh = $f.sh; $l = $f.lin; $col = $f.col
@@ -180,17 +188,31 @@ while ($true) {
     }
     $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; neg = $neg; ult = $ult; dia = $dia }
   }
+  # ultimo preco de todas as linhas (WIN, WDO, DI1F29, INDZ26...) a cada 1 s: o Radar e o semaforo leem pelo terminal
+  if (([DateTime]::UtcNow - $ultimaCot).TotalMilliseconds -ge 1000) {
+    $ultimaCot = [DateTime]::UtcNow
+    $partes = @()
+    foreach ($f in $fontes) {
+      $v = [double]::NaN
+      try { $v = Num $f.sh.Cells.Item($f.lin, $f.col.ult).Value2 } catch { }
+      if ($v -gt 0) { $partes += ('"' + (($f.nome -split '_')[0]) + '":' + $v.ToString($inv)) }
+    }
+    $js = '{"em":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ',"ativos":{' + ($partes -join ',') + '}}'
+    try { [IO.File]::WriteAllText($tmpCot, $js); Move-Item -LiteralPath $tmpCot -Destination $arqCot -Force } catch { try { [IO.File]::WriteAllText($arqCot, $js) } catch { } }
+  }
   if (([DateTime]::UtcNow - $ultimoStatus).TotalSeconds -ge 2) {
     $ultimoStatus = [DateTime]::UtcNow
-    $st = [DateTime]::UtcNow.AddHours(-3).ToString('HH:mm:ss') + "`n" + (($fontes | ForEach-Object {
+    $st = [DateTime]::UtcNow.AddHours(-3).ToString('HH:mm:ss') + "`n" + (($principais | ForEach-Object {
       $x = $est[$_.ativo]
       "$($_.ativo) ($($_.nome)) lido do Excel: $($leitura[$_.ativo]) | contratos gravados: $($gravados[$_.ativo])" + $(if ($quedas[$_.ativo] -ge 3) { ' | modo agressao' } else { '' }) + $(if (-not $x) { ' | AINDA SEM NUMERO VALIDO' } else { '' })
     }) -join "`n")
+    $ext = @($fontes | Where-Object { $_.extra } | ForEach-Object { ($_.nome -split '_')[0] })
+    if ($ext.Count) { $st += "`nOutras linhas (so o preco, para o Radar): " + ($ext -join ', ') }
     try { [IO.File]::WriteAllText($arqStatus, $st) } catch { }
   }
   if (([DateTime]::UtcNow - $ultimoAviso).TotalSeconds -ge 60) {
     $ultimoAviso = [DateTime]::UtcNow
-    $txt = ($fontes | ForEach-Object { $x = $est[$_.ativo]; if ($x) { "$($_.ativo) $($x.ult) (qtd $($x.qtt), agr $($x.agc)/$($x.agv))" } else { "$($_.ativo) sem dados do Profit ainda" } }) -join ' | '
+    $txt = ($principais | ForEach-Object { $x = $est[$_.ativo]; if ($x) { "$($_.ativo) $($x.ult) (qtd $($x.qtt), agr $($x.agc)/$($x.agv))" } else { "$($_.ativo) sem dados do Profit ainda" } }) -join ' | '
     Write-Host "$([DateTime]::UtcNow.AddHours(-3).ToString('HH:mm:ss')) $txt"
   }
   Start-Sleep -Milliseconds $IntervaloMs

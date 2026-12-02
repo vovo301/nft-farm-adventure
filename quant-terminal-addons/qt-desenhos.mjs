@@ -450,7 +450,7 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/e9ad38fac6fb3824ed75c7c1c86adb88f3693856/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/cddeb12fdd6504e762bc448f62073afb21f8c569/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
           <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" scrolling="no" style="width:100%;height:260px;border:0;display:block;background:transparent;overflow:hidden"></iframe>
@@ -536,7 +536,14 @@ const VIVO_APP = `    // >>> gex-sync vivo
             globalThis.QT_VIVO = j;
             { // preco ao vivo (Profit) para o semaforo: a B3 da internet tem ~15 min de atraso
               const fr = document.getElementById("qtSemaforoFrame"), ult = (k) => { const v = j.velas && j.velas[k]; return v && v.length ? v[v.length - 1].close : null; };
-              if (fr && fr.contentWindow && j.fonte === "ao-vivo") fr.contentWindow.postMessage({ tipo: "qt-preco", em: j.versao, WIN: ult("WIN"), WDO: ult("WDO") }, "*");
+              if (fr && fr.contentWindow && j.fonte === "ao-vivo") {
+                // outras linhas da planilha do Profit (DI1F29, INDZ26...): a cada 2 s pelo proprio servidor
+                if (Date.now() - (globalThis.QT_EXTRAS_EM || 0) > 2000) {
+                  globalThis.QT_EXTRAS_EM = Date.now();
+                  fetch("/qt-radar?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => { globalThis.QT_EXTRAS = d && d.profit; }).catch(() => {});
+                }
+                fr.contentWindow.postMessage({ tipo: "qt-preco", em: j.versao, WIN: ult("WIN"), WDO: ult("WDO"), extras: globalThis.QT_EXTRAS || null }, "*");
+              }
             }
             const agora = Date.now(), cheio = agora - (globalThis.QT_VIVO_REDESENHO || 0) > 2000;
             if (cheio) globalThis.QT_VIVO_REDESENHO = agora;
@@ -587,7 +594,9 @@ const RADAR_SERVIDOR = `  // >>> gex-sync radar
     if (req.method !== "GET") return send(res, 405, "GET only", h);
     const ler = (f) => { try { return JSON.parse(fs.readFileSync(path.join(CUSTOM, f), "utf8")); } catch { return null; } };
     const v = ler("qt-vivo.json"), ult = (k) => { const x = v && v.velas && v.velas[k]; return x && x.length ? x[x.length - 1].close : null; };
-    return send(res, 200, { app: "quant-terminal", em: v && v.versao, aoVivo: !!(v && v.fonte === "ao-vivo" && Date.now() - v.versao < 30000), WIN: ult("WIN"), WDO: ult("WDO"), BIT: ult("BIT"), fluxo: ler("fluxo-players.json") }, h);
+    let cot = null; try { cot = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "profit", "cotacoes.json"), "utf8")); } catch { /* sem a ponte */ }
+    const profit = cot && Date.now() - cot.em < 15000 ? cot.ativos : null; // ultimo preco de cada linha da planilha do Profit
+    return send(res, 200, { app: "quant-terminal", em: v && v.versao, aoVivo: !!(v && v.fonte === "ao-vivo" && Date.now() - v.versao < 30000), WIN: ult("WIN"), WDO: ult("WDO"), BIT: ult("BIT"), profit, fluxo: ler("fluxo-players.json") }, h);
   }
   // <<< gex-sync radar
 `;
