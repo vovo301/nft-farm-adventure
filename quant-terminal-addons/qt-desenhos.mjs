@@ -312,6 +312,9 @@ function aplicarReset(b) {
     b = b.replace('    d.selected = item;\n    d.update();\n    const orig = item.points.map((p) => ({ ...p }));', '    d.selected = item;\n    d.update();\n    if (item.locked) return; // gex-sync trava\n    const orig = item.points.map((p) => ({ ...p }));');
     b = b.replace('    if (!d.selected) return false;\n    d.items = d.items.filter', '    if (!d.selected || d.selected.locked) return false; // gex-sync trava\n    d.items = d.items.filter');
   }
+  // clique na escala de preco (a direita da area do grafico) e so da escala: nao seleciona nem arrasta desenho
+  b = b.replace('    if (y0 > this.chart.panes()[0].getHeight()) return;\n    const d = this.drawings;', '    if (y0 > this.chart.panes()[0].getHeight()) return;\n    if (x0 < 0 || x0 > this.chart.timeScale().width()) return; // gex-sync escala\n    const d = this.drawings;');
+  b = b.replace('      if (!p.point) return;\n      this.drawings.selected = this.drawings.hitTest(p.point.x, p.point.y);', '      if (!p.point) return;\n      if (p.point.x > this.chart.timeScale().width()) return; // gex-sync escala\n      this.drawings.selected = this.drawings.hitTest(p.point.x, p.point.y);');
   // ao abrir: 60 candles na tela (eram 160, ficava espremido)
   b = b.replace('from: Math.max(0, this.shown.length - 160),', 'from: Math.max(0, this.shown.length - 60), // gex-sync zoom inicial');
   b = b.replace('from: Math.max(0, this.shown.length - 100), // gex-sync zoom inicial', 'from: Math.max(0, this.shown.length - 60), // gex-sync zoom inicial');
