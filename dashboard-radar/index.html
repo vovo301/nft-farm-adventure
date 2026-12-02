@@ -241,6 +241,7 @@
     .termo .barra i { position: absolute; top: -4px; width: 4px; height: 16px; border-radius: 2px; background: #fff; box-shadow: 0 0 4px #000; }
     .termo .txt { font-size: .78rem; opacity: .85; margin-top: 4px; }
     .termo .fat { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.termo .base, .base { font-size: 10.5px; color: #94a3b8; margin: 4px 0 2px; }
     .termo .fat span { font-size: .72rem; padding: 1px 6px; border-radius: 5px; background: rgba(148,163,184,.12); }
     .cena { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 10px; }
     @media (max-width: 900px) { .cena { grid-template-columns: 1fr 1fr; } }
@@ -1291,6 +1292,10 @@ function renderTermo(ativo = 'WIN') {
       <span class="sinal" style="background:${cor}22;color:${cor};border:1px solid ${cor}">${esc(T.sinal)} ${isFinite(T.nota) ? (T.nota > 0 ? '+' : '') + T.nota : ''}</span></div>
     <div class="barra"><i style="left:calc(${pos}% - 2px)"></i></div>
     ${MINI ? fluxoMini(ativo) : `<div class="txt">${esc(T.texto)}</div>`}
+    <div class="base" title="A nota so soma os fatores que tem dado agora. Radar e terminal podem dar notas diferentes quando um deles tem um fator que o outro nao tem (o terminal tem o fluxo de estrangeiros e bancos da B3 do dia).">${(() => {
+      const ok = T.itens.filter((i) => isFinite(i.s)), sem = T.itens.filter((i) => !isFinite(i.s)).map((i) => i.f.nome.replace(/ \(.*\)$/, ''));
+      return `nota com ${ok.length} de ${T.itens.length} fatores${sem.length ? (MINI ? ' (os apagados abaixo ficaram de fora)' : ' · fora: ' + esc(sem.join(', '))) : ' · completa'}`;
+    })()}</div>
     <div class="fat">${T.itens.map((i) => {
       const c = !isFinite(i.s) ? '#94a3b8' : i.s > 0.15 ? '#10b981' : i.s < -0.15 ? '#ef4444' : '#94a3b8', seta = !isFinite(i.s) ? '·' : i.s > 0.15 ? '▲' : i.s < -0.15 ? '▼' : '▬';
       return `<span title="${esc(i.det)}" style="color:${c}">${seta} ${esc(i.f.nome.replace(/ \(.*\)$/, ''))}</span>`;
