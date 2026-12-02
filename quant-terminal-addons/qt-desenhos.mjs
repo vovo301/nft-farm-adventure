@@ -145,7 +145,9 @@ function desenharPerfil(layer, ctx, size, d, a, b, active) {
 // <<< gex-sync perfil
 `;
 function aplicarDesenho(c) {
-  c = c.replace(/import \{ BY_ID, compute \} from "\.\.\/lib\/indicators\.js"; \/\/ gex-sync\n/, '')
+  c = c.replace('      case "rect": { // gex-sync estilo: cor e opacidade do interior\n', '      case "rect": {\n        // gex-sync estilo: cor e opacidade do interior\n')
+    .replace('["rect", "ellipse", "fib",', '["rect", "fib",')
+    .replace(/import \{ BY_ID, compute \} from "\.\.\/lib\/indicators\.js"; \/\/ gex-sync\n/, '')
     .replace(/import \{ PerfilVolume \} from "\.\/volume-profile\.js"; \/\/ gex-sync\n/, '')
     .replace(/  \{\n    id: "vprofile", \/\/ gex-sync\n[\s\S]*?  \},\n/, '')
     .replace(/      case "vprofile": \{ \/\/ gex-sync\n[\s\S]*?        break;\n      \}\n/, '')
@@ -194,7 +196,53 @@ const RESET = `    { // gex-sync reset
       const casa = this.chartEl.parentElement || this.chartEl;
       if (getComputedStyle(casa).position === "static") casa.style.position = "relative";
       casa.appendChild(bt);
-    }
+      // barra de configuracao do desenho selecionado: cor, preenchimento, opacidade, espessura, bloquear, excluir
+      const cfg = document.createElement("div");
+      cfg.style.cssText = "position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:7;display:none;align-items:center;gap:8px;padding:4px 10px;border:1px solid rgba(128,128,128,.45);border-radius:8px;background:rgba(30,34,45,.95);color:#d1d4dc;font-size:11px;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.4)";
+      cfg.innerHTML = '<label title="Cor da linha">Cor <input data-k="color" type="color" style="width:26px;height:20px;border:0;padding:0;background:none;vertical-align:middle"></label>' +
+        '<label data-so="fill" title="Cor do interior">Preench. <input data-k="fill" type="color" style="width:26px;height:20px;border:0;padding:0;background:none;vertical-align:middle"></label>' +
+        '<label data-so="fill" title="Opacidade do interior">Interior <input data-k="fillOpacity" type="range" min="0" max="100" style="width:60px;vertical-align:middle"></label>' +
+        '<label title="Opacidade do desenho">Opac. <input data-k="opacity" type="range" min="10" max="100" style="width:60px;vertical-align:middle"></label>' +
+        '<label title="Espessura da borda">Esp. <select data-k="lineWidth" style="background:#131722;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;font-size:11px"><option value="1">1</option><option value="1.5">1,5</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>' +
+        '<button data-a="trava" type="button" style="font-size:11px;padding:1px 7px;border:1px solid rgba(128,128,128,.45);border-radius:5px;background:transparent;color:inherit;cursor:pointer">🔓 Bloquear</button>' +
+        '<button data-a="excluir" type="button" style="font-size:11px;padding:1px 7px;border:1px solid rgba(239,68,68,.6);border-radius:5px;background:transparent;color:#ef4444;cursor:pointer">🗑 Excluir</button>';
+      ["mousedown", "dblclick", "wheel"].forEach((ev) => cfg.addEventListener(ev, (e) => e.stopPropagation()));
+      casa.appendChild(cfg);
+      const hex = (c, pad) => { if (/^#[0-9a-f]{6}$/i.test(c || "")) return c; const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/.exec(c || ""); return m ? "#" + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, "0")).join("") : pad; };
+      const salvar = () => { this.drawings.update(); this.app.saveDrawings(this.cfg.symbol, this.drawings.items); };
+      let mostrado = null;
+      const sincronizar = () => {
+        const it = this.app.tool === "cursor" ? this.drawings.selected : null;
+        cfg.style.display = it ? "flex" : "none";
+        if (!it || it === mostrado) return;
+        mostrado = it;
+        const temFill = it.type === "rect" || it.type === "ellipse";
+        cfg.querySelectorAll('[data-so="fill"]').forEach((el) => { el.style.display = temFill ? "" : "none"; });
+        cfg.querySelector('[data-k="color"]').value = hex(it.color, "#2962ff");
+        cfg.querySelector('[data-k="fill"]').value = hex(it.fill || it.color, "#2962ff");
+        cfg.querySelector('[data-k="fillOpacity"]').value = Math.round((it.fillOpacity ?? 0.12) * 100);
+        cfg.querySelector('[data-k="opacity"]').value = Math.round((it.opacity ?? 1) * 100);
+        cfg.querySelector('[data-k="lineWidth"]').value = String(it.lineWidth || 1.5);
+        cfg.querySelector('[data-a="trava"]').textContent = it.locked ? "🔒 Bloqueado" : "🔓 Bloquear";
+      };
+      cfg.addEventListener("input", (e) => {
+        const it = this.drawings.selected, k = e.target.dataset.k; if (!it || !k) return;
+        if (k === "color" || k === "fill") it[k] = e.target.value;
+        else if (k === "lineWidth") it.lineWidth = +e.target.value;
+        else it[k] = +e.target.value / 100;
+        salvar();
+      });
+      cfg.addEventListener("change", (e) => { if (e.target.dataset.k === "lineWidth") { this.drawings.selected.lineWidth = +e.target.value; salvar(); } });
+      cfg.addEventListener("click", (e) => {
+        const a = e.target.dataset.a, it = this.drawings.selected; if (!a || !it) return;
+        if (a === "trava") { it.locked = !it.locked; mostrado = null; salvar(); sincronizar(); }
+        if (a === "excluir") {
+          if (it.locked && !confirm("Este desenho está bloqueado. Excluir mesmo assim?")) return;
+          this.drawings.items = this.drawings.items.filter((x) => x !== it); this.drawings.selected = null; mostrado = null; salvar(); sincronizar();
+        }
+      });
+      setInterval(sincronizar, 200);
+    } // fim gex-sync reset
 `;
 function aplicarGrade(b) { // grade de niveis redondos junto da serie principal
   if (b.includes('// gex-sync grade')) return b;
@@ -202,11 +250,59 @@ function aplicarGrade(b) { // grade de niveis redondos junto da serie principal
   if (!b.includes(ancora)) return b;
   return b.replace(ancora, ancora + '    try { this.main.attachPrimitive(new GradeNiveis(this)); } catch { /* ok */ } // gex-sync grade\n');
 }
+// Estilo dos desenhos (espessura, preenchimento, opacidade, bloquear) e ferramenta de circulo/elipse: drawings.js
+// Cada parte entra so se ainda nao estiver la, sem mexer nos trechos que o instalador do perfil procura.
+function aplicarEstilo(c) {
+  const passo = (marca, ancora, novoTexto) => { if (c.includes(marca)) return true; if (!c.includes(ancora)) return false; c = c.replace(ancora, novoTexto); return true; };
+  const ok = [
+    passo('id: "ellipse"', '  {\n    id: "fib",', '  { id: "ellipse", label: "Círculo / elipse", points: 2, icon: \'<ellipse cx="12" cy="12" rx="8" ry="6"/>\' }, // gex-sync estilo\n  {\n    id: "fib",'),
+    passo('ctx.globalAlpha = d.opacity ?? 1; this.drawOne', 'this.drawOne(ctx, size, d, d === this.selected || d === this.temp);', 'ctx.save(); ctx.globalAlpha = d.opacity ?? 1; this.drawOne(ctx, size, d, d === this.selected || d === this.temp); ctx.restore(); // gex-sync estilo'),
+    passo('const alfa0 = ctx.globalAlpha;', 'ctx.lineWidth = active ? 2 : 1.5;', 'ctx.lineWidth = (d.lineWidth || 1.5) + (active ? 0.5 : 0); const alfa0 = ctx.globalAlpha; // gex-sync estilo'),
+    passo('// gex-sync estilo: cor e opacidade do interior', `      case "rect": {
+        ctx.globalAlpha = 0.12;
+        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        ctx.globalAlpha = 1;
+        ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        break;`, `      case "rect": {
+        // gex-sync estilo: cor e opacidade do interior
+        ctx.globalAlpha = alfa0 * (d.fillOpacity ?? 0.12); ctx.fillStyle = d.fill || color;
+        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        ctx.globalAlpha = alfa0; ctx.fillStyle = color;
+        ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        break;
+      }
+      case "ellipse": { // gex-sync estilo: circulo / elipse no retangulo entre os dois pontos
+        ctx.beginPath();
+        ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.max(1, Math.abs(b.x - a.x) / 2), Math.max(1, Math.abs(b.y - a.y) / 2), 0, 0, Math.PI * 2);
+        ctx.globalAlpha = alfa0 * (d.fillOpacity ?? 0.12); ctx.fillStyle = d.fill || color; ctx.fill();
+        ctx.globalAlpha = alfa0; ctx.fillStyle = color; ctx.stroke();
+        break;`),
+    passo('d.type === "ellipse") { // gex-sync estilo hit', '      else if (d.type === "long" || d.type === "short") { // gex-sync posicao hit', `      else if (d.type === "ellipse") { // gex-sync estilo hit
+        dist = x >= Math.min(a.x, b.x) - 4 && x <= Math.max(a.x, b.x) + 4 && y >= Math.min(a.y, b.y) - 4 && y <= Math.max(a.y, b.y) + 4 ? 3 : Infinity;
+      }
+      else if (d.type === "long" || d.type === "short") { // gex-sync posicao hit`),
+  ];
+  if (ok.some((x) => !x)) return null;
+  return c.split('ctx.globalAlpha = 1;').join('ctx.globalAlpha = alfa0;');
+}
+function aplicarEstiloApp(t) { // salvar os campos novos junto com o desenho
+  if (t.includes('// gex-sync estilo')) return t;
+  const a = '({ id, type, points, text, color, rr, alvo }) => ({', b = '        alvo, // gex-sync posicao\n';
+  if (!t.includes(a) || !t.includes(b)) return t;
+  return t.replace(a, '({ id, type, points, text, color, rr, alvo, lineWidth, fill, fillOpacity, opacity, locked }) => ({')
+    .replace(b, b + '        lineWidth, fill, fillOpacity, opacity, locked, // gex-sync estilo\n');
+}
 function aplicarReset(b) {
+  // desenho bloqueado: seleciona, mas nao move nem sai com a tecla Delete
+  if (!b.includes('// gex-sync trava')) {
+    b = b.replace('    d.selected = item;\n    d.update();\n    const orig = item.points.map((p) => ({ ...p }));', '    d.selected = item;\n    d.update();\n    if (item.locked) return; // gex-sync trava\n    const orig = item.points.map((p) => ({ ...p }));');
+    b = b.replace('    if (!d.selected) return false;\n    d.items = d.items.filter', '    if (!d.selected || d.selected.locked) return false; // gex-sync trava\n    d.items = d.items.filter');
+  }
   // ao abrir: 60 candles na tela (eram 160, ficava espremido)
   b = b.replace('from: Math.max(0, this.shown.length - 160),', 'from: Math.max(0, this.shown.length - 60), // gex-sync zoom inicial');
   b = b.replace('from: Math.max(0, this.shown.length - 100), // gex-sync zoom inicial', 'from: Math.max(0, this.shown.length - 60), // gex-sync zoom inicial');
-  b = b.replace(/    \{ \/\/ gex-sync reset[\s\S]*?casa\.appendChild\(bt\);\n    \}\n/, ''); // troca pela versao atual
+  b = b.replace(/    \{ \/\/ gex-sync reset[\s\S]*?\} \/\/ fim gex-sync reset\n/g, ''); // troca pela versao atual
+  b = b.replace(/    \{ \/\/ gex-sync reset[\s\S]*?casa\.appendChild\(bt\);\n    \}\n/g, ''); // versao antiga (sem a barra de configuracao)
   if (!b.includes(RESET_ANCORA)) return null;
   return b.replace(RESET_ANCORA, RESET + RESET_ANCORA);
 }
@@ -506,9 +602,11 @@ export function instalarDesenhos(raiz) {
   let c = c0 === null ? null : aplicarDesenho(c0);
   if (c0 !== null && c === null) return 'esta versao do terminal mudou (ferramenta perfil); me avise no chat';
   if (c !== null) { c = aplicarPosicaoDesenhos(c); if (c === null) return 'esta versao do terminal mudou (ferramenta posicao); me avise no chat'; }
+  if (c !== null) { const ce = aplicarEstilo(c); if (ce !== null) c = ce; } // estilo dos desenhos (se a versao do terminal permitir)
   const ap = path.join(raiz, 'public', 'js', 'app.js');
   const t0 = fs.existsSync(ap) ? fs.readFileSync(ap, 'utf8') : null;
-  const t = t0 === null ? null : aplicarApp(t0);
+  const t1 = t0 === null ? null : aplicarApp(t0);
+  const t = t1 === null ? null : aplicarEstiloApp(t1);
   if (t0 !== null && t === null) return 'esta versao do terminal mudou (salvar posicao); me avise no chat';
   if (t !== t0) fs.writeFileSync(ap, t);
   // linhas de GEX que ja estao no computador: nao entram na escala de preco (nao espremem os candles)
