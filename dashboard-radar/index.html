@@ -1219,7 +1219,11 @@ function termometro(ativo = 'WIN') {
   const agora = Date.now(), itens = [], faltas = [], q = { ...S.quotes };
   // no terminal: preco ao vivo do Profit no lugar do preco da B3 (que vem com ~15 min de atraso)
   const PV = S.precoVivo;
-  if (PV && agora - PV.recebido < 30e3) for (const k of ['WIN', 'WDO']) if (isFinite(PV[k]) && q[k]) q[k] = { ...q[k], price: PV[k], time: agora, src: 'PROFIT' };
+  if (PV && agora - PV.recebido < 30e3) {
+    for (const k of ['WIN', 'WDO']) if (isFinite(PV[k]) && q[k]) q[k] = { ...q[k], price: PV[k], time: agora, src: 'PROFIT' };
+    // outras linhas da planilha do Profit com o mesmo nome do Radar (DI1F29, DI1F31, VALE3, PETR4...): preco ao vivo
+    for (const [k, v] of Object.entries(PV.extras || {})) if (v > 0 && q[k] && q[k].src !== 'PROFIT' && !(q[k].price > 0 && Math.abs(v / q[k].price - 1) > 0.1)) q[k] = { ...q[k], price: v, time: agora, src: 'PROFIT' };
+  }
   let soma = 0, pesoUsado = 0;
   for (const f of LISTA) {
     let v = NaN, det = '';
@@ -1359,7 +1363,7 @@ function renderCena() {
 S.precoVivo = null;
 window.addEventListener('message', (ev) => {
   const d = ev.data; if (!d || d.tipo !== 'qt-preco') return;
-  const ant = S.precoVivo; S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, recebido: Date.now() };
+  const ant = S.precoVivo; S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, extras: d.extras || null, recebido: Date.now() };
   if (!ant || Date.now() - (S.precoVivoRender || 0) > 1500) { S.precoVivoRender = Date.now(); render(); }
 });
 // Radar aberto no navegador do mesmo computador do Quant Terminal: le direto do terminal (porta 3777...)
@@ -1374,7 +1378,7 @@ async function carregarTerminal() {
       if (!r.ok) continue;
       const d = await r.json(); if (!d || d.app !== 'quant-terminal') continue;
       T.porta = porta; T.ok = true; T.erro = ''; T.em = Date.now(); T.aoVivo = d.aoVivo;
-      if (d.aoVivo) S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, recebido: Date.now() };
+      if (d.aoVivo) S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, extras: d.profit || null, recebido: Date.now() };
       if (d.fluxo && d.fluxo.indice) S.fluxo = { ...d.fluxo, recebido: Date.now(), origem: 'terminal' };
       render(); return;
     } catch (e) { T.erro = e.message; }
