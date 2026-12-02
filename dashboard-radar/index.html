@@ -1247,7 +1247,9 @@ function termometro(ativo = 'WIN') {
   if (ativo === 'WIN' && (!tem('PRECO') || (!tem('WDO') && !tem('PESOS')) || pesoUsado < 45)) travas.push('Dados incompletos: falta o preço do WIN ou o dólar e as ações de maior peso. Não use o termômetro agora.');
   if (ativo === 'WDO' && (!tem('PRECO') || pesoUsado < 40)) travas.push('Dados incompletos: falta o preço do WDO. Não use o termômetro agora.');
   const semEua = !tem('EWZ') && !tem('SPX');
-  const fortes = itens.filter((i) => isFinite(i.s) && Math.abs(i.s) > 0.45);
+  // briga entre fatores: so os rapidos contam (o fluxo de estrangeiros/bancos vem com ~15 min de atraso e vira aviso)
+  const fortes = itens.filter((i) => isFinite(i.s) && Math.abs(i.s) > 0.45 && !i.f.fluxo);
+  const fluxoContra = itens.filter((i) => i.f.fluxo && isFinite(i.s) && Math.abs(i.s) > 0.45 && isFinite(nota) && Math.sign(i.s) !== Math.sign(nota)).map((i) => i.f.nome.replace(/ \(.*\)$/, ''));
   const aFavor = fortes.filter((i) => Math.sign(i.s) === Math.sign(nota)).length, contra = fortes.length - aFavor;
   if (contra >= 2 && contra >= aFavor) travas.push(`Fatores fortes brigando (${aFavor} a favor × ${contra} contra): mercado sem direção clara.`);
   const w = ativo === 'WDO' ? q.WDO : { ...winInfo(), price: q.WIN ? q.WIN.price : NaN }, wq = ativo === 'WDO' ? q.WDO : q.WIN, wp = wq && isFinite(wq.price) && (wq.open || wq.prev) ? varHoje(wq) : NaN;
@@ -1269,6 +1271,7 @@ function termometro(ativo = 'WIN') {
     else if (rel >= 1) texto += ` Brasil +${rel.toFixed(1)} p.p. melhor que os emergentes: força É DO BRASIL (capital entrando). ${dirB > 0 ? 'Não venda topo.' : 'Não compre o dólar.'}`;
     else texto += ` Brasil junto com os emergentes (${rel >= 0 ? '+' : ''}${rel.toFixed(1)} p.p.): movimento global, siga o VIX e o S&P.`;
   }
+  if (fluxoContra.length && sinal !== 'FORA') texto += ` Atenção: ${fluxoContra.join(' e ')} do lado contrário (dado da B3 com ~15 min de atraso): mão mais leve.`;
   if (semEua) texto += ' (Sem EWZ e S&P agora: leitura só com os fatores do Brasil; antes da abertura dos EUA vale menos.)';
   if (curto) texto += ` ${ativo} abaixo do Flip (${fmtN(L.flip, ativo === 'WDO' ? 1 : 0)}): short gamma, movimentos aceleram. Nunca opere contra o movimento.`;
   if (ativo === 'WDO') texto = texto.replace('favorece alta', 'favorece alta do dólar').replace('favorece queda', 'favorece queda do dólar');
