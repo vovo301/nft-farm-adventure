@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manual do Termômetro</title>
+<style>
+  :root { --bg: #0b1020; --panel: #121a2e; --line: #23304d; --text: #e5e7eb; --muted: #94a3b8; --green: #10b981; --red: #ef4444; --amber: #f59e0b; --blue: #38bdf8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; }
+  h2 { font-size: 1.2rem; margin: 34px 0 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1rem; margin: 18px 0 6px; }
+  p, li { color: var(--text); }
+  .sub { color: var(--muted); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: .93rem; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .s { display: inline-block; padding: 1px 8px; border-radius: 6px; font-weight: 700; font-size: .85rem; white-space: nowrap; }
+  .c { color: var(--green); border: 1px solid var(--green); }
+  .v { color: var(--red); border: 1px solid var(--red); }
+  .f { color: var(--muted); border: 1px solid var(--muted); }
+  .d { color: var(--amber); border: 1px solid var(--amber); }
+  .up { color: var(--green); } .down { color: var(--red); }
+  code { background: #1e293b; padding: 1px 5px; border-radius: 4px; }
+  .regra { border-left: 3px solid var(--blue); padding-left: 12px; margin: 10px 0; }
+  ol li, ul li { margin: 4px 0; }
+  nav a { color: var(--blue); text-decoration: none; margin-right: 12px; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Manual prático do Termômetro de direção</h1>
+  <p class="sub">Radar GEX e semáforo do Quant Terminal · WIN e WDO</p>
+  <nav><a href="#rapido">Leitura em 10 s</a><a href="#sinais">Sinais</a><a href="#fatores">Fatores</a><a href="#fluxo">Estrangeiros × Bancos</a><a href="#travas">Travas</a><a href="#rotina">Rotina do dia</a><a href="#junto">Com GEX e bolhas</a><a href="#erros">Erros comuns</a><a href="#limites">Limites</a></nav>
+
+  <div class="card">
+    <b>Para que serve:</b> dizer <b>de que lado operar</b> (comprado, vendido ou fora), somando o que move o mercado brasileiro:
+    estrangeiro, dólar, juros, blue chips, mercado americano e quem está comprando ou vendendo na B3.<br>
+    <b>Não é gatilho de entrada.</b> Ele filtra o lado. O ponto de entrada vem do gráfico (níveis GEX, strikes, bolhas, footprint).
+  </div>
+
+  <h2 id="rapido">1. Leitura em 10 segundos</h2>
+  <ol>
+    <li><b>Olhe o sinal</b> no canto do termômetro (SÓ COMPRA, SÓ VENDA, FORA, DIVERGÊNCIA, SEM DADOS).</li>
+    <li><b>Olhe a nota</b> (-100 a +100). Quanto mais longe de zero, mais forte. Perto de ±35 é fraco.</li>
+    <li><b>Olhe a linha dos Estrangeiros</b>: comprado ou vendido, e se a agressão (agr) vai no mesmo sentido.</li>
+    <li><b>Só opere no lado do sinal.</b> Se não for SÓ COMPRA ou SÓ VENDA, fique de fora ou opere pequeno, só a favor do preço.</li>
+  </ol>
+
+  <h2 id="sinais">2. Os sinais e o que fazer</h2>
+  <table>
+    <tr><th>Sinal</th><th>Quando aparece</th><th>O que fazer</th></tr>
+    <tr><td><span class="s c">SÓ COMPRA</span></td><td>Nota +35 ou mais, sem travas</td><td>Procure só compras, <b>nos recuos</b> (Put Wall, strikes, POC). Não venda topo.</td></tr>
+    <tr><td><span class="s v">SÓ VENDA</span></td><td>Nota -35 ou menos, sem travas</td><td>Procure só vendas, <b>nos repiques</b> (Call Wall, strikes). <b>Não compre fundo.</b></td></tr>
+    <tr><td><span class="s f">FORA</span></td><td>Nota entre -35 e +35</td><td>Sem direção clara. Fique de fora ou opere pequeno e rápido, a favor do preço.</td></tr>
+    <tr><td><span class="s d">DIVERGÊNCIA</span></td><td>Fatores fortes brigando, ou o preço andando contra a nota</td><td><b>Não entre.</b> Espere o mercado escolher um lado.</td></tr>
+    <tr><td><span class="s d">SEM DADOS</span></td><td>Faltam fatores importantes</td><td>Não use o termômetro agora (veja <a href="#limites" style="color:var(--blue)">Limites</a>).</td></tr>
+  </table>
+  <p class="regra"><b>No WDO</b> o sentido é o do dólar: <span class="s c">SÓ COMPRA</span> = comprar dólar (WDO subindo); <span class="s v">SÓ VENDA</span> = vender dólar.</p>
+
+  <h2 id="fatores">3. Os fatores (as setas embaixo do termômetro)</h2>
+  <p class="sub">▲ verde = empurra a favor de alta do ativo · ▼ vermelho = empurra para baixo · ▬ cinza = neutro · ponto = sem dado agora</p>
+  <h3>🇧🇷 WIN (índice)</h3>
+  <table>
+    <tr><th>Fator</th><th>Peso</th><th>Como ler</th></tr>
+    <tr><td>EWZ (estrangeiro)</td><td>25</td><td>O ETF do Brasil em Nova York. Subindo = estrangeiro comprando Brasil.</td></tr>
+    <tr><td>Ações de maior peso</td><td>25</td><td>VALE3, PETR4, ITUB4, BBDC4, BBAS3. Se elas não sobem, o índice não sustenta alta.</td></tr>
+    <tr><td>Dólar (invertido)</td><td>20</td><td>Dólar caindo é bom para o índice; dólar subindo forte = saída de estrangeiro.</td></tr>
+    <tr><td>Estrangeiros no índice</td><td>20</td><td>Saldo do dia (R$) das corretoras estrangeiras no WIN + IND.</td></tr>
+    <tr><td>Curva de juros DI (invertida)</td><td>15</td><td>"Juros têm que fechar": taxas caindo = bom para a bolsa.</td></tr>
+    <tr><td>S&amp;P 500</td><td>10</td><td>Humor global. O Brasil raramente sobe com Nova York caindo forte.</td></tr>
+    <tr><td>Bancos no índice</td><td>10</td><td>Saldo do dia dos bancos locais (Itaú, Bradesco, Santander, BTG).</td></tr>
+    <tr><td>Medo (VIX, invertido)</td><td>5</td><td>VIX caindo = apetite a risco.</td></tr>
+  </table>
+  <h3>🇺🇸 WDO (dólar)</h3>
+  <table>
+    <tr><th>Fator</th><th>Peso</th><th>Como ler</th></tr>
+    <tr><td>Dólar no mundo (UUP/DXY)</td><td>25</td><td>Dólar forte lá fora puxa o WDO para cima.</td></tr>
+    <tr><td>EWZ (invertido)</td><td>20</td><td>Estrangeiro saindo do Brasil = compra de dólar.</td></tr>
+    <tr><td>Estrangeiros no dólar</td><td>20</td><td>Saldo do dia (R$) dos estrangeiros no WDO + DOL. Comprados = pressão de alta.</td></tr>
+    <tr><td>Juros dos EUA (TLT invertido)</td><td>10</td><td>Juro americano subindo fortalece o dólar.</td></tr>
+    <tr><td>S&amp;P 500 (invertido)</td><td>15</td><td>Aversão a risco = dólar sobe.</td></tr>
+    <tr><td>Curva de juros DI</td><td>15</td><td>DI abrindo por risco fiscal costuma vir com dólar subindo.</td></tr>
+    <tr><td>Bancos no dólar</td><td>10</td><td>Saldo do dia dos bancos locais no dólar.</td></tr>
+    <tr><td>Commodities (invertido)</td><td>10</td><td>Minério e petróleo em alta trazem dólar para o Brasil.</td></tr>
+    <tr><td>Moedas emergentes (invertido)</td><td>10</td><td>Real fraco com as outras moedas fortes = problema do Brasil.</td></tr>
+    <tr><td>Medo (VIX)</td><td>5</td><td>VIX subindo = dólar sobe.</td></tr>
+  </table>
+
+  <h2 id="fluxo">4. Estrangeiros × Bancos (a linha de valores)</h2>
+  <div class="card">
+    <code>🌎 Estrang.  <span class="up">+0,30 bi</span>  comprado   agr <span class="up">+0,70 bi</span></code><br>
+    <code>🏦 Bancos    <span class="down">−0,01 bi</span>  vendido    agr <span class="down">−0,14 bi</span></code>
+  </div>
+  <ul>
+    <li><b>Primeiro valor:</b> quanto o grupo está comprado (+) ou vendido (−) no dia, em reais.</li>
+    <li><b>agr (agressão):</b> quanto disso foi a mercado, com pressa. Agressão no mesmo sentido da posição = convicção.</li>
+    <li><b>Leitura forte:</b> estrangeiro <b>comprando índice e vendendo dólar</b> = capital entrando no Brasil (contexto de alta). O contrário = capital saindo.</li>
+    <li><b>Some os dias:</b> no Radar aparece o acumulado de 5 dias. Uma semana inteira de estrangeiro vendendo dólar é tendência de fundo, não ruído.</li>
+    <li>Dados da B3 com ~15 min de atraso. Servem para o <b>contexto</b>, não para o gatilho.</li>
+  </ul>
+
+  <h2 id="travas">5. As travas (por que o sinal às vezes não aparece)</h2>
+  <ul>
+    <li><b>Fatores fortes brigando</b> (2 ou mais contra): o mercado não decidiu. <span class="s d">DIVERGÊNCIA</span>.</li>
+    <li><b>Preço contra a nota</b>: nota de venda, mas o WIN subindo (ou vice-versa). Espere o preço confirmar.</li>
+    <li><b>Short gamma</b> (preço abaixo do Gamma Flip): movimentos aceleram. <b>Nunca opere contra o movimento.</b></li>
+    <li><b>Brasil × emergentes</b>:
+      <ul>
+        <li>Brasil 1 ponto ou mais <b>pior</b> que os emergentes = fraqueza É DO BRASIL (risco local) → não compre fundo / não venda o dólar.</li>
+        <li>Brasil 1 ponto ou mais <b>melhor</b> = capital entrando no Brasil → não venda topo / não compre o dólar.</li>
+        <li>Junto com os emergentes = movimento global → siga o VIX e o S&amp;P.</li>
+      </ul>
+    </li>
+  </ul>
+
+  <h2 id="rotina">6. Rotina do dia</h2>
+  <table>
+    <tr><th>Horário</th><th>O que olhar</th></tr>
+    <tr><td>Antes das 9h</td><td>Abra o Profit, o terminal e o Radar. Veja o fluxo dos estrangeiros dos últimos dias (acumulado de 5 dias) e o regime de gamma.</td></tr>
+    <tr><td>9h às 11h30</td><td>EUA fechados: o termômetro usa só os fatores do Brasil (dólar, DI, blue chips, fluxo). Vale menos: opere menor.</td></tr>
+    <tr><td>11h30 (abertura de NY)</td><td>Entram EWZ, S&amp;P, VIX e emergentes. É quando o termômetro fica completo. Confira se o sinal mudou.</td></tr>
+    <tr><td>Durante o dia</td><td>Só troque de lado quando o sinal trocar <b>e se manter por alguns minutos</b>. Uma oscilação rápida da nota não é virada.</td></tr>
+    <tr><td>Fechamento</td><td>Anote o fluxo do dia (estrangeiros e bancos). Ele dá o contexto da abertura seguinte.</td></tr>
+  </table>
+
+  <h2 id="junto">7. Usando junto com GEX, strikes e bolhas</h2>
+  <div class="card">
+    <b>Compra boa:</b> <span class="s c">SÓ COMPRA</span> + preço chegando numa Put Wall / strike forte / POC + sem bolha grande vendendo empurrando o nível + estrangeiro comprado.<br><br>
+    <b>Venda boa:</b> <span class="s v">SÓ VENDA</span> + preço chegando na Call Wall / strike forte + bolha grande vendedora ou comprador preso + estrangeiro vendido.<br><br>
+    <b>Não operar:</b> <span class="s d">DIVERGÊNCIA</span>, nota perto de zero, ou preço no meio do caminho entre dois níveis.
+  </div>
+
+  <h2 id="erros">8. Erros comuns</h2>
+  <ul>
+    <li><b>Comprar fundo com SÓ VENDA</b> "porque caiu muito". É exatamente o que o termômetro existe para evitar.</li>
+    <li><b>Trocar de lado a cada mudança da nota.</b> Perto de ±35 a nota oscila; espere o sinal firmar.</li>
+    <li><b>Usar o termômetro como gatilho.</b> Ele diz o lado; a entrada vem do gráfico.</li>
+    <li><b>Ignorar o "Brasil pior que os emergentes".</b> Queda por risco local costuma durar mais que queda global.</li>
+    <li><b>Confiar no sinal antes das 11h30</b> como se estivesse completo: sem EWZ e S&amp;P ele vale menos.</li>
+  </ul>
+
+  <h2 id="limites">9. Limites (seja honesto com a ferramenta)</h2>
+  <ul>
+    <li><b>Não acerta sempre.</b> É um filtro de contexto que reduz entradas contra o fluxo, não uma garantia.</li>
+    <li><b>Atrasos:</b> fluxo de estrangeiros/bancos da B3 ~15 min; cotações dos EUA via Finnhub só com Nova York aberta.</li>
+    <li><b>Estrangeiros/bancos</b> são classificados pela corretora: é uma aproximação (corretora estrangeira às vezes executa ordem de cliente local).</li>
+    <li><b>SEM DADOS</b> no WDO antes das 11h30 é normal: os fatores principais do dólar vêm dos EUA. Sem a chave da Finnhub colada, eles nunca entram.</li>
+  </ul>
+</main>
+</body>
+</html>

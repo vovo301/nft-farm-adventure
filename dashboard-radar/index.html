@@ -277,12 +277,15 @@
     body.mini #termoCard { margin: 0 !important; padding: 2px !important; }
     body.mini .termo .fat span { font-size: .6rem; padding: 0 4px; }
     #miniChave { display: none; margin-top: 6px; font-size: .72rem; }
+    #miniManual { display: none; }
+    body.mini #miniManual { display: block; text-align: right; font-size: .6rem; color: #94a3b8; text-decoration: none; margin: 2px 4px 0; }
     body.mini #miniChave.falta { display: flex; gap: 4px; }
   </style>
   <div class="card" id="termoCard">
-    <div class="row between"><span class="title">Direção do fluxo</span><span class="pill" id="termoHora">--</span></div>
+    <div class="row between"><span class="title">Direção do fluxo <a href="manual.html" target="_blank" rel="noopener" style="font-size:.75rem;color:var(--accent);margin-left:8px;text-decoration:none">📖 Manual de leitura</a></span><span class="pill" id="termoHora">--</span></div>
     <div class="termos" style="margin-top:8px"><div class="termo" id="termo">carregando…</div><div class="termo" id="termoWdo">carregando…</div></div>
     <div class="cena" id="cena"></div>
+    <a id="miniManual" href="manual.html" target="_blank" rel="noopener">? manual de leitura</a>
     <div id="miniChave"><input id="miniFinn" placeholder="cole a chave da Finnhub" style="flex:1;font-size:.72rem"><button id="miniFinnOk" type="button">ok</button></div>
   </div>
 
