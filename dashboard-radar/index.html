@@ -1348,9 +1348,28 @@ function renderCena() {
 S.precoVivo = null;
 window.addEventListener('message', (ev) => {
   const d = ev.data; if (!d || d.tipo !== 'qt-preco') return;
-  const ant = S.precoVivo; S.precoVivo = { WIN: +d.WIN, WDO: +d.WDO, recebido: Date.now() };
+  const ant = S.precoVivo; S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, recebido: Date.now() };
   if (!ant || Date.now() - (S.precoVivoRender || 0) > 1500) { S.precoVivoRender = Date.now(); render(); }
 });
+// Radar aberto no navegador do mesmo computador do Quant Terminal: le direto do terminal (porta 3777...)
+// o preco ao vivo do Profit e o fluxo de estrangeiros/bancos. O navegador pode pedir permissao de "rede local".
+S.terminal = { porta: null, ok: false, erro: '' };
+async function carregarTerminal() {
+  if (MINI) return; // no semaforo o terminal ja manda por mensagem
+  const T = S.terminal, portas = T.porta ? [T.porta] : [3777, 3778, 3779, 3780, 3781];
+  for (const porta of portas) {
+    try {
+      const r = await fetch(`http://localhost:${porta}/qt-radar?t=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
+      if (!r.ok) continue;
+      const d = await r.json(); if (!d || d.app !== 'quant-terminal') continue;
+      T.porta = porta; T.ok = true; T.erro = ''; T.em = Date.now(); T.aoVivo = d.aoVivo;
+      if (d.aoVivo) S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, recebido: Date.now() };
+      if (d.fluxo && d.fluxo.indice) S.fluxo = { ...d.fluxo, recebido: Date.now(), origem: 'terminal' };
+      render(); return;
+    } catch (e) { T.erro = e.message; }
+  }
+  T.ok = false; T.porta = null;
+}
 // Fluxo Estrangeiros x Bancos: o terminal manda (semaforo) ou vem da versao online (GitHub Pages)
 S.fluxo = null;
 window.addEventListener('message', (ev) => {
@@ -1380,7 +1399,7 @@ function render() {
   // modo semaforo: avisa o terminal (para pintar o fundo do grafico)
   if (MINI && window.parent !== window && S.termo) { try { window.parent.postMessage({ tipo: 'qt-semaforo', estado: S.termo, em: Date.now(), altura: Math.ceil(document.getElementById('termoCard').getBoundingClientRect().height) + 6 }, '*'); } catch (e) { /* ok */ } }
   const dg = S.diag || {};
-  $('diag').innerHTML = `<div><b>GEX (níveis):</b> ${esc(dg.gex || 'carregando…')}</div><div><b>B3 (IBOV, WIN, WDO, DI1, ações):</b> ${esc(dg.b3 || '—')}</div><div><b>Servidor Yahoo:</b> ${esc(dg.srv || '—')}</div><div><b>Brapi:</b> ${esc(dg.brapi || '—')}</div><div><b>Finnhub:</b> ${esc(dg.finn || '—')}</div><div><b>EWZ (opções, Cboe):</b> ${esc(dg.ewz || 'carregando…')}</div>`;
+  $('diag').innerHTML = `<div><b>GEX (níveis):</b> ${esc(dg.gex || 'carregando…')}</div><div><b>B3 (IBOV, WIN, WDO, DI1, ações):</b> ${esc(dg.b3 || '—')}</div><div><b>Servidor Yahoo:</b> ${esc(dg.srv || '—')}</div><div><b>Brapi:</b> ${esc(dg.brapi || '—')}</div><div><b>Quant Terminal (Profit ao vivo):</b> ${esc(S.terminal.ok ? (S.terminal.aoVivo ? '✔ preço ao vivo e fluxo direto do terminal (porta ' + S.terminal.porta + ')' : 'terminal aberto (porta ' + S.terminal.porta + '), mas a leitura do Profit está desligada: preço da B3 com ~15 min') : 'não encontrado neste computador (abra o Quant Terminal; se o navegador perguntar sobre rede local, permita)')}</div><div><b>Finnhub:</b> ${esc(dg.finn || '—')}</div><div><b>EWZ (opções, Cboe):</b> ${esc(dg.ewz || 'carregando…')}</div>`;
   setPill('pSrv', S.srv, 'SERVIDOR YAHOO', 'SÓ NA VERCEL');
   setPill('pBrapi', S.brapi, 'BRAPI', 'RESERVA');
   setPill('pFinn', S.finn, 'FINNHUB', $('kFinn').value.trim() ? 'RESERVA' : 'SEM CHAVE');
@@ -1561,6 +1580,7 @@ window.addEventListener('DOMContentLoaded', () => {
   $('lvlMode').addEventListener('change', () => { S.levels = montarNiveis(); render(); });
   carregarGex().then(carregarEwz);
   carregarFluxo(); setInterval(carregarFluxo, 2 * 60e3);
+  carregarTerminal(); setInterval(() => { if (S.terminal.ok || Date.now() - (S.terminal.tentou || 0) > 30e3) { S.terminal.tentou = Date.now(); carregarTerminal(); } }, 2000);
   setInterval(carregarEwz, 15 * 60e3);
   setInterval(precoRapido, 5000);
   setInterval(() => { if (!document.hidden && $('kFinn').value.trim()) fonteFinnhub().then(render).catch(() => {}); }, 25000); // 19 cotacoes a cada 25 s (limite gratuito: 60/min)
