@@ -1180,50 +1180,59 @@ function draw6L() {
 // TERMÔMETRO DE DIREÇÃO: soma o que move o índice (estrangeiro via EWZ, dólar, juros, ações de maior peso, S&P)
 // e diz de que lado operar. Cada fator vira -1..+1 (tanh da variação do dia sobre um movimento típico).
 // ================================================================
+// LEITURA RAPIDA: cada fator mede o movimento DE HOJE desde a abertura (nao desde o fechamento de ontem),
+// e o proprio ativo (preco desde a abertura) entra com o maior peso: a nota acompanha o grafico.
 const FATORES_WDO = [
-  { id: 'UUP', nome: 'Dólar no mundo (UUP/DXY)', peso: 25, escala: 0.4, ler: (q) => q.UUP, maxIdade: 20 * 60e3 },
-  { id: 'EWZ', nome: 'EWZ (invertido)', peso: 20, escala: 1.2, inv: true, ler: (q) => q.EWZ, maxIdade: 20 * 60e3 },
-  { id: 'TLT', nome: 'Juros dos EUA (TLT invertido)', peso: 10, escala: 0.6, inv: true, ler: (q) => q.TLT, maxIdade: 20 * 60e3 },
-  { id: 'SPX', nome: 'S&P 500 (invertido)', peso: 15, escala: 0.8, inv: true, ler: (q) => q.SPX || q.SPY, maxIdade: 20 * 60e3 },
-  { id: 'DI', nome: 'Curva de juros DI (risco fiscal)', peso: 15, escala: 0.08, curvaDi: true, maxIdade: 3 * 60e3, emPontos: true },
+  { id: 'PRECO', nome: 'Preço do WDO (desde a abertura)', peso: 30, escala: 0.3, ler: (q) => q.WDO, maxIdade: 3 * 60e3 },
+  { id: 'UUP', nome: 'Dólar no mundo (UUP/DXY)', peso: 20, escala: 0.25, ler: (q) => q.UUP, maxIdade: 20 * 60e3 },
+  { id: 'EWZ', nome: 'EWZ (invertido)', peso: 20, escala: 0.7, inv: true, ler: (q) => q.EWZ, maxIdade: 20 * 60e3 },
+  { id: 'TLT', nome: 'Juros dos EUA (TLT invertido)', peso: 10, escala: 0.4, inv: true, ler: (q) => q.TLT, maxIdade: 20 * 60e3 },
+  { id: 'SPX', nome: 'S&P 500 (invertido)', peso: 10, escala: 0.5, inv: true, ler: (q) => q.SPX || q.SPY, maxIdade: 20 * 60e3 },
+  { id: 'DI', nome: 'Curva de juros DI (risco fiscal)', peso: 15, escala: 0.05, curvaDi: true, maxIdade: 3 * 60e3, emPontos: true },
   { id: 'VIX', nome: 'Medo (VIX)', peso: 5, escala: 4, ler: (q) => q.VIXY, maxIdade: 20 * 60e3 },
-  { id: 'EST', nome: 'Estrangeiros no dólar (B3)', peso: 20, escala: 1.5e9, fluxo: ['dolar', 'est'] },
+  { id: 'EST', nome: 'Estrangeiros no dólar (B3)', peso: 15, escala: 1.5e9, fluxo: ['dolar', 'est'] },
   { id: 'BAN', nome: 'Bancos no dólar (B3)', peso: 10, escala: 1.5e9, fluxo: ['dolar', 'ban'] },
-  { id: 'COMMOD', nome: 'Commodities (VALE3+PETR4, invertido)', peso: 10, escala: 1.0, inv: true, cesta: ['VALE3', 'PETR4'] },
-  { id: 'CEW', nome: 'Moedas emergentes (CEW, invertido)', peso: 10, escala: 0.3, inv: true, ler: (q) => q.CEW, maxIdade: 20 * 60e3 },
+  { id: 'COMMOD', nome: 'Commodities (VALE3+PETR4, invertido)', peso: 10, escala: 0.7, inv: true, cesta: ['VALE3', 'PETR4'] },
+  { id: 'CEW', nome: 'Moedas emergentes (CEW, invertido)', peso: 10, escala: 0.2, inv: true, ler: (q) => q.CEW, maxIdade: 20 * 60e3 },
 ];
 const FATORES = [
-  { id: 'EWZ', nome: 'EWZ (estrangeiro)', peso: 25, escala: 1.2, ler: (q) => q.EWZ, maxIdade: 20 * 60e3 },
-  { id: 'PESOS', nome: 'Ações de maior peso', peso: 25, escala: 1.0, cesta: ['VALE3', 'PETR4', 'ITUB4', 'BBDC4', 'BBAS3'] },
-  { id: 'WDO', nome: 'Dólar (invertido)', peso: 20, escala: 0.6, inv: true, ler: (q) => q.WDO, maxIdade: 3 * 60e3 },
-  { id: 'DI', nome: 'Curva de juros DI (invertida)', peso: 15, escala: 0.08, inv: true, curvaDi: true, maxIdade: 3 * 60e3, emPontos: true },
-  { id: 'SPX', nome: 'S&P 500', peso: 10, escala: 0.8, ler: (q) => q.SPX || q.SPY, maxIdade: 20 * 60e3 },
+  { id: 'PRECO', nome: 'Preço do WIN (desde a abertura)', peso: 30, escala: 0.4, ler: (q) => q.WIN, maxIdade: 3 * 60e3 },
+  { id: 'EWZ', nome: 'EWZ (estrangeiro)', peso: 20, escala: 0.7, ler: (q) => q.EWZ, maxIdade: 20 * 60e3 },
+  { id: 'PESOS', nome: 'Ações de maior peso', peso: 20, escala: 0.6, cesta: ['VALE3', 'PETR4', 'ITUB4', 'BBDC4', 'BBAS3'] },
+  { id: 'WDO', nome: 'Dólar (invertido)', peso: 15, escala: 0.3, inv: true, ler: (q) => q.WDO, maxIdade: 3 * 60e3 },
+  { id: 'DI', nome: 'Curva de juros DI (invertida)', peso: 10, escala: 0.05, inv: true, curvaDi: true, maxIdade: 3 * 60e3, emPontos: true },
+  { id: 'SPX', nome: 'S&P 500', peso: 10, escala: 0.5, ler: (q) => q.SPX || q.SPY, maxIdade: 20 * 60e3 },
   { id: 'VIX', nome: 'Medo (VIX, invertido)', peso: 5, escala: 4, inv: true, ler: (q) => q.VIXY, maxIdade: 20 * 60e3 },
-  { id: 'EST', nome: 'Estrangeiros no índice (B3)', peso: 20, escala: 1e9, fluxo: ['indice', 'est'] },
+  { id: 'EST', nome: 'Estrangeiros no índice (B3)', peso: 15, escala: 1e9, fluxo: ['indice', 'est'] },
   { id: 'BAN', nome: 'Bancos no índice (B3)', peso: 10, escala: 1e9, fluxo: ['indice', 'ban'] },
 ];
+const varHoje = (x) => (isFinite(x.open) && x.open > 0 ? pct(x.price, x.open) : pct(x.price, x.prev));
+const ptsHoje = (x) => (isFinite(x.open) && x.open > 0 ? x.price - x.open : x.price - x.prev);
 function termometro(ativo = 'WIN') {
   const LISTA = ativo === 'WDO' ? FATORES_WDO : FATORES;
-  const q = S.quotes, agora = Date.now(), itens = [], faltas = [];
+  const agora = Date.now(), itens = [], faltas = [], q = { ...S.quotes };
+  // no terminal: preco ao vivo do Profit no lugar do preco da B3 (que vem com ~15 min de atraso)
+  const PV = S.precoVivo;
+  if (PV && agora - PV.recebido < 30e3) for (const k of ['WIN', 'WDO']) if (isFinite(PV[k]) && q[k]) q[k] = { ...q[k], price: PV[k], time: agora, src: 'PROFIT' };
   let soma = 0, pesoUsado = 0;
   for (const f of LISTA) {
     let v = NaN, det = '';
     if (f.cesta) {
       const PESADAS = f.cesta;
-      const vs = PESADAS.map((t) => q[t] && pct(q[t].price, q[t].prev)).filter((x) => isFinite(x));
-      if (vs.length >= Math.min(3, PESADAS.length)) { v = vs.reduce((a, b) => a + b, 0) / vs.length; det = PESADAS.filter((t) => q[t] && isFinite(pct(q[t].price, q[t].prev))).map((t) => `${t} ${sign(pct(q[t].price, q[t].prev))}${pct(q[t].price, q[t].prev).toFixed(1)}%`).join(' · '); }
+      const vs = PESADAS.map((t) => q[t] && varHoje(q[t])).filter((x) => isFinite(x));
+      if (vs.length >= Math.min(3, PESADAS.length)) { v = vs.reduce((a, b) => a + b, 0) / vs.length; det = PESADAS.filter((t) => q[t] && isFinite(varHoje(q[t]))).map((t) => `${t} ${sign(varHoje(q[t]))}${varHoje(q[t]).toFixed(1)}%`).join(' · ') + ' (desde a abertura)'; }
     } else if (f.fluxo) { // saldo do dia (R$) de estrangeiros / bancos pelas corretoras da B3
       const F = S.fluxo, h = F && F[f.fluxo[0]] && F[f.fluxo[0]].hoje, fresco = F && F.recebido && agora - F.recebido < 40 * 60e3;
       if (h && fresco && h.data === new Date(agora - 3 * 3600e3).toISOString().slice(0, 10)) { v = h[f.fluxo[1]]; det = `${v >= 0 ? '+' : ''}${(v / 1e9).toFixed(2)} bi no dia`; }
     } else if (f.curvaDi) { // media da variacao (em pontos) dos vencimentos da curva que tiverem preco
-      const vs = CURVA_DI.concat(['DI1']).map((t) => q[t] && isFinite(q[t].price) && isFinite(q[t].prev) ? q[t].price - q[t].prev : NaN).filter((x) => isFinite(x));
+      const vs = CURVA_DI.concat(['DI1']).map((t) => q[t] && isFinite(q[t].price) && isFinite(q[t].prev) ? ptsHoje(q[t]) : NaN).filter((x) => isFinite(x));
       if (vs.length) { v = vs.reduce((a, b) => a + b, 0) / vs.length; det = CURVA_DI.filter((t) => q[t] && isFinite(q[t].prev)).map((t) => `${t.slice(3)} ${sign(q[t].price - q[t].prev)}${((q[t].price - q[t].prev) * 100).toFixed(0)}`).join(' · ') + ' pontos-base'; }
     } else {
       const x = f.ler(q);
       if (x && isFinite(x.price) && isFinite(x.prev)) {
         const velho = f.maxIdade && x.time && agora - x.time > f.maxIdade;
         if (velho) { faltas.push(`${f.nome}: sem negócio recente (mercado fechado?)`); }
-        else { v = f.emPontos ? (x.price - x.prev) : pct(x.price, x.prev); det = f.emPontos ? `${sign(v)}${(v * 100).toFixed(0)} pontos-base` : `${sign(v)}${v.toFixed(2)}%`; }
+        else { v = f.emPontos ? ptsHoje(x) : varHoje(x); det = (f.emPontos ? `${sign(v)}${(v * 100).toFixed(0)} pontos-base` : `${sign(v)}${v.toFixed(2)}%`) + ' desde a abertura'; }
       }
     }
     if (!isFinite(v)) { if (!faltas.some((t) => t.startsWith(f.nome))) faltas.push(`${f.nome}: sem dado`); itens.push({ f, s: NaN, det: 'sem dado' }); continue; }
@@ -1235,21 +1244,21 @@ function termometro(ativo = 'WIN') {
   // travas
   const travas = [];
   const tem = (id) => { const i = itens.find((x) => x.f.id === id); return !!i && isFinite(i.s); };
-  if (ativo === 'WIN' && (!tem('WDO') || !tem('PESOS') || pesoUsado < 45)) travas.push('Dados incompletos: faltam o dólar ou as ações de maior peso. Não use o termômetro agora.');
-  if (ativo === 'WDO' && (pesoUsado < 40 || (!tem('UUP') && !tem('EWZ')))) travas.push('Dados incompletos: faltam os fatores de fora (UUP/EWZ pela Finnhub). Não use o termômetro agora.');
+  if (ativo === 'WIN' && (!tem('PRECO') || (!tem('WDO') && !tem('PESOS')) || pesoUsado < 45)) travas.push('Dados incompletos: falta o preço do WIN ou o dólar e as ações de maior peso. Não use o termômetro agora.');
+  if (ativo === 'WDO' && (!tem('PRECO') || pesoUsado < 40)) travas.push('Dados incompletos: falta o preço do WDO. Não use o termômetro agora.');
   const semEua = !tem('EWZ') && !tem('SPX');
   const fortes = itens.filter((i) => isFinite(i.s) && Math.abs(i.s) > 0.45);
   const aFavor = fortes.filter((i) => Math.sign(i.s) === Math.sign(nota)).length, contra = fortes.length - aFavor;
-  if (contra >= 2) travas.push(`Fatores fortes brigando (${aFavor} a favor × ${contra} contra): mercado sem direção clara.`);
-  const w = ativo === 'WDO' ? q.WDO : winInfo(), wp = w && isFinite(w.price) && w.prev ? pct(w.price, w.prev) : NaN;
+  if (contra >= 2 && contra >= aFavor) travas.push(`Fatores fortes brigando (${aFavor} a favor × ${contra} contra): mercado sem direção clara.`);
+  const w = ativo === 'WDO' ? q.WDO : { ...winInfo(), price: q.WIN ? q.WIN.price : NaN }, wq = ativo === 'WDO' ? q.WDO : q.WIN, wp = wq && isFinite(wq.price) && (wq.open || wq.prev) ? varHoje(wq) : NaN;
   const limiteContra = ativo === 'WDO' ? 0.1 : 0.15;
-  if (isFinite(wp) && isFinite(nota) && Math.abs(nota) >= 35 && Math.sign(wp) !== Math.sign(nota) && Math.abs(wp) > limiteContra)
+  if (isFinite(wp) && isFinite(nota) && Math.abs(nota) >= 25 && Math.sign(wp) !== Math.sign(nota) && Math.abs(wp) > limiteContra)
     travas.push(`${ativo} andando contra o fluxo (${sign(wp)}${wp.toFixed(2)}% × nota ${nota > 0 ? '+' : ''}${nota}): espere o preço confirmar.`);
   const L = (S.levels || []).find((l) => l.tk === ativo), curto = L && isFinite(L.flip) && w && isFinite(w.price) && w.price < L.flip;
   let sinal = 'FORA', cor = 'na', texto = 'Fluxo sem direção clara: fique de fora ou opere pequeno, só a favor do preço.';
   if (!travas.length && isFinite(nota)) {
-    if (nota >= 35) { sinal = 'SÓ COMPRA'; cor = 'up'; texto = 'O fluxo favorece alta. Procure só compras (em recuos). Não venda topo.'; }
-    else if (nota <= -35) { sinal = 'SÓ VENDA'; cor = 'down'; texto = 'O fluxo favorece queda. Procure só vendas (em repiques). Não compre fundo.'; }
+    if (nota >= 25) { sinal = 'SÓ COMPRA'; cor = 'up'; texto = 'O fluxo favorece alta. Procure só compras (em recuos). Não venda topo.'; }
+    else if (nota <= -25) { sinal = 'SÓ VENDA'; cor = 'down'; texto = 'O fluxo favorece queda. Procure só vendas (em repiques). Não compre fundo.'; }
   } else if (travas.length) { sinal = travas[0].startsWith('Dados') ? 'SEM DADOS' : 'DIVERGÊNCIA'; texto = 'Não entre: ' + travas.join(' '); }
   // Brasil x emergentes: o movimento e do mundo ou so do Brasil?
   const ewz = q.EWZ, eem = q.EEM, fresco = (x) => x && isFinite(x.price) && isFinite(x.prev) && !(x.time && agora - x.time > 20 * 60e3);
@@ -1335,6 +1344,13 @@ function renderCena() {
     `<div class="bloco"><b>🌍 Emergentes (Brasil × pares)</b>${[['🇧🇷 Brasil', 'EWZ'], ['🌎 Emergentes', 'EEM'], ['🇲🇽 México', 'EWW'], ['🇨🇱 Chile', 'ECH'], ['🇿🇦 Áfr. do Sul', 'EZA'], ['🇮🇳 Índia', 'INDA'], ['💱 Moedas EM', 'CEW']].map(([r, t]) => linha(r, q[t])).join('')}</div>` +
     `<div class="bloco"><b>🇺🇸 ADRs (Brasil em NY)</b>${[['EWZ', 'EWZ'], ['VALE', 'VALE'], ['PBR', 'PBR'], ['ITUB', 'ITUB'], ['NU', 'NU']].map(([r, t]) => linha(r, q[t])).join('')}<div class="lin" style="opacity:.7"><span>${$('kFinn').value.trim() ? 'apagado = EUA fechados' : 'cole a chave da Finnhub na ⚙'}</span></div></div>`;
 }
+// Preco ao vivo do Profit, mandado pelo terminal (semaforo): a nota anda junto com o grafico
+S.precoVivo = null;
+window.addEventListener('message', (ev) => {
+  const d = ev.data; if (!d || d.tipo !== 'qt-preco') return;
+  const ant = S.precoVivo; S.precoVivo = { WIN: +d.WIN, WDO: +d.WDO, recebido: Date.now() };
+  if (!ant || Date.now() - (S.precoVivoRender || 0) > 1500) { S.precoVivoRender = Date.now(); render(); }
+});
 // Fluxo Estrangeiros x Bancos: o terminal manda (semaforo) ou vem da versao online (GitHub Pages)
 S.fluxo = null;
 window.addEventListener('message', (ev) => {
