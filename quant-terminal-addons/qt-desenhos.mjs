@@ -426,8 +426,8 @@ const VIVO_APP = `    // >>> gex-sync vivo
             for (const p of this.panes) {
               const m = /^CSV:(WIN|WDO|BIT)/.exec(p.cfg.symbol || ""); if (!m) continue;
               // candle atual ao vivo (grafico de 1 minuto): anda como na corretora
-              const vs = j.velas && j.velas[m[1]];
-              if (vs && vs.length && p.cfg.tf === "1m" && !p.replay) { try { p.merge(vs); } catch { /* ok */ } }
+              const vs = p.cfg.tf === "30s" ? j.velas30 && j.velas30[m[1]] : j.velas && j.velas[m[1]];
+              if (vs && vs.length && (p.cfg.tf === "1m" || p.cfg.tf === "30s") && !p.replay) { try { p.merge(vs); } catch { /* ok */ } }
               if (cheio) redesenhar(p); // footprint, bolhas e indicadores: a cada 2 s
             }
           }
@@ -519,6 +519,21 @@ export function instalarDesenhos(raiz) {
       const arq = path.join(cd, f), txt = fs.readFileSync(arq, 'utf8');
       if (txt.includes('noAutoscale') || !txt.includes('\n  overlay: true,\n')) continue;
       fs.writeFileSync(arq, txt.replace('\n  overlay: true,\n', '\n  overlay: true,\n  noAutoscale: true, // as linhas de GEX nao espremem os candles\n'));
+    }
+  } catch { /* ok */ }
+  // servidor (lib/imports.js): o intervalo das velas do arquivo e o MENOR intervalo frequente (dias antigos em 1 min
+  // e os novos em 30 s no mesmo arquivo: assim o grafico aceita 30s). Vale depois de reabrir o programa.
+  try {
+    const im = path.join(raiz, 'lib', 'imports.js');
+    if (fs.existsSync(im)) {
+      const t0i = fs.readFileSync(im, 'utf8');
+      const velho = `  const base = [...gaps.entries()].sort(
+    (a, b) => b[1] - a[1] || a[0] - b[0],
+  )[0][0];`;
+      if (t0i.includes(velho)) fs.writeFileSync(im, t0i.replace('for (let i = 1; i < Math.min(out.length, 5000); i++) {', 'for (let i = 1; i < out.length; i++) { // gex-sync 30s').replace(velho, `  const freq = [...gaps.entries()].filter(([g, n]) => g > 0 && n >= 20).map(([g]) => g); // gex-sync 30s
+  const base = freq.length ? Math.min(...freq) : [...gaps.entries()].sort(
+    (a, b) => b[1] - a[1] || a[0] - b[0],
+  )[0][0];`));
     }
   } catch { /* ok */ }
   // semaforo de direcao no topo do painel da direita (antes de Watchlist / Alerts / Calendar / News)

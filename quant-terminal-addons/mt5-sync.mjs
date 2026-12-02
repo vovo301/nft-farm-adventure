@@ -32,14 +32,14 @@ const estado = {};
 const brt = () => new Date(Date.now() - 3 * 3600 * 1000);
 const hojeStr = () => brt().toISOString().slice(0, 10).replace(/-/g, '');
 let dia = hojeStr();
-function zerar() { for (const a of Object.keys(ATIVOS)) estado[a] = { pos: 0, resto: '', min: new Map(), mudou: true }; }
+function zerar() { for (const a of Object.keys(ATIVOS)) estado[a] = { pos: 0, resto: '', min: new Map(), v30: new Map(), mudou: true }; }
 zerar();
 
 // lê só o que foi acrescentado ao arquivo desde a última vez
 function ler(a) {
   const arq = path.join(PASTA, `qt_${a}_${dia}.csv`), E = estado[a];
   let st; try { st = fs.statSync(arq); } catch { return 0; }
-  if (st.size < E.pos) { E.pos = 0; E.resto = ''; E.min.clear(); } // arquivo recriado
+  if (st.size < E.pos) { E.pos = 0; E.resto = ''; E.min.clear(); E.v30.clear(); } // arquivo recriado
   if (st.size === E.pos) return 0;
   const fd = fs.openSync(arq, 'r');
   const buf = Buffer.alloc(Math.min(st.size - E.pos, 32 * 1024 * 1024)); // no maximo 32 MB por vez (arquivo grande no 1o ciclo)
@@ -61,7 +61,8 @@ function ler(a) {
       if (salto > 0.006) { if (!E.saltoDesde) E.saltoDesde = ms; if (ms - E.saltoDesde < 2000) continue; }
     }
     E.saltoDesde = 0; E.ultPreco = preco;
-    const t = Math.floor(ms / 60000) * 60;
+    const t = Math.floor(ms / 60000) * 60, t30 = Math.floor(ms / 30000) * 30;
+    { let x = E.v30.get(t30); if (!x) E.v30.set(t30, (x = [t30, preco, preco, preco, preco, 0])); if (preco > x[2]) x[2] = preco; if (preco < x[3]) x[3] = preco; x[4] = preco; x[5] += qtd; }
     let m = E.min.get(t);
     if (!m) E.min.set(t, (m = { t, o: preco, h: preco, l: preco, c: preco, v: 0, pv: new Map() }));
     if (preco > m.h) m.h = preco; if (preco < m.l) m.l = preco;
@@ -75,6 +76,12 @@ function ler(a) {
 }
 
 // minutos de hoje no mesmo formato do win-sync: [preço mínimo, compra, venda, negócios, ...] de tick em tick
+function velas30De(a) { // 30 s, com o leilao de fechamento na ultima vela
+  const v = [...estado[a].v30.values()].sort((x, y) => x[0] - y[0]).map((x) => x.slice());
+  const L = v[v.length - 1], A = v[v.length - 2];
+  if (L && A && ((L[0] - 3 * 3600) % 86400) / 60 >= 18 * 60 + 25 && L[0] - A[0] >= 120) { A[2] = Math.max(A[2], L[2]); A[3] = Math.min(A[3], L[3]); A[4] = L[4]; A[5] += L[5]; v.pop(); }
+  return v;
+}
 function compacto(a) {
   const tick = ATIVOS[a].tick, mins = [...estado[a].min.values()].sort((x, y) => x.t - y.t);
   // leilao de fechamento (18:25 em diante, minutos depois do ultimo negocio normal) entra na ultima vela, como no Profit
@@ -132,8 +139,9 @@ function gravarVelas(a, lista) {
   const ini = lista[0].m.t, fim = lista[lista.length - 1].m.t, vivos = new Set(lista.map((x) => x.m.t));
   // B3: tudo antes da ponte ligar e os minutos em que ela ficou desligada (buracos), quando a B3 ja tiver
   const linhas = [];
-  for (const l of historico[a]) { const t = Date.parse(l.slice(0, 20)) / 1000; if (t < ini || (t < fim && !vivos.has(t))) linhas.push([t, l]); }
-  for (const { m } of lista) linhas.push([m.t, `${new Date(m.t * 1000).toISOString().replace('.000Z', 'Z')},${m.o},${m.h},${m.l},${m.c},${m.v}`]);
+  for (const l of historico[a]) { const t = Date.parse(l.slice(0, 20)) / 1000; if (t < ini || (t < fim + 60 && !vivos.has(Math.floor(t / 60) * 60))) linhas.push([t, l]); }
+  // tempo real em velas de 30 s (o grafico monta 1 min, 5 min... a partir delas)
+  for (const x of velas30De(a)) linhas.push([x[0], `${new Date(x[0] * 1000).toISOString().replace('.000Z', 'Z')},${x[1]},${x[2]},${x[3]},${x[4]},${x[5]}`]);
   linhas.sort((x, y) => x[0] - y[0]);
   const antes = [], hoje = linhas.map((x) => x[1]);
   fs.mkdirSync(IMPORTS, { recursive: true });
@@ -155,7 +163,7 @@ async function cicloCorpo() {
   }
   try { fs.writeFileSync(BATIMENTO, JSON.stringify({ em: Date.now(), pasta: PASTA })); } catch { /* ok */ }
   if (Object.values(estado).some((E) => E.mudou)) {
-    const vivo = { versao: Date.now(), fonte: 'ao-vivo', ativos: {}, velas: {} };
+    const vivo = { versao: Date.now(), fonte: 'ao-vivo', ativos: {}, velas: {}, velas30: {} };
     const gravarCsv = Date.now() - (ciclo.csvEm || 0) > 3000; // o arquivo de velas a cada 3 s; o candle atual vai no qt-vivo
     if (gravarCsv) ciclo.csvEm = Date.now();
     for (const a of Object.keys(ATIVOS)) {
@@ -171,6 +179,7 @@ async function cicloCorpo() {
       vivo.ativos[a] = { tick: ATIVOS[a].tick, t, hp };
       // ultimos candles (o terminal atualiza o candle atual direto daqui, a cada meio segundo)
       vivo.velas[a] = lista.slice(-3).map(({ m }) => ({ time: m.t, open: m.o, high: m.h, low: m.l, close: m.c, volume: m.v }));
+      vivo.velas30[a] = velas30De(a).slice(-4).map((x) => ({ time: x[0], open: x[1], high: x[2], low: x[3], close: x[4], volume: x[5] }));
       if (estado[a].mudou && gravarCsv && gravarVelas(a, lista) !== false) estado[a].mudou = false;
     }
     gravarSeguro(VIVO, JSON.stringify(vivo));

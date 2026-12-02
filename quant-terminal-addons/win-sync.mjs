@@ -148,7 +148,7 @@ async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE, piso = 
   const nl = zip.readUInt16LE(26), el = zip.readUInt16LE(28);
   const fluxo = Readable.from([zip.subarray(30 + nl + el)]).pipe(zlib.createInflateRaw());
   const linhas = readline.createInterface({ input: fluxo, crlfDelay: Infinity });
-  const min = new Map();
+  const min = new Map(), v30 = new Map();
   let n = 0, cab = true, ultPreco = 0, ultLado = 0, hLeilao = null, totalOrdens = 0, g = null;
   const ordens = [];
   const fechaOrdem = () => { if (g) { totalOrdens++; if (g.q >= piso) ordens.push([Math.round(g.ini) / 1000, Math.round(g.pq / g.q / tick) * tick, g.q, g.lado]); } g = null; };
@@ -164,6 +164,11 @@ async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE, piso = 
       const t = base + hh * 3600 + mm * 60;
       let m = min.get(t);
       if (!m) min.set(t, (m = { t, o: preco, h: preco, l: preco, c: preco, v: 0, ba: 0, sa: 0, gb: 0, gs: 0, gp: 0, net: {}, pv: new Map() }));
+      { // velas de 30 s (daqui para frente: os dias baixados agora)
+        const t30 = t + (+h.slice(-5, -3) >= 30 ? 30 : 0);
+        let x = v30.get(t30); if (!x) v30.set(t30, (x = [t30, preco, preco, preco, preco, 0]));
+        if (preco > x[2]) x[2] = preco; if (preco < x[3]) x[3] = preco; x[4] = preco; x[5] += qtd;
+      }
       if (preco > m.h) m.h = preco; if (preco < m.l) m.l = preco;
       m.c = preco; m.v += qtd; n++;
       // regra do tick: subiu = agressão de compra, caiu = de venda, igual = mesmo lado do anterior
@@ -207,7 +212,11 @@ async function minutosDoArquivo(zip, data, tick = 5, lote = LOTE_GRANDE, piso = 
     m.hp = hp; delete m.pv;
   }
   fechaOrdem();
-  return { minutos: [...min.values()].sort((a, b) => a.t - b.t), negocios: n, ordens: { total: totalOrdens, lista: ordens } };
+  // 30 s: o leilao de fechamento tambem entra na ultima vela
+  const velas30 = [...v30.values()].sort((a, b) => a[0] - b[0]);
+  { const L = velas30[velas30.length - 1], A = velas30[velas30.length - 2];
+    if (L && A && ((L[0] - FUSO) % 86400) / 60 >= 18 * 60 + 25 && L[0] - A[0] >= 120) { A[2] = Math.max(A[2], L[2]); A[3] = Math.min(A[3], L[3]); A[4] = L[4]; A[5] += L[5]; velas30.pop(); } }
+  return { minutos: [...min.values()].sort((a, b) => a.t - b.t), negocios: n, ordens: { total: totalOrdens, lista: ordens }, velas30 };
 }
 
 // ---------- indicadores gerados ----------
@@ -1021,26 +1030,28 @@ const diasDe = (ativo) => {
 };
 const FP_DIAS = 3; // footprint, bolhas e perfil embutidos so nos ultimos 3 pregoes (os outros carregam no replay)
 
-const todos = {}, grandes = {};
+const todos = {}, grandes = {}, velas30 = {};
 for (const ativo of LISTA) {
-  const A = ATIVOS[ativo]; todos[ativo] = []; grandes[ativo] = {};
+  const A = ATIVOS[ativo]; todos[ativo] = []; grandes[ativo] = {}; velas30[ativo] = {};
   console.log(`--- ${ativo} (${A.nome}) ---`);
   for (const dia of diasDe(ativo)) {
     const data = iso(dia), tk = A.contrato(dia), arqCache = path.join(CACHE, `${tk}-${data}.v4.json`);
     const arqVazio = path.join(CACHE, `${tk}-${data}.vazio`);
-    const arqOrdens = path.join(CACHE, `${tk}-${data}.ordens.json`);
+    const arqOrdens = path.join(CACHE, `${tk}-${data}.ordens.json`), arq30 = path.join(CACHE, `${tk}-${data}.30s.json`);
     const fechado = data < iso(hojeD);
     if (fechado && fs.existsSync(arqCache) && fs.existsSync(arqOrdens)) {
       const ms = juntarLeilao(JSON.parse(fs.readFileSync(arqCache, 'utf8')), A.tick);
       grandes[ativo][data] = JSON.parse(fs.readFileSync(arqOrdens, 'utf8'));
+      if (fs.existsSync(arq30)) velas30[ativo][data] = JSON.parse(fs.readFileSync(arq30, 'utf8'));
       todos[ativo].push(...ms); console.log(`${data} ${tk}: ${ms.length} minutos (guardados)`); continue;
     }
     if (fechado && fs.existsSync(arqVazio)) continue; // a B3 ja nao tinha esse dia
     process.stdout.write(`${data} ${tk}: baixando os negocios da B3... `);
     const zip = await baixar(tk, data);
     if (!zip) { console.log('sem negocios nesse dia'); if (fechado && !ZIPS) fs.writeFileSync(arqVazio, ''); continue; }
-    const { minutos, negocios, ordens } = await minutosDoArquivo(zip, data, A.tick, A.lote, A.piso);
+    const { minutos, negocios, ordens, velas30: v30 } = await minutosDoArquivo(zip, data, A.tick, A.lote, A.piso);
     grandes[ativo][data] = ordens;
+    if (v30 && v30.length) { velas30[ativo][data] = v30; if (fechado) fs.writeFileSync(arq30, JSON.stringify(v30)); }
     if (fechado) fs.writeFileSync(arqOrdens, JSON.stringify(ordens));
     console.log(`${negocios.toLocaleString('pt-BR')} negocios, ${minutos.length} minutos`);
     if (fechado && minutos.length) fs.writeFileSync(arqCache, JSON.stringify(minutos));
@@ -1048,7 +1059,12 @@ for (const ativo of LISTA) {
   }
   const ms = todos[ativo];
   if (!ms.length) { console.log(`Nao encontrei negocios do ${ativo}.`); continue; }
-  const csv = ['time,open,high,low,close,volume', ...ms.map((v) => `${new Date(v.t * 1000).toISOString().replace('.000Z', 'Z')},${v.o},${v.h},${v.l},${v.c},${v.v}`)].join('\n') + '\n';
+  // dias com velas de 30 s (baixados daqui para frente) vao em 30 s; os antigos continuam em 1 min
+  const linhasCsv = [];
+  for (const v of ms) { const d = new Date((v.t - FUSO) * 1000).toISOString().slice(0, 10); if (!velas30[ativo][d]) linhasCsv.push([v.t, v.o, v.h, v.l, v.c, v.v]); }
+  for (const L of Object.values(velas30[ativo])) linhasCsv.push(...L);
+  linhasCsv.sort((a, b) => a[0] - b[0]);
+  const csv = ['time,open,high,low,close,volume', ...linhasCsv.map((v) => `${new Date(v[0] * 1000).toISOString().replace('.000Z', 'Z')},${v[1]},${v[2]},${v[3]},${v[4]},${v[5]}`)].join('\n') + '\n';
   // historico da B3 tambem em <ATIVO>.b3.csv (a ponte ao vivo usa como base); com a ponte ligada (Profit/MT5),
   // o grafico de hoje e dela, entao nao sobrescreve o <ATIVO>.csv
   fs.writeFileSync(path.join(IMPORTS, `${ativo}.b3.csv.tmp`), csv); fs.renameSync(path.join(IMPORTS, `${ativo}.b3.csv.tmp`), path.join(IMPORTS, `${ativo}.b3.csv`));
