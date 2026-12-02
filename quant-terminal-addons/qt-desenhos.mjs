@@ -450,7 +450,7 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/dfdbbb424eeb1e999aef505fd7d4926fecd1a48c/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/1ff3a26f94443d383e7420a68ee1bf5af58fd3ef/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
           <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" scrolling="no" style="width:100%;height:260px;border:0;display:block;background:transparent;overflow:hidden"></iframe>
@@ -577,6 +577,20 @@ const VIVO_APP = `    // >>> gex-sync vivo
     vivo();
     // <<< gex-sync vivo
 `;
+const RADAR_SERVIDOR = `  // >>> gex-sync radar
+  if ((req.url || "").startsWith("/qt-radar")) {
+    const o = req.headers.origin || "", hostOk = /^(localhost|127\\.0\\.0\\.1)(:\\d+)?$/.test(req.headers.host || "");
+    const okO = /^https:\\/\\/(raw\\.githack\\.com|vovo301\\.github\\.io|[a-z0-9-]+\\.vercel\\.app)$/.test(o);
+    const h = { "Access-Control-Allow-Origin": okO ? o : "null", "Access-Control-Allow-Private-Network": "true", "Access-Control-Allow-Methods": "GET", "Access-Control-Allow-Headers": "*", Vary: "Origin" };
+    if (!hostOk) return send(res, 403, "Forbidden");
+    if (req.method === "OPTIONS") { res.writeHead(204, h); return res.end(); }
+    if (req.method !== "GET") return send(res, 405, "GET only", h);
+    const ler = (f) => { try { return JSON.parse(fs.readFileSync(path.join(CUSTOM, f), "utf8")); } catch { return null; } };
+    const v = ler("qt-vivo.json"), ult = (k) => { const x = v && v.velas && v.velas[k]; return x && x.length ? x[x.length - 1].close : null; };
+    return send(res, 200, { app: "quant-terminal", em: v && v.versao, aoVivo: !!(v && v.fonte === "ao-vivo" && Date.now() - v.versao < 30000), WIN: ult("WIN"), WDO: ult("WDO"), BIT: ult("BIT"), fluxo: ler("fluxo-players.json") }, h);
+  }
+  // <<< gex-sync radar
+`;
 function aplicarApp(t) {
   if (!t.includes('alvo, // gex-sync posicao')) {
     const a = '      ({ id, type, points, text, color, rr }) => ({', b = '        rr,\n      }),';
@@ -638,6 +652,19 @@ export function instalarDesenhos(raiz) {
       const arq = path.join(cd, f), txt = fs.readFileSync(arq, 'utf8');
       if (txt.includes('noAutoscale') || !txt.includes('\n  overlay: true,\n')) continue;
       fs.writeFileSync(arq, txt.replace('\n  overlay: true,\n', '\n  overlay: true,\n  noAutoscale: true, // as linhas de GEX nao espremem os candles\n'));
+    }
+  } catch { /* ok */ }
+  // servidor (server.js): o Radar GEX (site) le daqui o preco ao vivo do Profit e o fluxo dos players.
+  // So leitura, so este computador (localhost) e so o site do Radar. Vale depois de reabrir o programa.
+  try {
+    const sv = path.join(raiz, 'server.js');
+    if (fs.existsSync(sv)) {
+      let t = fs.readFileSync(sv, 'utf8');
+      const ancora = 'async function handle(req, res) {\n';
+      t = t.replace(/  \/\/ >>> gex-sync radar\n[\s\S]*?  \/\/ <<< gex-sync radar\n/, '');
+      if (t.includes(ancora)) {
+        fs.writeFileSync(sv, t.replace(ancora, ancora + RADAR_SERVIDOR));
+      }
     }
   } catch { /* ok */ }
   // servidor (lib/imports.js): o intervalo das velas do arquivo e o MENOR intervalo frequente (dias antigos em 1 min
