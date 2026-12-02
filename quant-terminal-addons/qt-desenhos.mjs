@@ -450,7 +450,7 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/31a6c93f8b9a27ea1dfc0ab3f25fc745cd41e267/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/dfdbbb424eeb1e999aef505fd7d4926fecd1a48c/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
           <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" scrolling="no" style="width:100%;height:260px;border:0;display:block;background:transparent;overflow:hidden"></iframe>
@@ -534,6 +534,10 @@ const VIVO_APP = `    // >>> gex-sync vivo
           const j = await r.json();
           if (j && j.versao !== globalThis.QT_VIVO?.versao) {
             globalThis.QT_VIVO = j;
+            { // preco ao vivo (Profit) para o semaforo: a B3 da internet tem ~15 min de atraso
+              const fr = document.getElementById("qtSemaforoFrame"), ult = (k) => { const v = j.velas && j.velas[k]; return v && v.length ? v[v.length - 1].close : null; };
+              if (fr && fr.contentWindow && j.fonte === "ao-vivo") fr.contentWindow.postMessage({ tipo: "qt-preco", em: j.versao, WIN: ult("WIN"), WDO: ult("WDO") }, "*");
+            }
             const agora = Date.now(), cheio = agora - (globalThis.QT_VIVO_REDESENHO || 0) > 2000;
             if (cheio) globalThis.QT_VIVO_REDESENHO = agora;
             for (const p of this.panes) {
