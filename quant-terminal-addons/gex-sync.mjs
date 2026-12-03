@@ -133,8 +133,8 @@ function niveis(opts, S0, r, fut, dataRef) {
     nOpcoes: validas.length,
     strikes: perto.map(e => ({ k: e.k, call: Math.round(e.call), put: Math.round(e.put) })),
     perfil: perfil.map(p => ({ s: Math.round(p.s * 100) / 100, g: Math.round(p.g) })),
-    // opcoes perto do preco, para o mapa de calor recalcular o gamma de cada strike a cada preco: [K, T, call, oi*mult, iv]
-    mapa: { r, fut, opcoes: validas.filter(o => Math.abs(o.K / S0 - 1) <= 0.1).map(o => [o.K, Math.round(o.T * 1e5) / 1e5, o.call ? 1 : 0, Math.round(o.oi * o.mult), Math.round(o.iv * 1e4) / 1e4]) }
+    // opcoes perto do preco, para o mapa de calor recalcular o gamma de cada strike a cada preco: [K, T, call, oi*mult, iv, codigo, mult]
+    mapa: { r, fut, opcoes: validas.filter(o => Math.abs(o.K / S0 - 1) <= 0.1).map(o => [o.K, Math.round(o.T * 1e5) / 1e5, o.call ? 1 : 0, Math.round(o.oi * o.mult), Math.round(o.iv * 1e4) / 1e4, o.sym || '', o.mult || 1]) }
   };
 }
 
@@ -420,12 +420,15 @@ ${nota}export default {
 
 // Mapa de calor do gamma: para cada coluna de N minutos, recalcula o GEX de cada strike no preco daquele momento
 // (o gamma cresce perto do preco e cai longe dele) com as opcoes em aberto do dia (posicao da B3 da vespera).
+// No dia de hoje soma as opcoes negociadas (custom/gex-opcoes-dia.json, do win-sync, ~15 min de atraso) e marca
+// onde entraram ("niveis sendo adicionados"). Um no que o preco atravessou e seguiu em frente vai apagando (consumido).
 function indicadorMapa(ativo, dias, passo) {
+  const W = ativo === 'WIN';
   return `// Gerado por gex-sync.mjs em ${new Date().toISOString()}. Opcoes de ${Object.keys(dias).sort().join(', ')}.
 // Mapa de calor do GEX: ciano = gamma positivo (o dealer freia o preco), magenta = gamma negativo (o dealer acelera).
 // Mais claro = mais gamma. Cada dia usa a posicao em aberto da vespera (B3); o gamma e recalculado a cada coluna.
 const DIAS = ${JSON.stringify(dias)};
-const PASSO = ${passo};
+const PASSO = ${passo}, ATIVO = ${JSON.stringify(ativo)};
 const nd = (x) => Math.exp(-x * x / 2) / 2.5066282746;
 function gamma(S, K, T, r, v, fut) {
   const F = fut ? S : S * Math.exp(r * T), d1 = (Math.log(F / K) + 0.5 * v * v * T) / (v * Math.sqrt(T));
@@ -434,20 +437,31 @@ function gamma(S, K, T, r, v, fut) {
 const diaDe = (t) => new Date((t - 10800) * 1000).toISOString().slice(0, 10);
 function uteis(a, b) { let n = 0; const d = new Date(a + 'T12:00:00Z'), f = new Date(b + 'T12:00:00Z'); while (d < f) { d.setUTCDate(d.getUTCDate() + 1); const w = d.getUTCDay(); if (w && w < 6) n++; } return n; }
 const CHAVES = Object.keys(DIAS).sort();
+let HOJE = null;
+async function carregar() {
+  try { const r = await fetch(new URL('gex-opcoes-dia.json', import.meta.url).href + '?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) HOJE = await r.json(); } catch (e) { /* sem o arquivo */ }
+}
+await carregar();
+if (typeof window !== 'undefined') setInterval(carregar, 60000);
+const bi = (v) => { const a = Math.abs(v), sg = v < 0 ? '-' : ''; return a >= 1e9 ? sg + (a / 1e9).toFixed(1).replace('.', ',') + 'bi' : sg + Math.round(a / 1e6) + 'mi'; };
 export default {
   name: ${JSON.stringify('GEX mapa de calor ' + ativo + ' (use no grafico CSV:' + ativo + ')')},
   overlay: true,
   noAutoscale: true,
   inputs: [
-    { key: 'coluna', label: 'Largura de cada coluna (minutos)', type: 'int', default: 5, min: 1, max: 60 },
+    { key: 'forma', label: 'Forma', type: 'select', default: 'Blocos (como no exemplo)', options: ['Blocos (como no exemplo)', 'Elipses (bolhas deitadas)', 'Faixas continuas'] },
+    { key: 'coluna', label: 'Largura de cada bloco (minutos)', type: 'int', default: 5, min: 1, max: 60 },
     { key: 'dias', label: 'Dias para tras', type: 'int', default: 5, min: 1, max: 15 },
-    { key: 'faixa', label: 'Strikes ate (% do preco)', type: 'float', default: ${ativo === 'WDO' ? 2 : 3}, min: 0.5, max: 10, step: 0.5 },
-    { key: 'espessura', label: 'Espessura das faixas (% do espaco entre strikes)', type: 'int', default: 70, min: 10, max: 100 },
-    { key: 'opacidade', label: 'Opacidade (%)', type: 'int', default: 85, min: 10, max: 100 },
-    { key: 'contraste', label: 'Contraste (menor = mostra os strikes fracos)', type: 'float', default: ${ativo === 'WDO' ? 0.4 : 0.6}, min: 0.2, max: 2, step: 0.1 },
+    { key: 'faixa', label: 'Strikes ate (% do preco)', type: 'float', default: ${W ? 3 : 2}, min: 0.5, max: 10, step: 0.5 },
+    { key: 'minimo', label: 'Esconder strikes com menos de X% do maior', type: 'int', default: 6, min: 0, max: 60 },
+    { key: 'consumo', label: 'No consumido (preco atravessou e seguiu)', type: 'select', default: 'Apagar', options: ['Apagar', 'Nao apagar'] },
+    { key: 'consDist', label: 'Consumido: seguir pelo menos X% alem do strike', type: 'float', default: ${W ? 0.12 : 0.08}, min: 0.01, max: 2, step: 0.01 },
+    { key: 'novos', label: 'Opcoes negociadas hoje (B3, ~15 min de atraso)', type: 'select', default: 'Somar ao mapa e marcar', options: ['Somar ao mapa e marcar', 'So marcar', 'Nao usar'] },
     { key: 'hist', label: 'Histograma do gamma na lateral (agora)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'histLarg', label: 'Histograma: largura (% do grafico)', type: 'int', default: 16, min: 6, max: 40 },
-    { key: 'forma', label: 'Forma', type: 'select', default: 'Elipses (bolhas deitadas)', options: ['Elipses (bolhas deitadas)', 'Faixas'] },
+    { key: 'espessura', label: 'Espessura (% do espaco entre strikes)', type: 'int', default: 60, min: 10, max: 100 },
+    { key: 'opacidade', label: 'Opacidade (%)', type: 'int', default: 85, min: 10, max: 100 },
+    { key: 'contraste', label: 'Contraste (menor = mostra os strikes fracos)', type: 'float', default: ${W ? 0.6 : 0.4}, min: 0.2, max: 2, step: 0.1 },
     { key: 'cores', label: 'Cores', type: 'select', default: 'Ciano e magenta', options: ['Ciano e magenta', 'Verde e vermelho'] },
   ],
   outputs: [{ key: 'gexTotal', label: 'GEX total no preco', kind: 'line', color: '#00000000' }],
@@ -455,29 +469,58 @@ export default {
     const n = bars.length, tot = new Array(n).fill(NaN);
     if (!n || !CHAVES.length) return { gexTotal: tot };
     const diasGraf = [...new Set(bars.map((b) => diaDe(b.time)))].sort().slice(-p.dias), ok = new Set(diasGraf);
-    const colunas = [], todos = [];
-    let i = 0;
+    const H = HOJE && HOJE.ativos && HOJE.ativos[ATIVO] && p.novos !== 'Nao usar' ? HOJE : null;
+    const colunas = [], novos = [], todos = [];
+    let i = 0, diaAtual = null, estado = null, extra = null, ptr = 0;
     while (i < n) {
       const d = diaDe(bars[i].time);
       if (!ok.has(d)) { i++; continue; }
       let k = null; for (const c of CHAVES) if (c < d) k = c; // posicao em aberto da vespera
       const snap = k && DIAS[k];
+      if (d !== diaAtual) { diaAtual = d; estado = new Map(); extra = new Map(); ptr = 0; }
       const t0 = bars[i].time, bloco = Math.floor(((t0 - 10800) % 86400) / (60 * p.coluna));
-      let j = i; while (j + 1 < n && diaDe(bars[j + 1].time) === d && Math.floor(((bars[j + 1].time - 10800) % 86400) / (60 * p.coluna)) === bloco) j++;
+      let j = i, hi = bars[i].high, lo = bars[i].low;
+      while (j + 1 < n && diaDe(bars[j + 1].time) === d && Math.floor(((bars[j + 1].time - 10800) % 86400) / (60 * p.coluna)) === bloco) { j++; hi = Math.max(hi, bars[j].high); lo = Math.min(lo, bars[j].low); }
       if (snap) {
         const Sg = bars[j].close, S = Sg / snap.escala, min = ((bars[j].time - 10800) % 86400) / 60;
         const passou = (uteis(k, d) - 1 + Math.max(0, Math.min(1, (min - 540) / 570))) / 252;
         const porK = new Map(); let total = 0;
-        for (const [K, T, call, oim, iv] of snap.opcoes) {
-          const Te = T - passou; if (Te <= 0.1 / 252) continue; // ja venceu
+        const somar = (K, T, call, oim, iv, mapa) => {
+          const Te = T - passou; if (Te <= 0.1 / 252) return 0; // ja venceu
           const g = (call ? 1 : -1) * gamma(S, K, Te, snap.r, iv, snap.fut) * oim * S * S * 0.01;
           total += g;
-          if (Math.abs(K / S - 1) * 100 > p.faixa) continue;
-          const y = Math.round(K * snap.escala / PASSO) * PASSO;
-          porK.set(y, (porK.get(y) || 0) + g);
+          if (mapa && Math.abs(K / S - 1) * 100 <= p.faixa) { const y = Math.round(K * snap.escala / PASSO) * PASSO; mapa.set(y, (mapa.get(y) || 0) + g); }
+          return g;
+        };
+        for (const [K, T, call, oim, iv] of snap.opcoes) somar(K, T, call, oim, iv, porK);
+        // opcoes negociadas hoje ate o fim deste bloco: entram como posicao nova a partir dali
+        if (H && d === H.data && H.ativos[ATIVO].snap === k) {
+          const L = H.ativos[ATIVO].itens, ivDe = new Map(snap.opcoes.map((o) => [o[0] + '|' + o[2] + '|' + o[1], o[4]]));
+          const marca = new Map();
+          while (ptr < L.length && L[ptr][0] <= bars[j].time) {
+            const [t, K, call, q, T] = L[ptr++]; if (t < t0 - 60 * p.coluna * 3) { const c = K + '|' + call + '|' + T; extra.set(c, (extra.get(c) || 0) + q); continue; }
+            const c = K + '|' + call + '|' + T; extra.set(c, (extra.get(c) || 0) + q);
+            const iv = ivDe.get(c) || 0.2, Te = T - passou; if (Te <= 0.1 / 252) continue;
+            const g = (call ? 1 : -1) * gamma(S, K, Te, snap.r, iv, snap.fut) * q * S * S * 0.01, y = Math.round(K * snap.escala / PASSO) * PASSO;
+            const m = marca.get(y) || { g: 0, q: 0 }; m.g += g; m.q += q; marca.set(y, m);
+          }
+          if (p.novos.startsWith('Somar')) for (const [c, q] of extra) { const [K, call, T] = c.split('|').map(Number); somar(K, T, call, q, ivDe.get(c) || 0.2, porK); }
+          for (const [y, m] of marca) novos.push({ t: t0, ate: bars[j].time, p: y, g: m.g, q: m.q });
         }
-        const cel = [...porK.entries()];
-        for (const c of cel) todos.push(Math.abs(c[1]));
+        // no consumido: o preco atravessou o strike e seguiu pelo menos consDist% para o outro lado
+        const dist = Sg * p.consDist / 100, cel = [];
+        for (const [y, g] of porK) {
+          let e = estado.get(y);
+          if (!e) { e = { lado: Math.sign(bars[i].open - y) || 1, toque: false, cons: false }; estado.set(y, e); }
+          if (!e.cons && p.consumo === 'Apagar') {
+            if (lo <= y && hi >= y) e.toque = true;
+            const ate = (bars[j].close - y) * e.lado;
+            if (e.toque && ate < -dist) e.cons = true;          // atravessou e seguiu: consumido
+            else if (e.toque && ate > dist) e.toque = false;    // tocou e voltou: defendido (continua aceso)
+          }
+          cel.push([y, g, e.cons ? 0.18 : 1]);
+          todos.push(Math.abs(g));
+        }
         colunas.push({ de: t0, ate: bars[j].time, cel });
         for (let q = i; q <= j; q++) tot[q] = total;
       }
@@ -489,12 +532,11 @@ export default {
     const ks = [...new Set(colunas[colunas.length - 1].cel.map((c) => c[0]))].sort((a, b) => a - b);
     let gap = Infinity; for (let q = 1; q < ks.length; q++) gap = Math.min(gap, ks[q] - ks[q - 1]);
     const vm = p.cores === 'Verde e vermelho';
-    // histograma lateral: GEX de cada strike no preco de agora (ultima coluna)
-    const bi = (v) => { const a = Math.abs(v), sg = v < 0 ? '-' : ''; return a >= 1e9 ? sg + (a / 1e9).toFixed(1).replace('.', ',') + 'bi' : sg + Math.round(a / 1e6) + 'mi'; };
     const ult = colunas[colunas.length - 1].cel, mx = Math.max(1, ...ult.map((c) => Math.abs(c[1])));
     const levelProfile = p.hist === 'Sim' ? { estilo: 'centro', width: p.histLarg, labels: true, thickness: 0.8,
       rows: ult.map(([pr, g]) => ({ price: pr, value: g, label: Math.abs(g) >= 0.04 * mx ? bi(g) : '', color: g >= 0 ? (vm ? 'rgba(38,166,154,0.85)' : 'rgba(64,224,208,0.85)') : (vm ? 'rgba(239,83,80,0.85)' : 'rgba(214,20,90,0.85)') })) } : undefined;
-    return { gexTotal: tot, levelProfile, mapaCalor: { colunas, max, gap: isFinite(gap) ? gap : PASSO * 10, opacidade: p.opacidade / 100, espessura: p.espessura / 100, gama: p.contraste, forma: String(p.forma).startsWith('Elip') ? 'elipse' : 'faixa', corPos: vm ? '38,166,154' : '64,224,208', corNeg: vm ? '239,83,80' : '255,20,147' } };
+    const forma = p.forma.startsWith('Elip') ? 'elipse' : p.forma.startsWith('Faixas') ? 'faixa' : 'bloco';
+    return { gexTotal: tot, levelProfile, mapaCalor: { colunas, novos, max, minimo: p.minimo / 100, gap: isFinite(gap) ? gap : PASSO * 10, opacidade: p.opacidade / 100, espessura: p.espessura / 100, gama: p.contraste, forma, corPos: vm ? '38,166,154' : '64,224,208', corNeg: vm ? '239,83,80' : '255,20,147' } };
   },
 };
 `;

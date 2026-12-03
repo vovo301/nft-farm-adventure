@@ -1233,6 +1233,48 @@ if (fs.existsSync(CUSTOM)) {
     for (const n of ['indice', 'dolar']) { const h = saida[n].hoje; if (h) console.log(`Fluxo ${n === 'indice' ? 'indice (WIN+IND)' : 'dolar (WDO+DOL)'} ${h.data}: estrangeiros ${bi(h.est)}, bancos ${bi(h.ban)}`); }
   } catch (e) { console.log('Aviso: nao consegui calcular o fluxo de estrangeiros/bancos (' + e.message + ').'); }
 }
+// ---------- opcoes negociadas hoje (mapa de calor do gamma: "niveis sendo adicionados") ----------
+// A B3 publica os negocios de cada opcao com ~15 min de atraso. Baixa so as opcoes perto do preco dos 2 vencimentos
+// mais proximos (as que estao no data/gex-mapa.json do gex-sync) e grava custom/gex-opcoes-dia.json, por minuto.
+// No maximo a cada 6 minutos (o modo rapido roda a cada 3).
+await (async () => {
+  try {
+    const arqMapa = path.join(RAIZ, 'data', 'gex-mapa.json'), saida = path.join(CUSTOM, 'gex-opcoes-dia.json');
+    if (!fs.existsSync(arqMapa) || !fs.existsSync(CUSTOM)) return;
+    const hojeS = iso(hojeD);
+    let ant = null; try { ant = JSON.parse(fs.readFileSync(saida, 'utf8')); } catch { /* primeira vez */ }
+    if (ant && ant.data === hojeS && Date.now() - ant.em < 6 * 60e3) return;
+    const H = JSON.parse(fs.readFileSync(arqMapa, 'utf8')), k = Object.keys(H).filter((d) => d < hojeS).sort().pop(); if (!k) return;
+    const out = { data: hojeS, em: Date.now(), ativos: {} };
+    for (const [a, faixa] of [['WIN', 0.04], ['WDO', 0.025]]) {
+      const snap = H[k][a], ms = todos[a]; if (!snap || !ms || !ms.length) continue;
+      const S = ms[ms.length - 1].c / snap.escala;
+      const Ts = [...new Set(snap.opcoes.map((o) => o[1]))].sort((x, y) => x - y).filter((t) => t > 0.5 / 252).slice(0, 2);
+      const alvo = snap.opcoes.filter((o) => o[5] && Ts.includes(o[1]) && Math.abs(o[0] / S - 1) <= faixa).slice(0, 80);
+      const itens = [];
+      for (let i = 0; i < alvo.length; i += 8) {
+        await Promise.all(alvo.slice(i, i + 8).map(async (o) => {
+          let zip = null; try { zip = await baixar(o[5], hojeS); } catch { return; }
+          if (!zip) return;
+          const nl = zip.readUInt16LE(26), el = zip.readUInt16LE(28);
+          let txt = ''; try { txt = zlib.inflateRawSync(zip.subarray(30 + nl + el), { finishFlush: zlib.constants.Z_SYNC_FLUSH }).toString('utf8'); } catch { return; }
+          const porMin = new Map();
+          for (const l of txt.split('\n').slice(1)) {
+            const c = l.split(';'); if (c.length < 6 || c[2] !== '0') continue; // 0 = negocio valido (1 = cancelado)
+            const q = +c[4], h = c[5].padStart(9, '0'); if (!(q > 0)) continue;
+            const t = Date.UTC(+hojeS.slice(0, 4), +hojeS.slice(5, 7) - 1, +hojeS.slice(8, 10), +h.slice(0, 2), +h.slice(2, 4)) / 1000 + FUSO;
+            porMin.set(t, (porMin.get(t) || 0) + q);
+          }
+          for (const [t, q] of porMin) itens.push([t, o[0], o[2], q * (o[6] || 1), o[1]]); // [minuto, strike, call, contratos x mult, T]
+        }));
+      }
+      itens.sort((x, y) => x[0] - y[0]);
+      out.ativos[a] = { snap: k, escala: snap.escala, opcoes: alvo.length, itens };
+    }
+    const tmp = saida + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(out)); fs.renameSync(tmp, saida);
+    console.log('Opcoes de hoje (mapa de calor): ' + Object.entries(out.ativos).map(([a, x]) => `${a} ${x.opcoes} opcoes, ${x.itens.length} minutos com negocio`).join(' | '));
+  } catch (e) { console.log('Aviso: opcoes de hoje nao baixadas (' + e.message + ')'); }
+})();
 const desenhos = RAPIDO ? 'ok' : instalarDesenhos(RAIZ);
 if (desenhos === 'instalado') console.log('Desenhos extras instalados no terminal.');
 else if (desenhos !== 'ok') console.log('Aviso: os desenhos extras nao foram instalados (' + desenhos + ').');
