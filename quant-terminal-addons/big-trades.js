@@ -1,4 +1,4 @@
-// versao: 13
+// versao: 14
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -246,6 +246,8 @@ export default {
     { key: 'extremo', label: 'Sem recompensa: onde', type: 'select', default: 'So no topo (compradores) ou no fundo (vendedores)', options: ['So no topo (compradores) ou no fundo (vendedores)', 'Em qualquer preco'] },
     { key: 'janela', label: 'Topo/fundo local: N velas antes (+ as velas seguintes conferidas)', type: 'int', default: 5, min: 1, max: 200 },
     { key: 'tolTopo', label: 'Topo/fundo: tolerancia (ticks)', type: 'int', default: 2, min: 0, max: 50 },
+    { key: 'contexto', label: 'Filtro testado (20 pregoes, alvo 3R)', type: 'select', default: 'Ligado: WIN depois das 10h a favor do dia; WDO >= 900 perto de nivel', options: ['Ligado: WIN depois das 10h a favor do dia; WDO >= 900 perto de nivel', 'Desligado'] },
+    { key: 'maxDia', label: 'Filtro testado: no maximo N sinais por dia', type: 'int', default: 3, min: 1, max: 50 },
     { key: 'lado', label: 'Mostrar', type: 'select', default: 'Compradores e vendedores', options: ['Compradores e vendedores', 'So compradores', 'So vendedores'] },
     { key: 'regime', label: 'Regime de gamma (pelo Flip do dia)', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (acima do Flip)', 'So gamma negativo (abaixo do Flip)'] },
     { key: 'juntar', label: 'Juntar ordens do mesmo lado na mesma vela e preco', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
@@ -285,6 +287,26 @@ export default {
       return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : 'ciano' } };
     }
     const grupos = new Map(), semRecompensa = String(p.leitura).startsWith('So');
+    // filtro testado (dados da B3, 20 pregoes, stop no topo/fundo, alvo 3R): WIN so depois das 10h e a favor do dia
+    // (compra com o preco acima da abertura, venda abaixo); WDO so ordens >= 900 perto de um nivel (maxima/minima de
+    // ontem, abertura ou VWAP do dia, ate 3 ticks)
+    const ctxOn = String(p.contexto || 'Ligado').startsWith('Ligado') && semRecompensa, ctx = ctxOn ? new Array(n) : null;
+    if (ctxOn) {
+      let d0 = null, pv = 0, vv = 0, ab = 0, hi = -Infinity, lo = Infinity, pH = NaN, pL = NaN;
+      for (let i = 0; i < n; i++) {
+        const B = bars[i], d = diaDe(B.time);
+        if (d !== d0) { if (d0 !== null) { pH = hi; pL = lo; } d0 = d; pv = 0; vv = 0; ab = B.open; hi = -Infinity; lo = Infinity; }
+        const v = B.volume > 0 ? B.volume : 1; pv += v * (B.high + B.low + B.close) / 3; vv += v; hi = Math.max(hi, B.high); lo = Math.min(lo, B.low);
+        ctx[i] = { ab, pH, pL, vwap: pv / vv };
+      }
+    }
+    const passaCtx = (b, preco, lado, q) => {
+      if (!ctxOn) return true;
+      const c = ctx[b], dir = -lado; // a operacao e contra o agressor absorvido
+      if (A.nome === 'WDO') { const t = 3 * A.tick + 1e-9; return q >= 900 && [c.pH, c.pL, c.ab, c.vwap].some((x) => isFinite(x) && Math.abs(preco - x) <= t); }
+      if (A.nome === 'WIN') return ((bars[b].time - 10800) % 86400) / 60 >= 600 && dir * (bars[b].close - c.ab) > 0;
+      return true;
+    };
     for (const d of Object.keys(A.dias).sort()) {
       const L = A.dias[d].lista; if (!L.length || L[L.length - 1][0] < t0 || L[0][0] > t1) continue;
       const c = Math.max(1, auto ? corteAuto(A, d, p, manual) : manual);
@@ -310,6 +332,7 @@ export default {
           if (lado * (ext - preco) > p.folga * A.tick + 1e-9) continue;
           if (lado * (bars[b + K].close - preco) > 0) continue;
         }
+        if (!passaCtx(b, preco, lado, q)) continue;
         const k = p.juntar === 'Sim' ? `${b}|${preco}|${lado}` : `${b}|${preco}|${lado}|${t}`;
         const g = grupos.get(k);
         if (g) g.q += q; else grupos.set(k, { b, preco, lado, q, c });
@@ -328,6 +351,11 @@ export default {
     for (const g of grupos.values()) (porVela.get(g.b) || porVela.set(g.b, []).get(g.b)).push(g);
     const escolhidos = [];
     for (const L of porVela.values()) escolhidos.push(...L.sort((x, y) => y.q - x.q).slice(0, p.porvela));
+    if (ctxOn) { // so os N primeiros sinais de cada dia
+      escolhidos.sort((x, y) => x.b - y.b); const porDia = {}, fica = [];
+      for (const g of escolhidos) { const d = diaDe(bars[g.b].time); if ((porDia[d] = (porDia[d] || 0) + 1) <= p.maxDia) fica.push(g); }
+      escolhidos.length = 0; escolhidos.push(...fica);
+    }
     for (const g of escolhidos) {
       itens.push({
         time: bars[g.b].time, p: g.preco, lado: g.lado,
