@@ -1031,6 +1031,7 @@ const diasDe = (ativo) => {
 const FP_DIAS = 3; // footprint, bolhas e perfil embutidos so nos ultimos 3 pregoes (os outros carregam no replay)
 
 const todos = {}, grandes = {}, velas30 = {};
+const resumoHoje = {}; // o que veio da B3 hoje, por ativo (aparece no fim, na janela do terminal)
 for (const ativo of LISTA) {
   const A = ATIVOS[ativo]; todos[ativo] = []; grandes[ativo] = {}; velas30[ativo] = {};
   console.log(`--- ${ativo} (${A.nome}) ---`);
@@ -1047,13 +1048,15 @@ for (const ativo of LISTA) {
     }
     if (fechado && fs.existsSync(arqVazio)) continue; // a B3 ja nao tinha esse dia
     process.stdout.write(`${data} ${tk}: baixando os negocios da B3... `);
-    const zip = await baixar(tk, data);
+    let zip; try { zip = await baixar(tk, data); } catch (e) { if (fechado) throw e; zip = null; console.log(e.message); resumoHoje[ativo] = `${tk} falhou o download (${e.message.slice(0, 60)})`; continue; } // hoje: segue com os outros ativos
+    if (!fechado) resumoHoje[ativo] = zip ? '' : `${tk} sem negocios na B3 ainda`;
     if (!zip) { console.log('sem negocios nesse dia'); if (fechado && !ZIPS) fs.writeFileSync(arqVazio, ''); continue; }
     const { minutos, negocios, ordens, velas30: v30 } = await minutosDoArquivo(zip, data, A.tick, A.lote, A.piso);
     grandes[ativo][data] = ordens;
     if (v30 && v30.length) { velas30[ativo][data] = v30; if (fechado) fs.writeFileSync(arq30, JSON.stringify(v30)); }
     if (fechado) fs.writeFileSync(arqOrdens, JSON.stringify(ordens));
     console.log(`${negocios.toLocaleString('pt-BR')} negocios, ${minutos.length} minutos`);
+    if (!fechado) { const u = minutos.length ? new Date((minutos[minutos.length - 1].t - FUSO) * 1000).toISOString().slice(11, 16) : '--'; resumoHoje[ativo] = `${tk} ${negocios.toLocaleString('pt-BR')} negocios ate ${u}`; }
     if (fechado && minutos.length) fs.writeFileSync(arqCache, JSON.stringify(minutos));
     todos[ativo].push(...minutos);
   }
@@ -1239,4 +1242,5 @@ for (const a of LISTA) {
   console.log(`Pronto ${a}: ${todos[a].length} velas de 1 minuto (ultimo preco ${ult.c.toLocaleString('pt-BR')}, ${new Date((ult.t - FUSO) * 1000).toISOString().slice(11, 16)} de Brasilia).`);
 }
 if (topo.length) console.log(`Corretoras que mais negociaram o WIN: ${topo.map((b) => `#${b} ${CORRETORAS[b] || ''}`.trim()).join(', ')}`);
+console.log('Hoje na B3: ' + (LISTA.map((a) => `${a}: ${resumoHoje[a] || 'nao baixado'}`).join(' | ')));
 console.log('No terminal: Ctrl+F5 e abra CSV:WIN ou CSV:WDO. Em Indicators: "Big Trades", "Big Bubbles", "CVD", "Fluxo WIN"; no menu de tipo de grafico: "Footprint".');
