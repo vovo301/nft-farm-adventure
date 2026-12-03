@@ -64,6 +64,7 @@ function FontesDaPasta($wb) {
         elseif ($h -eq 'agr. compra') { $col.agc = $c } elseif ($h -eq 'agr. venda') { $col.agv = $c }
         elseif ($h -eq 'asset' -or $h -eq 'ativo') { $col.ativo = $c }
         elseif ($h -eq 'negocios') { $col.neg = $c }
+        elseif ($h -eq 'variacao') { $col.var = $c }
       }
       if (-not ($col.ult -and $col.qtt)) { continue }
       if (-not $col.ativo) { $col.ativo = 1 }
@@ -195,7 +196,10 @@ while ($true) {
     foreach ($f in $fontes) {
       $v = [double]::NaN
       try { $v = Num $f.sh.Cells.Item($f.lin, $f.col.ult).Value2 } catch { }
-      if ($v -gt 0) { $partes += ('"' + (($f.nome -split '_')[0]) + '":' + $v.ToString($inv)) }
+      $vr = [double]::NaN
+      if ($f.col.var) { try { $vr = Num $f.sh.Cells.Item($f.lin, $f.col.var).Value2 } catch { } }
+      $vrTxt = if ([double]::IsNaN($vr)) { 'null' } else { $vr.ToString($inv) }
+      if ($v -gt 0) { $partes += ('"' + (($f.nome -split '_')[0]) + '":[' + $v.ToString($inv) + ',' + $vrTxt + ']') }
     }
     $js = '{"em":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ',"ativos":{' + ($partes -join ',') + '}}'
     try { [IO.File]::WriteAllText($tmpCot, $js); Move-Item -LiteralPath $tmpCot -Destination $arqCot -Force } catch { try { [IO.File]::WriteAllText($arqCot, $js) } catch { } }
