@@ -1,4 +1,4 @@
-// versao: 12
+// versao: 13
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -316,6 +316,12 @@ export default {
       }
     }
     if (p.presos === 'Mostrar') presos(bars, A, p, dmin, itens);
+    // aviso: o grafico ja tem velas de hoje mas os negocios da B3 nao chegaram (ou pararam) -> sem bolhas nao quer dizer "sem ordem grande"
+    const ult = bars[n - 1], dU = diaDe(ult.time), LU = A.dias[dU] && A.dias[dU].lista, hU = ((ult.time - 10800) % 86400) / 60;
+    const tUlt = LU && LU.length ? LU[LU.length - 1][0] : 0;
+    if (typeof window !== 'undefined' && hU >= 9 * 60 + 40 && hU <= 18 * 60 + 30 && ult.time - tUlt > 45 * 60) {
+      markers.push({ time: ult.time, position: 'aboveBar', shape: 'square', color: '#ffb300', text: tUlt ? `Big Trades: negocios da B3 parados desde ${new Date((tUlt - 10800) * 1000).toISOString().slice(11, 16)}` : `Big Trades: ainda sem os negocios de hoje da B3 (${A.nome})` });
+    }
     for (let i = 1; i < n; i++) { if (isNaN(corte[i])) corte[i] = corte[i - 1]; if (isNaN(dmin[i])) dmin[i] = dmin[i - 1]; }
     // so as maiores de cada vela
     const porVela = new Map();
@@ -329,6 +335,6 @@ export default {
         txt: p.texto === 'Sim' ? fmt(g.q) : '',
       });
     }
-    return { corte, dmin, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : 'ciano' } };
+    return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : 'ciano' } };
   },
 };
