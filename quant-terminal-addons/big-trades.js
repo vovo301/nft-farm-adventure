@@ -1,4 +1,4 @@
-// versao: 11
+// versao: 12
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -244,7 +244,7 @@ export default {
     { key: 'velas', label: 'Sem recompensa: velas seguintes para conferir', type: 'int', default: 3, min: 1, max: 30 },
     { key: 'folga', label: 'Sem recompensa: deslocamento maximo a favor (ticks)', type: 'int', default: 4, min: 0, max: 200 },
     { key: 'extremo', label: 'Sem recompensa: onde', type: 'select', default: 'So no topo (compradores) ou no fundo (vendedores)', options: ['So no topo (compradores) ou no fundo (vendedores)', 'Em qualquer preco'] },
-    { key: 'janela', label: 'Topo/fundo: das ultimas N velas', type: 'int', default: 10, min: 1, max: 200 },
+    { key: 'janela', label: 'Topo/fundo local: N velas antes (+ as velas seguintes conferidas)', type: 'int', default: 5, min: 1, max: 200 },
     { key: 'tolTopo', label: 'Topo/fundo: tolerancia (ticks)', type: 'int', default: 2, min: 0, max: 50 },
     { key: 'lado', label: 'Mostrar', type: 'select', default: 'Compradores e vendedores', options: ['Compradores e vendedores', 'So compradores', 'So vendedores'] },
     { key: 'regime', label: 'Regime de gamma (pelo Flip do dia)', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (acima do Flip)', 'So gamma negativo (abaixo do Flip)'] },
@@ -298,9 +298,10 @@ export default {
         corte[b] = c;
         if (semRecompensa) { // o preco nao pode ter andado a favor do agressor
           const K = p.velas; if (b + K >= n) continue;
-          if (String(p.extremo || 'So').startsWith('So')) { // comprador no topo / vendedor no fundo das ultimas N velas
+          if (String(p.extremo || 'So').startsWith('So')) { // comprador no topo / vendedor no fundo LOCAL: N velas antes e as K seguintes
+            // (no repique de uma queda o topo fica abaixo das maximas de antes: por isso a janela curta + as velas de depois)
             let hi = -Infinity, lo = Infinity;
-            for (let j = Math.max(0, b - (p.janela ?? 10) + 1); j <= b; j++) { hi = Math.max(hi, bars[j].high); lo = Math.min(lo, bars[j].low); }
+            for (let j = Math.max(0, b - (p.janela ?? 5)); j <= b + K; j++) { hi = Math.max(hi, bars[j].high); lo = Math.min(lo, bars[j].low); }
             const tol = (p.tolTopo ?? 2) * A.tick + 1e-9;
             if (lado > 0 ? preco < hi - tol : preco > lo + tol) continue;
           }
