@@ -1,4 +1,4 @@
-// versao: 10
+// versao: 11
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -35,7 +35,10 @@
 // volume agredido nos pavios das sessoes anteriores. Opcional: esperar N velas sem o preco passar do pavio.
 // Estudo (24 a 30/11): volume agredido no pavio por vela no WIN mediana ~3,5k, 90% ate ~15k, 97% ate ~25k;
 // no WDO mediana ~600, 90% ate ~3k, 97% ate ~5,5k.
-const ATIVOS_PADRAO = { WIN: 3500, WDO: 900, BIT: 30 };
+// PADRAO (v11): ABSORCAO NO TOPO/FUNDO - so a ordem grande que NAO moveu o preco, e so no extremo:
+// comprador agredindo no TOPO das ultimas velas e o preco nao sobe; vendedor agredindo no FUNDO e o preco nao cai.
+// Minimo manual: WIN 1.000 contratos, WDO 300 (estudo 24/11 a 01/12 no WIN: ~1 a 20 por dia).
+const ATIVOS_PADRAO = { WIN: 1000, WDO: 300, BIT: 10 };
 const deAtivo = (p, base, nome) => p[base + nome] ?? p[base + 'WIN']; // parametro do ativo (WIN, WDO ou BIT)
 let DADOS = null;
 let _fpVer = null, _ativos = null;
@@ -223,7 +226,7 @@ export default {
   overlay: true,
   noAutoscale: true,
   inputs: [
-    { key: 'modo', label: 'Tamanho minimo', type: 'select', default: 'Automatico (aprende com o grafico)', options: ['Automatico (aprende com o grafico)', 'Manual'] },
+    { key: 'modo', label: 'Tamanho minimo', type: 'select', default: 'Manual', options: ['Automatico (aprende com o grafico)', 'Manual'] },
     { key: 'pctWIN', label: 'Automatico WIN: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.998, min: 95, max: 99.9999, step: 0.001 },
     { key: 'pctWDO', label: 'Automatico WDO: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.8, min: 95, max: 99.9999, step: 0.001 },
     { key: 'pctBIT', label: 'Automatico BIT (bitcoin): mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.9, min: 90, max: 99.9999, step: 0.001 },
@@ -232,7 +235,7 @@ export default {
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
     { key: 'minWDO', label: 'Manual: minimo de contratos no WDO', type: 'int', default: ATIVOS_PADRAO.WDO, min: 1 },
     { key: 'minBIT', label: 'Manual: minimo de contratos no BIT (bitcoin)', type: 'int', default: ATIVOS_PADRAO.BIT, min: 1 },
-    { key: 'leitura', label: 'Leitura', type: 'select', default: 'Bolhas das ordens grandes', options: ['Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
+    { key: 'leitura', label: 'Leitura', type: 'select', default: 'So agressao sem recompensa (preco nao deslocou)', options: ['Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
     { key: 'gRegime', label: 'Niveis GEX: regime', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (dia AMO)', 'So gamma negativo (dia AMP)'] },
     { key: 'gNiveis', label: 'Niveis GEX: quais', type: 'select', default: 'Call Wall, Put Wall, Flip e maior strike', options: ['Call Wall, Put Wall, Flip e maior strike', 'So Call Wall e Put Wall'] },
     { key: 'gLonge', label: 'Niveis GEX: vir de pelo menos N x o range normal de 1 min', type: 'float', default: 3, min: 0.5, max: 20, step: 0.5 },
@@ -240,6 +243,9 @@ export default {
     { key: 'gRompe', label: 'Niveis GEX: "ROMPE?" quando ordem grande empurra o nivel', type: 'select', default: 'So no WDO (onde ajudou)', options: ['So no WDO (onde ajudou)', 'WIN e WDO', 'Nao usar'] },
     { key: 'velas', label: 'Sem recompensa: velas seguintes para conferir', type: 'int', default: 3, min: 1, max: 30 },
     { key: 'folga', label: 'Sem recompensa: deslocamento maximo a favor (ticks)', type: 'int', default: 4, min: 0, max: 200 },
+    { key: 'extremo', label: 'Sem recompensa: onde', type: 'select', default: 'So no topo (compradores) ou no fundo (vendedores)', options: ['So no topo (compradores) ou no fundo (vendedores)', 'Em qualquer preco'] },
+    { key: 'janela', label: 'Topo/fundo: das ultimas N velas', type: 'int', default: 10, min: 1, max: 200 },
+    { key: 'tolTopo', label: 'Topo/fundo: tolerancia (ticks)', type: 'int', default: 2, min: 0, max: 50 },
     { key: 'lado', label: 'Mostrar', type: 'select', default: 'Compradores e vendedores', options: ['Compradores e vendedores', 'So compradores', 'So vendedores'] },
     { key: 'regime', label: 'Regime de gamma (pelo Flip do dia)', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (acima do Flip)', 'So gamma negativo (abaixo do Flip)'] },
     { key: 'juntar', label: 'Juntar ordens do mesmo lado na mesma vela e preco', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
@@ -292,6 +298,12 @@ export default {
         corte[b] = c;
         if (semRecompensa) { // o preco nao pode ter andado a favor do agressor
           const K = p.velas; if (b + K >= n) continue;
+          if (String(p.extremo || 'So').startsWith('So')) { // comprador no topo / vendedor no fundo das ultimas N velas
+            let hi = -Infinity, lo = Infinity;
+            for (let j = Math.max(0, b - (p.janela ?? 10) + 1); j <= b; j++) { hi = Math.max(hi, bars[j].high); lo = Math.min(lo, bars[j].low); }
+            const tol = (p.tolTopo ?? 2) * A.tick + 1e-9;
+            if (lado > 0 ? preco < hi - tol : preco > lo + tol) continue;
+          }
           let ext = lado > 0 ? -Infinity : Infinity;
           for (let j = b; j <= b + K; j++) ext = lado > 0 ? Math.max(ext, bars[j].high) : Math.min(ext, bars[j].low);
           if (lado * (ext - preco) > p.folga * A.tick + 1e-9) continue;
