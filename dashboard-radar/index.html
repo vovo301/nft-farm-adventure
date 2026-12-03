@@ -1219,11 +1219,27 @@ function termometro(ativo = 'WIN') {
   const agora = Date.now(), itens = [], faltas = [], q = { ...S.quotes };
   // no terminal: preco ao vivo do Profit no lugar do preco da B3 (que vem com ~15 min de atraso)
   const PV = S.precoVivo;
+  const hojeStr = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10);
+  const deHoje = (x) => !!x && (!x.time || new Date(x.time - 3 * 3600e3).toISOString().slice(0, 10) === hojeStr);
   if (PV && agora - PV.recebido < 30e3) {
-    for (const k of ['WIN', 'WDO']) if (isFinite(PV[k]) && q[k]) q[k] = { ...q[k], price: PV[k], time: agora, src: 'PROFIT' };
-    // outras linhas da planilha do Profit com o mesmo nome do Radar (DI1F29, DI1F31, VALE3, PETR4...): preco ao vivo
-    for (const [k, v] of Object.entries(PV.extras || {})) if (v > 0 && q[k] && q[k].src !== 'PROFIT' && !(q[k].price > 0 && Math.abs(v / q[k].price - 1) > 0.1)) q[k] = { ...q[k], price: v, time: agora, src: 'PROFIT' };
+    // WIN e WDO: preco do Profit + abertura de hoje e fechamento de ontem do proprio terminal (nao espera a B3 da internet)
+    for (const k of ['WIN', 'WDO']) {
+      if (!isFinite(PV[k])) continue;
+      const D = (PV.dia && PV.dia[k]) || {}, b = deHoje(q[k]) ? q[k] : {};
+      const open = D.open > 0 ? D.open : b.open, prev = D.prev > 0 ? D.prev : (q[k] && q[k].prev);
+      if (open > 0 || prev > 0) q[k] = { ...b, price: PV[k], open, prev, time: agora, src: 'PROFIT' };
+    }
+    // outras linhas da planilha do Profit (DI1F29, VALE3...): [preco, variacao %]; sem a cotacao de hoje da B3, o
+    // fechamento de ontem sai da variacao do proprio Profit
+    for (const [k, x] of Object.entries(PV.extras || {})) {
+      const v = Array.isArray(x) ? x[0] : x, vr = Array.isArray(x) ? x[1] : null; if (!(v > 0)) continue;
+      if (q[k] && q[k].price > 0 && Math.abs(v / q[k].price - 1) > 0.1) continue; // linha errada na planilha
+      if (deHoje(q[k]) && q[k].src !== 'PROFIT') q[k] = { ...q[k], price: v, time: agora, src: 'PROFIT' };
+      else if (isFinite(vr) && vr !== null) q[k] = { price: v, prev: v / (1 + vr / 100), open: null, time: agora, src: 'PROFIT' };
+    }
   }
+  // cotacao que nao e de hoje (B3 antes de mandar o primeiro preco do dia) nao entra
+  for (const k of Object.keys(q)) if (q[k] && q[k].src === 'B3' && !deHoje(q[k])) delete q[k];
   let soma = 0, pesoUsado = 0;
   for (const f of LISTA) {
     let v = NaN, det = '';
@@ -1251,7 +1267,7 @@ function termometro(ativo = 'WIN') {
     soma += s1 * f.peso; pesoUsado += f.peso;
     itens.push({ f, s: s1, det });
   }
-  const nota = pesoUsado ? Math.round(soma / pesoUsado * 100) : NaN;
+  const nota = pesoUsado >= 30 ? Math.round(soma / pesoUsado * 100) : NaN; // com poucos fatores a nota nao vale nada (era -100 com 1 fator)
   // travas
   const travas = [];
   const tem = (id) => { const i = itens.find((x) => x.f.id === id); return !!i && isFinite(i.s); };
@@ -1313,7 +1329,7 @@ function renderTermo(ativo = 'WIN') {
   const cor = T.cor === 'up' ? '#10b981' : T.cor === 'down' ? '#ef4444' : '#f59e0b';
   const band = ativo === 'WDO' ? BANDEIRA_EUA : BANDEIRA_BR, nome = ativo === 'WDO' ? 'WDO · dólar' : 'WIN · índice';
   el.innerHTML = `<div class="cab"><span class="band">${band}</span><span>${nome}</span>
-      <span class="sinal" style="background:${cor}22;color:${cor};border:1px solid ${cor}">${esc(T.sinal)} ${isFinite(T.nota) ? (T.nota > 0 ? '+' : '') + T.nota : ''}</span></div>
+      <span class="sinal" style="background:${cor}22;color:${cor};border:1px solid ${cor}">${esc(T.sinal)} ${isFinite(T.nota) && T.sinal !== 'SEM DADOS' ? (T.nota > 0 ? '+' : '') + T.nota : ''}</span></div>
     <div class="barra"><i style="left:calc(${pos}% - 2px)"></i></div>
     ${MINI ? fluxoMini(ativo) : `<div class="txt">${esc(T.texto)}</div>`}
     <div class="base" title="A nota so soma os fatores que tem dado agora. Radar e terminal podem dar notas diferentes quando um deles tem um fator que o outro nao tem (o terminal tem o fluxo de estrangeiros e bancos da B3 do dia).">${(() => {
@@ -1363,7 +1379,7 @@ function renderCena() {
 S.precoVivo = null;
 window.addEventListener('message', (ev) => {
   const d = ev.data; if (!d || d.tipo !== 'qt-preco') return;
-  const ant = S.precoVivo; S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, extras: d.extras || null, recebido: Date.now() };
+  const ant = S.precoVivo; S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, extras: d.extras || null, dia: d.dia || null, recebido: Date.now() };
   if (!ant || Date.now() - (S.precoVivoRender || 0) > 1500) { S.precoVivoRender = Date.now(); render(); }
 });
 // Radar aberto no navegador do mesmo computador do Quant Terminal: le direto do terminal (porta 3777...)
@@ -1378,7 +1394,7 @@ async function carregarTerminal() {
       if (!r.ok) continue;
       const d = await r.json(); if (!d || d.app !== 'quant-terminal') continue;
       T.porta = porta; T.ok = true; T.erro = ''; T.em = Date.now(); T.aoVivo = d.aoVivo;
-      if (d.aoVivo) S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, extras: d.profit || null, recebido: Date.now() };
+      if (d.aoVivo) S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, extras: d.profit || null, dia: d.dia || null, recebido: Date.now() };
       if (d.fluxo && d.fluxo.indice) S.fluxo = { ...d.fluxo, recebido: Date.now(), origem: 'terminal' };
       render(); return;
     } catch (e) { T.erro = e.message; }
