@@ -132,7 +132,9 @@ function niveis(opts, S0, r, fut, dataRef) {
     sig1: S0 * (1 - ivAtm * Math.sqrt(1 / 252)), spotRef: S0, netGex, ivAtm, diasVenc: Math.round(Tf * 252),
     nOpcoes: validas.length,
     strikes: perto.map(e => ({ k: e.k, call: Math.round(e.call), put: Math.round(e.put) })),
-    perfil: perfil.map(p => ({ s: Math.round(p.s * 100) / 100, g: Math.round(p.g) }))
+    perfil: perfil.map(p => ({ s: Math.round(p.s * 100) / 100, g: Math.round(p.g) })),
+    // opcoes perto do preco, para o mapa de calor recalcular o gamma de cada strike a cada preco: [K, T, call, oi*mult, iv]
+    mapa: { r, fut, opcoes: validas.filter(o => Math.abs(o.K / S0 - 1) <= 0.1).map(o => [o.K, Math.round(o.T * 1e5) / 1e5, o.call ? 1 : 0, Math.round(o.oi * o.mult), Math.round(o.iv * 1e4) / 1e4]) }
   };
 }
 
@@ -416,6 +418,88 @@ ${nota}export default {
 `;
 }
 
+// Mapa de calor do gamma: para cada coluna de N minutos, recalcula o GEX de cada strike no preco daquele momento
+// (o gamma cresce perto do preco e cai longe dele) com as opcoes em aberto do dia (posicao da B3 da vespera).
+function indicadorMapa(ativo, dias, passo) {
+  return `// Gerado por gex-sync.mjs em ${new Date().toISOString()}. Opcoes de ${Object.keys(dias).sort().join(', ')}.
+// Mapa de calor do GEX: ciano = gamma positivo (o dealer freia o preco), magenta = gamma negativo (o dealer acelera).
+// Mais claro = mais gamma. Cada dia usa a posicao em aberto da vespera (B3); o gamma e recalculado a cada coluna.
+const DIAS = ${JSON.stringify(dias)};
+const PASSO = ${passo};
+const nd = (x) => Math.exp(-x * x / 2) / 2.5066282746;
+function gamma(S, K, T, r, v, fut) {
+  const F = fut ? S : S * Math.exp(r * T), d1 = (Math.log(F / K) + 0.5 * v * v * T) / (v * Math.sqrt(T));
+  return (fut ? Math.exp(-r * T) : 1) * nd(d1) / (S * v * Math.sqrt(T));
+}
+const diaDe = (t) => new Date((t - 10800) * 1000).toISOString().slice(0, 10);
+function uteis(a, b) { let n = 0; const d = new Date(a + 'T12:00:00Z'), f = new Date(b + 'T12:00:00Z'); while (d < f) { d.setUTCDate(d.getUTCDate() + 1); const w = d.getUTCDay(); if (w && w < 6) n++; } return n; }
+const CHAVES = Object.keys(DIAS).sort();
+export default {
+  name: ${JSON.stringify('GEX mapa de calor ' + ativo + ' (use no grafico CSV:' + ativo + ')')},
+  overlay: true,
+  noAutoscale: true,
+  inputs: [
+    { key: 'coluna', label: 'Largura de cada coluna (minutos)', type: 'int', default: 5, min: 1, max: 60 },
+    { key: 'dias', label: 'Dias para tras', type: 'int', default: 5, min: 1, max: 15 },
+    { key: 'faixa', label: 'Strikes ate (% do preco)', type: 'float', default: ${ativo === 'WDO' ? 2 : 3}, min: 0.5, max: 10, step: 0.5 },
+    { key: 'espessura', label: 'Espessura das faixas (% do espaco entre strikes)', type: 'int', default: 70, min: 10, max: 100 },
+    { key: 'opacidade', label: 'Opacidade (%)', type: 'int', default: 85, min: 10, max: 100 },
+    { key: 'contraste', label: 'Contraste (menor = mostra os strikes fracos)', type: 'float', default: ${ativo === 'WDO' ? 0.4 : 0.6}, min: 0.2, max: 2, step: 0.1 },
+    { key: 'hist', label: 'Histograma do gamma na lateral (agora)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
+    { key: 'histLarg', label: 'Histograma: largura (% do grafico)', type: 'int', default: 16, min: 6, max: 40 },
+    { key: 'forma', label: 'Forma', type: 'select', default: 'Elipses (bolhas deitadas)', options: ['Elipses (bolhas deitadas)', 'Faixas'] },
+    { key: 'cores', label: 'Cores', type: 'select', default: 'Ciano e magenta', options: ['Ciano e magenta', 'Verde e vermelho'] },
+  ],
+  outputs: [{ key: 'gexTotal', label: 'GEX total no preco', kind: 'line', color: '#00000000' }],
+  calc(bars, p) {
+    const n = bars.length, tot = new Array(n).fill(NaN);
+    if (!n || !CHAVES.length) return { gexTotal: tot };
+    const diasGraf = [...new Set(bars.map((b) => diaDe(b.time)))].sort().slice(-p.dias), ok = new Set(diasGraf);
+    const colunas = [], todos = [];
+    let i = 0;
+    while (i < n) {
+      const d = diaDe(bars[i].time);
+      if (!ok.has(d)) { i++; continue; }
+      let k = null; for (const c of CHAVES) if (c < d) k = c; // posicao em aberto da vespera
+      const snap = k && DIAS[k];
+      const t0 = bars[i].time, bloco = Math.floor(((t0 - 10800) % 86400) / (60 * p.coluna));
+      let j = i; while (j + 1 < n && diaDe(bars[j + 1].time) === d && Math.floor(((bars[j + 1].time - 10800) % 86400) / (60 * p.coluna)) === bloco) j++;
+      if (snap) {
+        const Sg = bars[j].close, S = Sg / snap.escala, min = ((bars[j].time - 10800) % 86400) / 60;
+        const passou = (uteis(k, d) - 1 + Math.max(0, Math.min(1, (min - 540) / 570))) / 252;
+        const porK = new Map(); let total = 0;
+        for (const [K, T, call, oim, iv] of snap.opcoes) {
+          const Te = T - passou; if (Te <= 0.1 / 252) continue; // ja venceu
+          const g = (call ? 1 : -1) * gamma(S, K, Te, snap.r, iv, snap.fut) * oim * S * S * 0.01;
+          total += g;
+          if (Math.abs(K / S - 1) * 100 > p.faixa) continue;
+          const y = Math.round(K * snap.escala / PASSO) * PASSO;
+          porK.set(y, (porK.get(y) || 0) + g);
+        }
+        const cel = [...porK.entries()];
+        for (const c of cel) todos.push(Math.abs(c[1]));
+        colunas.push({ de: t0, ate: bars[j].time, cel });
+        for (let q = i; q <= j; q++) tot[q] = total;
+      }
+      i = j + 1;
+    }
+    if (!colunas.length) return { gexTotal: tot };
+    todos.sort((a, b) => a - b);
+    const max = todos[Math.floor(todos.length * 0.98)] || todos[todos.length - 1];
+    const ks = [...new Set(colunas[colunas.length - 1].cel.map((c) => c[0]))].sort((a, b) => a - b);
+    let gap = Infinity; for (let q = 1; q < ks.length; q++) gap = Math.min(gap, ks[q] - ks[q - 1]);
+    const vm = p.cores === 'Verde e vermelho';
+    // histograma lateral: GEX de cada strike no preco de agora (ultima coluna)
+    const bi = (v) => { const a = Math.abs(v), sg = v < 0 ? '-' : ''; return a >= 1e9 ? sg + (a / 1e9).toFixed(1).replace('.', ',') + 'bi' : sg + Math.round(a / 1e6) + 'mi'; };
+    const ult = colunas[colunas.length - 1].cel, mx = Math.max(1, ...ult.map((c) => Math.abs(c[1])));
+    const levelProfile = p.hist === 'Sim' ? { estilo: 'centro', width: p.histLarg, labels: true, thickness: 0.8,
+      rows: ult.map(([pr, g]) => ({ price: pr, value: g, label: Math.abs(g) >= 0.04 * mx ? bi(g) : '', color: g >= 0 ? (vm ? 'rgba(38,166,154,0.85)' : 'rgba(64,224,208,0.85)') : (vm ? 'rgba(239,83,80,0.85)' : 'rgba(214,20,90,0.85)') })) } : undefined;
+    return { gexTotal: tot, levelProfile, mapaCalor: { colunas, max, gap: isFinite(gap) ? gap : PASSO * 10, opacidade: p.opacidade / 100, espessura: p.espessura / 100, gama: p.contraste, forma: String(p.forma).startsWith('Elip') ? 'elipse' : 'faixa', corPos: vm ? '38,166,154' : '64,224,208', corNeg: vm ? '239,83,80' : '255,20,147' } };
+  },
+};
+`;
+}
+
 // Perfil de strikes: barras presas na escala de preço, crescendo para a esquerda conforme o GEX.
 const FAIXA_PADRAO = 8; // % acima e abaixo do preço
 const bi = (v) => { const a = Math.abs(v), s = v < 0 ? '-' : '+'; return a >= 1e9 ? `${s}${fmt(a / 1e9, 1)}bi` : `${s}${fmt(a / 1e6, 0)}mi`; };
@@ -524,6 +608,26 @@ function guardarHistorico(o, ratio) {
   fs.mkdirSync(path.dirname(arqHist), { recursive: true });
   fs.writeFileSync(arqHist, JSON.stringify(hist, null, 1));
 }
+// Mapa de calor do gamma: as opcoes de cada dia em data/gex-mapa.json (ultimos 15 dias) e o indicador gex-mapa-*.js
+const arqMapa = path.join(process.env.GEX_ROOT || path.join(aqui, '..'), 'data', 'gex-mapa.json');
+function guardarMapa(o, ratio) {
+  let h = {}; try { h = JSON.parse(fs.readFileSync(arqMapa, 'utf8')); } catch { /* primeiro dia */ }
+  const dia = {};
+  if (o.ativos.WIN && o.ativos.WIN.mapa && ratio) dia.WIN = { escala: ratio, ...o.ativos.WIN.mapa };
+  if (o.ativos.WDO && o.ativos.WDO.mapa) dia.WDO = { escala: 1, ...o.ativos.WDO.mapa };
+  if (!Object.keys(dia).length) return;
+  h[o.dataArquivos] = dia;
+  for (const k of Object.keys(h).sort().slice(0, -15)) delete h[k];
+  fs.mkdirSync(path.dirname(arqMapa), { recursive: true }); fs.writeFileSync(arqMapa, JSON.stringify(h));
+}
+function gravarMapas() {
+  let h = {}; try { h = JSON.parse(fs.readFileSync(arqMapa, 'utf8')); } catch { return; }
+  for (const [a, arq, passo] of [['WIN', 'gex-mapa-win', 5], ['WDO', 'gex-mapa-wdo', 0.5]]) {
+    const dias = Object.fromEntries(Object.entries(h).filter(([, v]) => v[a]).map(([d, v]) => [d, v[a]]));
+    if (Object.keys(dias).length) fs.writeFileSync(path.join(pasta, arq + '.js'), indicadorMapa(a, dias, passo));
+  }
+}
+try { guardarMapa(out, extraWin && extraWin.ratio); } catch (e) { console.log('Aviso: nao consegui guardar o mapa de calor (' + e.message + ').'); }
 try { guardarHistorico(out, extraWin && extraWin.ratio); } catch (e) { console.log('Aviso: nao consegui guardar o historico de niveis (' + e.message + ').'); }
 if (process.argv[2] === '--historico') {
   const nDias = Math.max(1, Math.min(30, parseInt(process.argv[3] || '5', 10) || 5));
@@ -540,12 +644,15 @@ if (process.argv[2] === '--historico') {
     try {
       const o = await calcularGex({ data: iso(d), comAcoes: false, log: () => {}, ibovFech: fech[iso(d)] || -1 });
       guardarHistorico(o, extraWin && extraWin.ratio);
+      const rr = o.ativos.WIN && fech[o.dataArquivos] && extraWin ? extraWin.ratio : null; // razao WIN/IBOV de hoje (aproximada para os dias passados)
+      try { guardarMapa(o, rr); } catch { /* sem mapa nesse dia */ }
       console.log(`Historico: niveis de ${o.dataArquivos} guardados (WIN ${o.ativos.WIN ? o.ativos.WIN.regime : '-'}, WDO ${o.ativos.WDO ? o.ativos.WDO.regime : '-'})`);
       d = new Date(o.dataArquivos + 'T12:00:00Z');
     } catch (e) { console.log(`Historico: sem arquivos da B3 perto de ${iso(d)} (${e.message})`); }
   }
 }
 
+try { gravarMapas(); feitos.push('mapa de calor'); } catch (e) { console.log('Aviso: mapa de calor nao gravado (' + e.message + ').'); }
 console.log(`Pronto. Niveis da B3 de ${out.dataArquivos}: ${feitos.join(', ')}`);
 if (extraWin) console.log(`${extraWin.win} ${fmt(extraWin.pw, 0)} / IBOV ${fmt(extraWin.pi, 0)} = ${extraWin.ratio.toFixed(5)}`);
 if (out.avisos.length) console.log('Avisos: ' + out.avisos.join(' | '));
