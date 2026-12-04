@@ -1154,14 +1154,16 @@ if (fs.existsSync(CUSTOM)) {
   fs.writeFileSync(tmp, JSON.stringify(bt)); fs.renameSync(tmp, path.join(CUSTOM, 'bigtrades.json'));
   // o indicador Big Trades: copia (ou baixa) a versao nova; se voce mexeu nele, salve com outro nome no Indicator editor
   const versao = (t) => +((/\/\/ versao: (\d+)/.exec(t || '') || [])[1] || 0);
-  const destino = path.join(CUSTOM, 'big-trades.js'), modelo = path.join(path.dirname(fileURLToPath(import.meta.url)), 'big-trades.js');
-  let novo = fs.existsSync(modelo) ? fs.readFileSync(modelo, 'utf8') : null;
-  if (!novo) try {
-    const r = await fetch('https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/big-trades.js', { signal: AbortSignal.timeout(20000) });
-    if (r.ok) novo = await r.text();
-  } catch (e) { /* sem internet: fica o que ja tem */ }
-  const atual = fs.existsSync(destino) ? fs.readFileSync(destino, 'utf8') : null;
-  if (novo && novo.includes('export default') && versao(novo) > versao(atual)) fs.writeFileSync(destino, novo);
+  for (const arq of ['big-trades.js', 'hvn-nos.js']) { // indicadores que o win-sync mantem atualizados em custom/
+    const destino = path.join(CUSTOM, arq), modelo = path.join(path.dirname(fileURLToPath(import.meta.url)), arq);
+    let novo = fs.existsSync(modelo) ? fs.readFileSync(modelo, 'utf8') : null;
+    if (!novo) try {
+      const r = await fetch('https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/' + arq, { signal: AbortSignal.timeout(20000) });
+      if (r.ok) novo = await r.text();
+    } catch (e) { /* sem internet: fica o que ja tem */ }
+    const atual = fs.existsSync(destino) ? fs.readFileSync(destino, 'utf8') : null;
+    if (novo && novo.includes('export default') && versao(novo) > versao(atual)) fs.writeFileSync(destino, novo);
+  }
 }
 // ---------- fluxo de ESTRANGEIROS x BANCOS (corretoras da B3), em R$: indice = WIN + IND, dolar = WDO + DOL ----------
 // Posicao: corretora compradora soma, vendedora subtrai. Agressao: quem bateu no preco (regra do tick).

@@ -1,4 +1,4 @@
-// versao: 14
+// versao: 15
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -253,7 +253,7 @@ export default {
     { key: 'juntar', label: 'Juntar ordens do mesmo lado na mesma vela e preco', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'opacidade', label: 'Opacidade (%)', type: 'int', default: 35, min: 5, max: 100 },
     { key: 'texto', label: 'Mostrar contratos na bolha', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
-    { key: 'cores', label: 'Cores', type: 'select', default: 'Ciano e magenta', options: ['Ciano e magenta', 'Verde e roxo'] },
+    { key: 'cores', label: 'Cores', type: 'select', default: 'Ciano e magenta', options: ['Ciano e magenta', 'Verde e roxo', 'Azul e branco (estilo Bookmap)'] },
     { key: 'tamanho', label: 'Tamanho das bolhas (%)', type: 'int', default: 100, min: 30, max: 300 },
     { key: 'presos', label: 'Presos no pavio (bolha com anel)', type: 'select', default: 'Desligado', options: ['Mostrar', 'Desligado'] },
     { key: 'pRegime', label: 'Presos: regime', type: 'select', default: 'Todos', options: ['Todos', 'So long gamma (acima do Flip)', 'So short gamma (abaixo do Flip)'] },
@@ -284,7 +284,7 @@ export default {
     if (String(p.leitura).startsWith('Niveis')) {
       niveisGex(bars, A, p, markers, itens);
       if (p.presos === 'Mostrar') presos(bars, A, p, dmin, itens);
-      return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : 'ciano' } };
+      return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : String(p.cores).startsWith('Azul') ? 'bookmap' : 'ciano' } };
     }
     const grupos = new Map(), semRecompensa = String(p.leitura).startsWith('So');
     // filtro testado (dados da B3, 20 pregoes, stop no topo/fundo, alvo 3R): WIN so depois das 10h e a favor do dia
@@ -363,6 +363,6 @@ export default {
         txt: p.texto === 'Sim' ? fmt(g.q) : '',
       });
     }
-    return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : 'ciano' } };
+    return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : String(p.cores).startsWith('Azul') ? 'bookmap' : 'ciano' } };
   },
 };
