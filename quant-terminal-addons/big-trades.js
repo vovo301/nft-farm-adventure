@@ -1,4 +1,4 @@
-// versao: 16
+// versao: 17
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -38,7 +38,7 @@
 // PADRAO (v11): ABSORCAO NO TOPO/FUNDO - so a ordem grande que NAO moveu o preco, e so no extremo:
 // comprador agredindo no TOPO das ultimas velas e o preco nao sobe; vendedor agredindo no FUNDO e o preco nao cai.
 // Minimo manual: WIN 1.000 contratos, WDO 300 (estudo 24/11 a 01/12 no WIN: ~1 a 20 por dia).
-const ATIVOS_PADRAO = { WIN: 1000, WDO: 300, BIT: 10 };
+const ATIVOS_PADRAO = { WIN: 1000, WDO: 600, BIT: 10 };
 const deAtivo = (p, base, nome) => p[base + nome] ?? p[base + 'WIN']; // parametro do ativo (WIN, WDO ou BIT)
 let DADOS = null;
 let _fpVer = null, _ativos = null;
@@ -230,12 +230,12 @@ export default {
     { key: 'pctWIN', label: 'Automatico WIN: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.998, min: 95, max: 99.9999, step: 0.001 },
     { key: 'pctWDO', label: 'Automatico WDO: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.8, min: 95, max: 99.9999, step: 0.001 },
     { key: 'pctBIT', label: 'Automatico BIT (bitcoin): mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: 99.9, min: 90, max: 99.9999, step: 0.001 },
-    { key: 'porvela', label: 'Bolhas grandes por vela (maximo, as maiores)', type: 'int', default: 1, min: 1, max: 10 },
+    { key: 'porvela', label: 'Bolhas grandes por vela (maximo, as maiores)', type: 'int', default: 2, min: 1, max: 10 },
     { key: 'sessoes', label: 'Automatico: aprender com as ultimas N sessoes', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
     { key: 'minWDO', label: 'Manual: minimo de contratos no WDO', type: 'int', default: ATIVOS_PADRAO.WDO, min: 1 },
     { key: 'minBIT', label: 'Manual: minimo de contratos no BIT (bitcoin)', type: 'int', default: ATIVOS_PADRAO.BIT, min: 1 },
-    { key: 'leitura', label: 'Leitura', type: 'select', default: 'So agressao sem recompensa (preco nao deslocou)', options: ['Automatico: preso no pavio/topo (nao passou do ultimo topo)', 'Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
+    { key: 'leitura', label: 'Leitura', type: 'select', default: 'Bolhas das ordens grandes', options: ['Automatico: preso no pavio/topo (nao passou do ultimo topo)', 'Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
     { key: 'prPctWIN', label: 'Preso automatico WIN: maiores X% das ordens', type: 'float', default: 99.99, min: 95, max: 99.9999, step: 0.001 },
     { key: 'prPctWDO', label: 'Preso automatico WDO: maiores X% das ordens', type: 'float', default: 99.5, min: 90, max: 99.9999, step: 0.01 },
     { key: 'prPctBIT', label: 'Preso automatico BIT: maiores X% das ordens', type: 'float', default: 99.5, min: 90, max: 99.9999, step: 0.01 },
@@ -379,7 +379,7 @@ export default {
     for (const g of escolhidos) {
       itens.push({
         time: bars[g.b].time, p: g.preco, lado: g.lado,
-        r: Math.min(1, 0.2 + 0.8 * Math.sqrt(Math.max(0, g.q / g.c - 1) / 4)),
+        r: Math.min(1, 0.15 + 0.85 * Math.log(Math.max(1, g.q / g.c)) / Math.log(20)), // proporcional: 1x o minimo = pequena, 20x = maxima
         txt: p.texto === 'Sim' ? fmt(g.q) : '',
       });
     }
