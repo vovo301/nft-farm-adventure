@@ -1,4 +1,4 @@
-// versao: 15
+// versao: 16
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -235,7 +235,14 @@ export default {
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
     { key: 'minWDO', label: 'Manual: minimo de contratos no WDO', type: 'int', default: ATIVOS_PADRAO.WDO, min: 1 },
     { key: 'minBIT', label: 'Manual: minimo de contratos no BIT (bitcoin)', type: 'int', default: ATIVOS_PADRAO.BIT, min: 1 },
-    { key: 'leitura', label: 'Leitura', type: 'select', default: 'So agressao sem recompensa (preco nao deslocou)', options: ['Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
+    { key: 'leitura', label: 'Leitura', type: 'select', default: 'So agressao sem recompensa (preco nao deslocou)', options: ['Automatico: preso no pavio/topo (nao passou do ultimo topo)', 'Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
+    { key: 'prPctWIN', label: 'Preso automatico WIN: maiores X% das ordens', type: 'float', default: 99.99, min: 95, max: 99.9999, step: 0.001 },
+    { key: 'prPctWDO', label: 'Preso automatico WDO: maiores X% das ordens', type: 'float', default: 99.5, min: 90, max: 99.9999, step: 0.01 },
+    { key: 'prPctBIT', label: 'Preso automatico BIT: maiores X% das ordens', type: 'float', default: 99.5, min: 90, max: 99.9999, step: 0.01 },
+    { key: 'prPavio', label: 'Preso: ordem ate X ticks da maxima (comprador) / minima (vendedor) da vela', type: 'int', default: 3, min: 0, max: 50 },
+    { key: 'prJanela', label: 'Preso: ultimo topo/fundo = N velas antes', type: 'int', default: 20, min: 3, max: 300 },
+    { key: 'prPerto', label: 'Preso: ordem no maximo X ticks abaixo do ultimo topo (acima do fundo)', type: 'int', default: 2, min: 0, max: 100 },
+    { key: 'prDesloc', label: 'Preso: o preco nao pode passar mais que X ticks do ultimo topo/fundo', type: 'int', default: 6, min: 0, max: 100 },
     { key: 'gRegime', label: 'Niveis GEX: regime', type: 'select', default: 'Todos', options: ['Todos', 'So gamma positivo (dia AMO)', 'So gamma negativo (dia AMP)'] },
     { key: 'gNiveis', label: 'Niveis GEX: quais', type: 'select', default: 'Call Wall, Put Wall, Flip e maior strike', options: ['Call Wall, Put Wall, Flip e maior strike', 'So Call Wall e Put Wall'] },
     { key: 'gLonge', label: 'Niveis GEX: vir de pelo menos N x o range normal de 1 min', type: 'float', default: 3, min: 0.5, max: 20, step: 0.5 },
@@ -286,11 +293,11 @@ export default {
       if (p.presos === 'Mostrar') presos(bars, A, p, dmin, itens);
       return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : String(p.cores).startsWith('Azul') ? 'bookmap' : 'ciano' } };
     }
-    const grupos = new Map(), semRecompensa = String(p.leitura).startsWith('So');
+    const preso = String(p.leitura).startsWith('Automatico'), grupos = new Map(), semRecompensa = String(p.leitura).startsWith('So');
     // filtro testado (dados da B3, 20 pregoes, stop no topo/fundo, alvo 3R): WIN so depois das 10h e a favor do dia
     // (compra com o preco acima da abertura, venda abaixo); WDO so ordens >= 900 perto de um nivel (maxima/minima de
     // ontem, abertura ou VWAP do dia, ate 3 ticks)
-    const ctxOn = String(p.contexto || 'Ligado').startsWith('Ligado') && semRecompensa, ctx = ctxOn ? new Array(n) : null;
+    const ctxOn = String(p.contexto || 'Ligado').startsWith('Ligado') && (semRecompensa || preso), ctx = ctxOn ? new Array(n) : null;
     if (ctxOn) {
       let d0 = null, pv = 0, vv = 0, ab = 0, hi = -Infinity, lo = Infinity, pH = NaN, pL = NaN;
       for (let i = 0; i < n; i++) {
@@ -303,13 +310,13 @@ export default {
     const passaCtx = (b, preco, lado, q) => {
       if (!ctxOn) return true;
       const c = ctx[b], dir = -lado; // a operacao e contra o agressor absorvido
-      if (A.nome === 'WDO') { const t = 3 * A.tick + 1e-9; return q >= 900 && [c.pH, c.pL, c.ab, c.vwap].some((x) => isFinite(x) && Math.abs(preco - x) <= t); }
+      if (A.nome === 'WDO') { const t = 3 * A.tick + 1e-9; return (preso || q >= 900) && [c.pH, c.pL, c.ab, c.vwap].some((x) => isFinite(x) && Math.abs(preco - x) <= t); }
       if (A.nome === 'WIN') return ((bars[b].time - 10800) % 86400) / 60 >= 600 && dir * (bars[b].close - c.ab) > 0;
       return true;
     };
     for (const d of Object.keys(A.dias).sort()) {
       const L = A.dias[d].lista; if (!L.length || L[L.length - 1][0] < t0 || L[0][0] > t1) continue;
-      const c = Math.max(1, auto ? corteAuto(A, d, p, manual) : manual);
+      const c = Math.max(1, preso ? corteAuto(A, d, { ...p, percentil: deAtivo(p, 'prPct', A.nome) }, manual) : auto ? corteAuto(A, d, p, manual) : manual);
       const flip = p.regime === 'Todos' ? null : flipDoDia(A, d);
       for (const [t, preco, q, lado] of L) {
         if (q < c) continue;
@@ -318,7 +325,20 @@ export default {
         if (flip && (p.regime.includes('positivo') ? preco < flip : preco >= flip)) continue;
         const b = barra(bars, t); if (b < 0) continue;
         corte[b] = c;
-        if (semRecompensa) { // o preco nao pode ter andado a favor do agressor
+        if (preso) { // preso no pavio/topo: comprador no topo da vela, perto/acima do ultimo topo, e o preco nao passou dele
+          const K = p.velas; if (b + K >= n) continue;
+          const tk = A.tick + 1e-9, B0 = bars[b];
+          if (lado > 0 ? preco < B0.high - p.prPavio * tk : preco > B0.low + p.prPavio * tk) continue;
+          let ref = lado > 0 ? -Infinity : Infinity;
+          for (let j = Math.max(0, b - p.prJanela); j < b; j++) ref = lado > 0 ? Math.max(ref, bars[j].high) : Math.min(ref, bars[j].low);
+          if (!isFinite(ref)) continue;
+          if (lado > 0 ? preco < ref - p.prPerto * tk : preco > ref + p.prPerto * tk) continue;
+          const lim = lado > 0 ? Math.max(ref, preco) + p.prDesloc * tk : Math.min(ref, preco) - p.prDesloc * tk;
+          let passou = false;
+          for (let j = b + 1; j <= b + K; j++) if (lado > 0 ? bars[j].high > lim : bars[j].low < lim) { passou = true; break; }
+          if (passou || lado * (bars[b + K].close - preco) > 0) continue;
+        } else if (semRecompensa) { // o preco nao pode ter andado a favor do agressor
+
           const K = p.velas; if (b + K >= n) continue;
           if (String(p.extremo || 'So').startsWith('So')) { // comprador no topo / vendedor no fundo LOCAL: N velas antes e as K seguintes
             // (no repique de uma queda o topo fica abaixo das maximas de antes: por isso a janela curta + as velas de depois)
