@@ -1,4 +1,4 @@
-// versao: 6
+// versao: 7
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
 // O problema: em cada correcao da tendencia ele vira contra ela. Aqui:
@@ -136,27 +136,34 @@ export function sinais(bars, p) {
       const st = abs.stop[i], risco = Math.abs(b.close - st);
       if (risco > 0) { op = { lado: abs[i], ent: i, pe: b.close, risco, stop: st, alvo: b.close + abs[i] * p.alvoAbs * risco, tipo: 'abs' }; continue; }
     }
-    if (!virou) continue;
+    let reent = 0;
+    if (!virou && p.reentrada && pos[i] && i > 0) { // reentrada: a favor da linha, o preco recua ate perto dela e a vela volta a favor
+      const d = pos[i], perto = p.reentrada * atr[i], b0 = bars[i];
+      const tocou = d > 0 ? b0.low <= trail[i] + perto : b0.high >= trail[i] - perto;
+      if (tocou && d * (b0.close - b0.open) > 0 && d * (b0.close - bars[i - 1].close) > 0) reent = d;
+    }
+    if (!virou && !reent) continue;
+    const dir = virou || reent;
     if (p.iniMin && (m < p.iniMin || m >= p.fimEntMin)) continue;
     if (p.tendencia === 'Ligado') {
       const sobe = b.close > ema[i] && ema[i] > ema[Math.max(0, i - p.incl)];
       const desce = b.close < ema[i] && ema[i] < ema[Math.max(0, i - p.incl)];
-      if (virou > 0 ? !sobe : !desce) continue;
+      if (dir > 0 ? !sobe : !desce) continue;
     }
-    if (p.vwap && (virou > 0 ? b.close < vwap[i] : b.close > vwap[i])) continue;
+    if (p.vwap && (dir > 0 ? b.close < vwap[i] : b.close > vwap[i])) continue;
     if (p.soComDelta && !Number.isFinite(dl[i])) continue;
     if (p.bt && bars[i].time <= Math.max(p.bt.ate || Infinity, p.bt.ateVivo || 0)) { // Big Trades a favor nas ultimas velas (ordens grandes do lado do sinal maiores que do outro lado)
       let sd = 0; for (let j = Math.max(0, i - p.btJanela); j <= i; j++) sd += p.bt[j];
-      if (virou * sd < 0 || (p.btExigir && virou * sd <= 0)) continue;
+      if (dir * sd < 0 || (p.btExigir && dir * sd <= 0)) continue;
     }
     if (p.confDelta) { // peso do fluxo: agressor forte (delta >= X) a favor nas ultimas velas e pouco volume contra
       let a = 0, contra = 0, tem = false;
-      for (let j = Math.max(0, i - p.confJanela); j <= i; j++) if (Number.isFinite(dl[j])) { tem = true; a = Math.max(a, virou * dl[j]); contra = Math.max(contra, -virou * dl[j]); }
+      for (let j = Math.max(0, i - p.confJanela); j <= i; j++) if (Number.isFinite(dl[j])) { tem = true; a = Math.max(a, dir * dl[j]); contra = Math.max(contra, -dir * dl[j]); }
       if (tem && (!(a >= X) || contra >= X)) continue; // sem delta ainda (B3 atrasada): nao bloqueia
     }
     const risco = Math.abs(b.close - trail[i]);
     if (!(risco > 0)) continue;
-    op = { lado: virou, ent: i, pe: b.close, risco, alvo: p.alvo > 0 ? b.close + virou * p.alvo * risco : NaN };
+    op = { lado: dir, ent: i, pe: b.close, risco, alvo: p.alvo > 0 ? b.close + dir * p.alvo * risco : NaN };
   }
   return { trail, pos, ema, ops, vwap, semDesl };
 }
@@ -170,6 +177,7 @@ export default {
     { key: 'tendencia', label: 'Filtro de tendencia (so entra a favor da media longa)', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado (original: vira a mao em todo sinal)'] },
     { key: 'media', label: 'Media longa (EMA)', type: 'int', default: 200, min: 20, max: 1000 },
     { key: 'incl', label: 'Media subindo/caindo nas ultimas N velas', type: 'int', default: 20, min: 1, max: 200 },
+    { key: 'reentrada', label: 'Reentrada: a favor da linha, no recuo ate X ATR dela (0 = so na virada)', type: 'float', default: 0.5, min: 0, max: 3, step: 0.1 },
     { key: 'vwap', label: 'Filtro VWAP: compra so acima, venda so abaixo', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
     { key: 'conf', label: 'Peso do fluxo: so entra com agressor forte a favor (delta) e pouco contra', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
     { key: 'confJanela', label: 'Peso do fluxo: olhar as ultimas N velas', type: 'int', default: 3, min: 0, max: 20 },
