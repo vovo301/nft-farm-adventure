@@ -1,4 +1,4 @@
-// versao: 8
+// versao: 9
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
 // O problema: em cada correcao da tendencia ele vira contra ela. Aqui:
@@ -156,7 +156,10 @@ export function sinais(bars, p) {
     }
     if (abs[i] && p.absorcao) { // entrada de absorcao: stop alem do extremo da agressao, alvo em R
       if (p.iniMin && (m < p.iniMin || m >= p.fimEntMin)) continue;
-      if (p.vwap && (abs[i] > 0 ? b.close < vwap[i] : b.close > vwap[i]) && p.absVwap) continue;
+      const incV = p.vwapIncl ? Math.sign(vwap[i] - vwap[Math.max(0, i - p.vwapIncl)]) : 0;
+      const aFavor = p.vwapIncl ? abs[i] === incV : (abs[i] > 0 ? b.close >= vwap[i] : b.close <= vwap[i]);
+      const longe = Math.abs(b.close - vwap[i]) >= (p.rejDist || Infinity) * atr[i] && (abs[i] > 0 ? b.close < vwap[i] : b.close > vwap[i]);
+      if (p.absVwap && !aFavor && !longe) continue; // contra a VWAP so como rejeicao longe dela
       const st = abs.stop[i], risco = Math.abs(b.close - st);
       if (risco > 0) { op = { lado: abs[i], ent: i, pe: b.close, risco, stop: st, alvo: b.close + abs[i] * p.alvoAbs * risco, tipo: 'abs' }; continue; }
     }
@@ -175,6 +178,7 @@ export function sinais(bars, p) {
       if (dir > 0 ? !sobe : !desce) continue;
     }
     if (p.vwap && (dir > 0 ? b.close < vwap[i] : b.close > vwap[i])) continue;
+    if (p.vwapIncl && dir !== Math.sign(vwap[i] - vwap[Math.max(0, i - p.vwapIncl)])) continue; // VWAP subindo: so compra; caindo: so venda
     if (p.soComDelta && !Number.isFinite(dl[i])) continue;
     if (p.bt && bars[i].time <= Math.max(p.bt.ate || Infinity, p.bt.ateVivo || 0)) { // Big Trades a favor nas ultimas velas (ordens grandes do lado do sinal maiores que do outro lado)
       let sd = 0; for (let j = Math.max(0, i - p.btJanela); j <= i; j++) sd += p.bt[j];
@@ -203,6 +207,9 @@ export default {
     { key: 'incl', label: 'Media subindo/caindo nas ultimas N velas', type: 'int', default: 20, min: 1, max: 200 },
     { key: 'reentrada', label: 'Reentrada: a favor da linha, no recuo ate X ATR dela (0 = so na virada)', type: 'float', default: 0.5, min: 0, max: 3, step: 0.1 },
     { key: 'vwap', label: 'Filtro VWAP: compra so acima, venda so abaixo', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
+    { key: 'vwapDir', label: 'Direcao pela VWAP: subindo so compra, caindo so venda', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
+    { key: 'vwapMin', label: 'Direcao pela VWAP: inclinacao nos ultimos N minutos', type: 'int', default: 30, min: 5, max: 240 },
+    { key: 'rejeicao', label: 'Rejeicao longe da VWAP: absorcao contra a VWAP so a X ATR dela (0 = desligado)', type: 'float', default: 0, min: 0, max: 10, step: 0.5 },
     { key: 'conf', label: 'Peso do fluxo: so entra com agressor forte a favor (delta) e pouco contra', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
     { key: 'confJanela', label: 'Peso do fluxo: olhar as ultimas N velas', type: 'int', default: 3, min: 0, max: 20 },
     { key: 'absorcao', label: 'Sinal de absorcao (agressao forte sem recompensa e o outro lado responde)', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
@@ -242,6 +249,8 @@ export default {
     q.delta = delta; q.tick = TICK[A]; q.deltaMin = A === 'WDO' ? p.deltaWDO : p.deltaWIN;
     q.vwap = p.vwap === 'Ligado'; q.absVwap = q.vwap; q.absorcao = p.absorcao === 'Ligado' && temDelta; q.confDelta = p.conf === 'Ligado' && temDelta;
     if (p.big === 'Ligado' && BT && A !== 'BIT') { const sb = bigPorVela(bars, A, BT, A === 'WDO' ? p.btWDO : p.btWIN); grandesAoVivo(bars, A, sb, A === 'WDO' ? p.vivoWDO : p.vivoWIN); if (sb.some((x) => x)) { q.bt = sb; q.btExigir = true; } }
+    const tfMin = n > 1 ? Math.max(1, Math.round((bars[n - 1].time - bars[n - 2].time) / 60)) : 1;
+    q.vwapIncl = p.vwapDir === 'Ligado' ? Math.max(1, Math.round(p.vwapMin / tfMin)) : 0; q.rejDist = p.rejeicao > 0 ? p.rejeicao : 0;
     q.exaustao = p.exaustao === 'Ligado' && temDelta; q.gammaNeg = true;
     { const G = BT && (BT.ativos || BT)[A] && (BT.ativos || BT)[A].gexHist, d = diaDe(bars[n - 1].time); let k0 = ''; // flip do gamma (ultimo dia antes de hoje)
       for (const k of Object.keys(G || {})) if (k < d && k > k0 && G[k].flip) k0 = k; q.flip = k0 ? G[k0].flip : null; }
