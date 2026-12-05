@@ -1009,7 +1009,7 @@ const dias = [];
 // pega a versao mais nova entre a pasta scripts e o GitHub; se voce mexeu num deles, salve com outro nome no Indicator editor
 await (async () => {
   const versao = (t) => +((/\/\/ versao: (\d+)/.exec(t || '') || [])[1] || 0);
-  for (const arq of ['big-trades.js', 'hvn-nos.js', 'ut-bot.js', 'perfil-diario.js']) {
+  for (const arq of ['big-trades.js', 'hvn-nos.js', 'ut-bot.js', 'ut-bot-1m.js', 'perfil-diario.js']) {
     try {
       const destino = path.join(CUSTOM, arq), modelo = path.join(path.dirname(fileURLToPath(import.meta.url)), arq);
       const cand = [fs.existsSync(modelo) ? fs.readFileSync(modelo, 'utf8') : null];

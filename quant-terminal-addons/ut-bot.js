@@ -1,4 +1,4 @@
-// versao: 9
+// versao: 10
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
 // O problema: em cada correcao da tendencia ele vira contra ela. Aqui:
@@ -197,7 +197,7 @@ export function sinais(bars, p) {
 }
 
 export default {
-  name: 'UT Bot filtrado (tendencia + horario)',
+  name: 'UT Bot 5min (v7: VWAP, delta, absorcao, Big Trades)',
   overlay: true,
   inputs: [
     { key: 'chave', label: 'Sensibilidade (Key Value: maior = menos sinais)', type: 'float', default: 2, min: 0.5, max: 10, step: 0.5 },
@@ -207,7 +207,7 @@ export default {
     { key: 'incl', label: 'Media subindo/caindo nas ultimas N velas', type: 'int', default: 20, min: 1, max: 200 },
     { key: 'reentrada', label: 'Reentrada: a favor da linha, no recuo ate X ATR dela (0 = so na virada)', type: 'float', default: 0.5, min: 0, max: 3, step: 0.1 },
     { key: 'vwap', label: 'Filtro VWAP: compra so acima, venda so abaixo', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
-    { key: 'vwapDir', label: 'Direcao pela VWAP: subindo so compra, caindo so venda', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
+    { key: 'vwapDir', label: 'Direcao pela VWAP: subindo so compra, caindo so venda', type: 'select', default: 'Desligado', options: ['Ligado', 'Desligado'] },
     { key: 'vwapMin', label: 'Direcao pela VWAP: inclinacao nos ultimos N minutos', type: 'int', default: 30, min: 5, max: 240 },
     { key: 'rejeicao', label: 'Rejeicao longe da VWAP: absorcao contra a VWAP so a X ATR dela (0 = desligado)', type: 'float', default: 0, min: 0, max: 10, step: 0.5 },
     { key: 'conf', label: 'Peso do fluxo: so entra com agressor forte a favor (delta) e pouco contra', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },

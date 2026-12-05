@@ -140,7 +140,7 @@ function rodarScript(titulo, script, args) {
 
 // Baixa a versao mais recente dos scripts extras (do repositorio no GitHub) e reinstala os desenhos
 const EXTRAS_URL = 'https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/';
-const EXTRAS = ['qt-desenhos.mjs', 'gex-sync.mjs', 'win-sync.mjs', 'mt5-sync.mjs', 'profit-ponte.ps1', 'instalar-desenhos.mjs', 'criar-app.mjs', 'bubbles-volume.js', 'big-trades.js', 'hvn-nos.js', 'ut-bot.js', 'perfil-diario.js', 'QT_Fluxo.mq5'];
+const EXTRAS = ['qt-desenhos.mjs', 'gex-sync.mjs', 'win-sync.mjs', 'mt5-sync.mjs', 'profit-ponte.ps1', 'instalar-desenhos.mjs', 'criar-app.mjs', 'bubbles-volume.js', 'big-trades.js', 'hvn-nos.js', 'ut-bot.js', 'ut-bot-1m.js', 'perfil-diario.js', 'QT_Fluxo.mq5'];
 async function atualizarExtras(silencioso = false) {
   if (rodando) return silencioso ? null : dialog.showMessageBox(janela, { type: 'info', message: 'Ja tem uma atualizacao rodando. Espere ela terminar.' });
   rodando = true;
