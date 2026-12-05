@@ -735,7 +735,7 @@ namespace xui
 
             // Spectrum (+3 dB/oct tilt around 1 kHz so a mix reads roughly flat).
             const double sr = processor.getCurrentSampleRate();
-            // Power average per pixel column, then ~1/6-octave smoothing across columns: a rounded line, no spikes.
+            // Power average per pixel column, then light ~1/24-octave smoothing: harmonic peaks stay, their tips are rounded.
             const int cols = juce::jmax (2, (int) (plot.getWidth() / 2.0f));
             const float colW = plot.getWidth() / (float) (cols - 1);
             std::vector<float> dbs ((size_t) cols);
@@ -766,8 +766,8 @@ namespace xui
                 dbs[(size_t) i] = 10.0f * std::log10 (power + 1.0e-14f)
                                 + 3.0f * std::log2 (juce::jmax (20.0f, freqForX (x)) / 1000.0f);   // +3 dB/oct tilt around 1 kHz
             }
-            const int radius = juce::jmax (1, juce::roundToInt (plot.getWidth() / 60.0f / colW));   // ~1/6 octave
-            for (int pass = 0; pass < 3; ++pass)
+            const int radius = juce::jmax (1, juce::roundToInt (plot.getWidth() / 240.0f / colW));   // ~1/24 octave
+            for (int pass = 0; pass < 2; ++pass)
             {
                 const auto src = dbs;
                 for (int i = 0; i < cols; ++i)
