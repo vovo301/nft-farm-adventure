@@ -1,4 +1,4 @@
-// versao: 1
+// versao: 2
 // Perfil de volume diario: um perfil para cada dia, preso no inicio do dia.
 // Area de valor (VAL ate VAH, com o POC) em azul claro; acima e abaixo dela em branco.
 // Fonte: negocios da B3 por preco (custom/fp, o mesmo do footprint). Depois do ultimo minuto da B3, completa com as velas
@@ -15,6 +15,8 @@ export default {
     { key: 'diasPerfil', label: 'Quantos dias', type: 'int', default: 5, min: 1, max: 30 },
     { key: 'agrupar', label: 'Agrupar precos (ticks por linha)', type: 'int', default: 3, min: 1, max: 40 },
     { key: 'largura', label: 'Largura (% do dia)', type: 'int', default: 30, min: 5, max: 100 },
+    { key: 'forma', label: 'Tipo', type: 'select', default: 'Montanha', options: ['Montanha', 'Barras'] },
+    { key: 'opac', label: 'Opacidade (%)', type: 'int', default: 30, min: 5, max: 100 },
     { key: 'area', label: 'Area de valor (% do volume)', type: 'int', default: 70, min: 50, max: 95 },
   ],
   outputs: [{ key: 'pv', label: 'Perfil', kind: 'line', color: '#00000000' }],
@@ -50,7 +52,7 @@ export default {
           const a = lo > 0 ? tot(ys[lo - 1]) : -1, b = hi < ys.length - 1 ? tot(ys[hi + 1]) : -1;
           if (a >= b) acc += tot(ys[--lo]); else acc += tot(ys[++hi]);
         }
-        perfis.push({ de, ate, passo, estilo: 'area', largura: p.largura, estender: false, rotulos: true,
+        perfis.push({ de, ate, passo, estilo: 'area', forma: p.forma === 'Barras' ? 'barras' : 'montanha', opacidade: p.opac / 100, largura: p.largura, estender: false, rotulos: true,
           linhas: ys.map((y) => ({ p: y, c: c.get(y) || 0, v: v.get(y) || 0 })), poc: ys[iP], vah: ys[hi], val: ys[lo] });
       }
       if (perfis.length) res.perfisVolume = perfis;
