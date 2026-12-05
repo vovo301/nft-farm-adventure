@@ -79,18 +79,36 @@ void EnvelopeGraph::paint (juce::Graphics& g)
     const float floorDb = -rangeDb;
     const float riseTau = riseMs * 0.3f, fallTau = sx::EnvelopeShaperBand::fallTimeMs (length) * 0.5f;
     const float tl = onsetMs + juce::jmax (riseMs + 2.0f, length);
-    juce::Path curve;
+    // Sample the envelope, then round every corner with two passes of a moving average (no pointy tips).
+    constexpr float dt = 0.25f;
+    const int count = (int) (windowMs / dt) + 1;
+    std::vector<float> lv ((size_t) count);
     float stage = floorDb, level = floorDb;
-    const float dt = 0.25f;
-    for (float t = 0.0f; t <= windowMs; t += dt)
+    for (int k = 0; k < count; ++k)
     {
-        float target = t < onsetMs ? floorDb : t < tl ? attack : release;
-        const float tau = t < tl ? riseTau : fallTau;
-        const float c = std::exp (-dt / tau);
-        stage = c * stage + (1.0f - c) * target;
-        level = c * level + (1.0f - c) * stage;
-        const juce::Point<float> pt (xForMs (t), yForDb (level));
-        if (t == 0.0f) curve.startNewSubPath (pt); else curve.lineTo (pt);
+        const float t = (float) k * dt;
+        const float target = t < onsetMs ? floorDb : t < tl ? attack : release;
+        const float cf = std::exp (-dt / (t < tl ? riseTau : fallTau));
+        stage = cf * stage + (1.0f - cf) * target;
+        level = cf * level + (1.0f - cf) * stage;
+        lv[(size_t) k] = level;
+    }
+    const int radius = juce::jmax (2, (int) (juce::jlimit (3.0f, 12.0f, length * 0.25f) / dt));
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        std::vector<float> src (lv);
+        for (int k = 0; k < count; ++k)
+        {
+            float sum = 0.0f; int num = 0;
+            for (int j = juce::jmax (0, k - radius); j <= juce::jmin (count - 1, k + radius); ++j) { sum += src[(size_t) j]; ++num; }
+            lv[(size_t) k] = sum / (float) num;
+        }
+    }
+    juce::Path curve;
+    for (int k = 0; k < count; ++k)
+    {
+        const juce::Point<float> pt (xForMs ((float) k * dt), yForDb (lv[(size_t) k]));
+        if (k == 0) curve.startNewSubPath (pt); else curve.lineTo (pt);
     }
     const auto c = bypassed ? colours::muted : colours::band (band);
     juce::Path fill (curve);
