@@ -1,4 +1,4 @@
-// versao: 7
+// versao: 8
 // HVN - nos de volume (estilo mapa de liquidez). Le o volume por preco de cada minuto (o mesmo do footprint,
 // custom/fp/<ATIVO>-<dia>.json, dados da B3) e marca os precos onde o volume acumulado do dia ficou bem acima do
 // normal. Cada no vira uma linha (amarelo -> laranja -> vermelho = mais forte) que segue para a direita ate ser
@@ -113,8 +113,9 @@ export default {
     linhas.push(...vivos);
     const inicioDia = {}; for (const b of bars) { const d = diaDe(b.time); if (!(d in inicioDia)) inicioDia[d] = b.time; }
     const ultimo = bars[n - 1].time; // o no sai do perfil (inicio do dia em que nasceu) e vai ate o preco, sem passar da ultima vela
-    const res = { ...vazio, nos: { linhas: linhas.map((x) => ({ de: inicioDia[diaDe(x.de)] ?? x.de, ate: x.ate || ultimo, p: x.p, f: x.f, abs: x.abs, meia, opac: p.opac / 100,
-      txt: fmt(x.q) + (x.abs ? ' absorcao' : ''), cons: fmt(Math.min(x.cons, x.q)) })), zonas: zonas.map((z) => ({ ...z, ate: z.ate || ultimo })) } };
+    // so o saldo: volume do no menos o que ja foi consumido; no zerado sai do grafico
+    const res = { ...vazio, nos: { linhas: linhas.filter((x) => !x.ate && x.q - x.cons > 0).map((x) => ({ de: inicioDia[diaDe(x.de)] ?? x.de, ate: ultimo, p: x.p, f: x.f, abs: x.abs, meia, opac: p.opac / 100,
+      txt: fmt(x.q - x.cons) + (x.abs ? ' absorcao' : '') })), zonas: zonas.map((z) => ({ ...z, ate: z.ate || ultimo })) } };
     if (p.perfil === 'Sim') { // um perfil por dia, preso no inicio do dia (negocios da B3; depois do ultimo minuto da B3, as velas do grafico)
       const diasP = [...new Set(bars.map((b) => diaDe(b.time)))].sort().slice(-p.diasPerfil), perfis = [];
       for (const d of diasP) {
