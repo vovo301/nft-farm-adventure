@@ -1,4 +1,4 @@
-// versao: 1
+// versao: 2
 // HVN - nos de volume (estilo mapa de liquidez). Le o volume por preco de cada minuto (o mesmo do footprint,
 // custom/fp/<ATIVO>-<dia>.json, dados da B3) e marca os precos onde o volume acumulado do dia ficou bem acima do
 // normal. Cada no vira uma linha (amarelo -> laranja -> vermelho = mais forte) que segue para a direita ate ser
@@ -22,6 +22,8 @@ export default {
     { key: 'consumo', label: 'Consumido: fechar X ticks alem do no', type: 'int', default: 6, min: 1, max: 100 },
     { key: 'presos', label: 'Marcar vendedores/compradores presos', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'dominio', label: 'Presos: lado agressor com pelo menos X% do volume do no', type: 'int', default: 55, min: 50, max: 90 },
+    { key: 'perfil', label: 'Perfil de volume do dia colado na escala de preco', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
+    { key: 'largura', label: 'Perfil: largura (% do grafico)', type: 'int', default: 15, min: 5, max: 50 },
     { key: 'maxNos', label: 'No maximo N nos por dia (os mais fortes)', type: 'int', default: 12, min: 1, max: 60 },
   ],
   outputs: [{ key: 'hvn', label: 'HVN', kind: 'line', color: '#00000000' }],
@@ -35,7 +37,7 @@ export default {
     for (const d of dias) { const x = F && F.ativos && F.ativos[A] && F.ativos[A][d]; if (x && x.hp) dados[d] = x; else ped.add(A + '|' + d); }
     // indice das velas do grafico por tempo (para conferir o consumo com o preco do proprio grafico)
     const linhas = [], zonas = [];
-    let vivos = []; // nos ainda nao consumidos: { p, de, f, lado, ab, viu }
+    let vivos = [], hoje = null; const fmt = (q) => q >= 1000 ? (q / 1000).toFixed(q >= 10000 ? 0 : 1) + 'k' : String(Math.round(q)); // nos ainda nao consumidos: { p, de, f, lado, ab, viu }
     for (const d of dias) {
       const D = dados[d];
       if (D) {
@@ -56,13 +58,14 @@ export default {
             nasc.set(y, D.t[m]); faixa.set(y, { hi, lo });
           }
         }
+        if (d === dias[dias.length - 1]) hoje = { compra, venda, ultT: D.t[D.t.length - 1] };
         const maxV = Math.max(1, ...[...nasc.keys()].map((y) => vol.get(y)));
         const novos = [...nasc.keys()].sort((a, b) => vol.get(b) - vol.get(a)).slice(0, p.maxNos);
         for (const y of novos) {
           const v = vol.get(y), c = compra.get(y), s = venda.get(y), fx = faixa.get(y);
           const lado = s / v * 100 >= p.dominio ? -1 : c / v * 100 >= p.dominio ? 1 : 0; // -1 venda dominou, +1 compra dominou
           const absorcao = fx && fx.hi - fx.lo <= passo * 2; // muito volume e o preco parado
-          vivos.push({ p: y + passo / 2, de: nasc.get(y), f: v / maxV, lado, abs: absorcao, viu: 0 });
+          vivos.push({ p: y + passo / 2, de: nasc.get(y), f: v / maxV, lado, abs: absorcao, viu: 0, q: v });
         }
       }
       // consumo pelas velas do grafico desse dia
@@ -90,6 +93,30 @@ export default {
       vivos = vivos.filter((no) => !no.ate);
     }
     linhas.push(...vivos);
-    return { ...vazio, nos: { linhas: linhas.map((x) => ({ de: x.de, ate: x.ate || null, p: x.p, f: x.f, abs: x.abs })), zonas } };
+    const res = { ...vazio, nos: { linhas: linhas.map((x) => ({ de: x.de, ate: x.ate || null, p: x.p, f: x.f, abs: x.abs, txt: fmt(x.q) + (x.abs ? ' absorcao' : '') })), zonas } };
+    if (p.perfil === 'Sim') { // perfil do dia: negocios da B3 + velas do grafico depois do ultimo minuto da B3 (tempo real)
+      const dUlt = diaDe(bars[n - 1].time), c = new Map(hoje && dias[dias.length - 1] === dUlt ? hoje.compra : []), v = new Map(hoje && dias[dias.length - 1] === dUlt ? hoje.venda : []);
+      const desde = hoje && dias[dias.length - 1] === dUlt ? hoje.ultT + 60 : 0;
+      for (let i = n - 1; i >= 0 && diaDe(bars[i].time) === dUlt; i--) {
+        const b = bars[i]; if (b.time < desde) break;
+        const vol = b.volume || b.vol || 0; if (!vol) continue;
+        const lo = Math.floor(b.low / passo) * passo, hi = Math.floor(b.high / passo) * passo, k = Math.round((hi - lo) / passo) + 1, parte = vol / k;
+        const mapa = b.close >= b.open ? c : v; // sem agressao por preco nas velas: o lado vem da cor da vela
+        for (let y = lo; y <= hi + 1e-9; y += passo) mapa.set(y, (mapa.get(y) || 0) + parte);
+      }
+      const ys = [...new Set([...c.keys(), ...v.keys()])];
+      if (ys.length) {
+        const tot = (y) => (c.get(y) || 0) + (v.get(y) || 0), poc = ys.reduce((a, b) => (tot(b) > tot(a) ? b : a));
+        const vs = ys.map(tot).sort((a, b) => a - b), med = vs[Math.floor(vs.length / 2)] || 1;
+        res.levelProfile = { width: p.largura, labels: true, thickness: 0.9, rows: ys.map((y) => {
+          const hvn = tot(y) >= p.forca * med, ePoc = y === poc;
+          return { price: y + passo / 2, value: c.get(y) || 0, value2: v.get(y) || 0,
+            color: ePoc ? 'rgba(255,179,0,0.85)' : hvn ? 'rgba(77,208,225,0.75)' : 'rgba(77,208,225,0.35)',
+            color2: ePoc ? 'rgba(255,143,0,0.85)' : hvn ? 'rgba(236,64,122,0.75)' : 'rgba(236,64,122,0.35)',
+            label: ePoc ? 'POC ' + fmt(tot(y)) : hvn ? fmt(tot(y)) : '' };
+        }) };
+      }
+    }
+    return res;
   },
 };

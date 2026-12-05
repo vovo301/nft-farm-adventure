@@ -1154,7 +1154,7 @@ if (fs.existsSync(CUSTOM)) {
   fs.writeFileSync(tmp, JSON.stringify(bt)); fs.renameSync(tmp, path.join(CUSTOM, 'bigtrades.json'));
   // o indicador Big Trades: copia (ou baixa) a versao nova; se voce mexeu nele, salve com outro nome no Indicator editor
   const versao = (t) => +((/\/\/ versao: (\d+)/.exec(t || '') || [])[1] || 0);
-  for (const arq of ['big-trades.js', 'hvn-nos.js']) { // indicadores que o win-sync mantem atualizados em custom/
+  for (const arq of ['big-trades.js', 'hvn-nos.js', 'ut-bot.js']) { // indicadores que o win-sync mantem atualizados em custom/
     const destino = path.join(CUSTOM, arq), modelo = path.join(path.dirname(fileURLToPath(import.meta.url)), arq);
     let novo = fs.existsSync(modelo) ? fs.readFileSync(modelo, 'utf8') : null;
     if (!novo) try {
