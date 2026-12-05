@@ -1,4 +1,4 @@
-// versao: 1
+// versao: 2
 // Mesmo UT Bot, com a direcao pela inclinacao da VWAP ligada: feito para o grafico de 1 minuto.
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
@@ -68,6 +68,13 @@ export function grandesAoVivo(bars, A, saldo, min) {
     usou = true; saldo.ateVivo = Math.max(saldo.ateVivo || 0, t);
   }
   return usou;
+}
+// stop em pontos dentro da faixa [stopMin, stopMax]: fixo, ou pela estrutura (pula se maior, alarga se menor)
+function ajustarRisco(p, risco) {
+  if (p.stopFixo) return p.stopFixo;
+  if (p.stopMax && risco > p.stopMax) return p.riscoModo === 'limitar' ? p.stopMax : NaN;
+  if (p.stopMin && risco < p.stopMin) return p.stopMin;
+  return risco;
 }
 const minutoBR = (t) => (((t - 10800) % 86400) + 86400) % 86400 / 60;
 
@@ -144,14 +151,14 @@ export function sinais(bars, p) {
       if (novoDia) { fim(i - 1, bars[i - 1].close, 'dia'); }
       else if (op.stop != null && (op.lado > 0 ? b.low <= op.stop : b.high >= op.stop)) fim(i, op.stop, 'stop');
       else if (op.alvo === op.alvo && (op.lado > 0 ? b.high >= op.alvo : b.low <= op.alvo)) fim(i, op.alvo, 'alvo');
-      else if (virou === -op.lado && !op.tipo) fim(i, b.close, 'linha');
+      else if (virou === -op.lado && !op.tipo && !p.soAlvoStop) fim(i, b.close, 'linha');
       else if (p.fimMin && m >= p.fimMin) fim(i, b.close, 'dia');
     }
     if (op) continue;
     const m = minutoBR(b.time);
     if (exa[i] && !(p.gammaNeg && p.flip && !(bars[i].close < p.flip))) { // exaustao (com gamma negativo, quando o flip e conhecido)
       if (!p.iniMin || (m >= p.iniMin && m < p.fimEntMin)) {
-        const st = exa.stop[i], risco = Math.abs(b.close - st);
+        let st = exa.stop[i]; let risco = Math.abs(b.close - st); { const r0 = risco; risco = ajustarRisco(p, risco); if (!(risco > 0)) continue; if (risco !== r0) st = b.close + (st > b.close ? 1 : -1) * risco; }
         if (risco > 0) { op = { lado: exa[i], ent: i, pe: b.close, risco, stop: st, alvo: b.close + exa[i] * p.alvoAbs * risco, tipo: 'exa' }; continue; }
       }
     }
@@ -161,7 +168,7 @@ export function sinais(bars, p) {
       const aFavor = p.vwapIncl ? abs[i] === incV : (abs[i] > 0 ? b.close >= vwap[i] : b.close <= vwap[i]);
       const longe = Math.abs(b.close - vwap[i]) >= (p.rejDist || Infinity) * atr[i] && (abs[i] > 0 ? b.close < vwap[i] : b.close > vwap[i]);
       if (p.absVwap && !aFavor && !longe) continue; // contra a VWAP so como rejeicao longe dela
-      const st = abs.stop[i], risco = Math.abs(b.close - st);
+      let st = abs.stop[i]; let risco = Math.abs(b.close - st); { const r0 = risco; risco = ajustarRisco(p, risco); if (!(risco > 0)) continue; if (risco !== r0) st = b.close + (st > b.close ? 1 : -1) * risco; }
       if (risco > 0) { op = { lado: abs[i], ent: i, pe: b.close, risco, stop: st, alvo: b.close + abs[i] * p.alvoAbs * risco, tipo: 'abs' }; continue; }
     }
     let reent = 0;
@@ -190,9 +197,10 @@ export function sinais(bars, p) {
       for (let j = Math.max(0, i - p.confJanela); j <= i; j++) if (Number.isFinite(dl[j])) { tem = true; a = Math.max(a, dir * dl[j]); contra = Math.max(contra, -dir * dl[j]); }
       if (tem && (!(a >= X) || contra >= X)) continue; // sem delta ainda (B3 atrasada): nao bloqueia
     }
-    const risco = Math.abs(b.close - trail[i]);
+    let risco = Math.abs(b.close - trail[i]);
     if (!(risco > 0)) continue;
-    op = { lado: dir, ent: i, pe: b.close, risco, alvo: p.alvo > 0 ? b.close + dir * p.alvo * risco : NaN };
+    risco = ajustarRisco(p, risco); if (!(risco > 0)) continue;
+    op = { lado: dir, ent: i, pe: b.close, risco, stop: p.stopFixo || p.stopMax || p.stopMin ? b.close - dir * risco : null, alvo: p.alvo > 0 ? b.close + dir * p.alvo * risco : NaN };
   }
   return { trail, pos, ema, ops, vwap, semDesl };
 }
@@ -230,7 +238,14 @@ export default {
     { key: 'exJanela', label: 'Exaustao: nova maxima/minima de N velas', type: 'int', default: 10, min: 2, max: 60 },
     { key: 'exVelas', label: 'Exaustao: voltar em ate N velas', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'exVol', label: 'Exaustao: volume caiu para ate X vezes o da agressao', type: 'float', default: 0.5, min: 0.1, max: 1.5, step: 0.1 },
-    { key: 'alvo', label: 'Alvo em R (0 = sai so na linha)', type: 'float', default: 0, min: 0, max: 10, step: 0.5 },
+    { key: 'saida', label: 'Saida: so no alvo ou no stop (3 para 1 real) ou tambem na virada da linha', type: 'select', default: 'So alvo ou stop', options: ['So alvo ou stop', 'Tambem na virada da linha'] },
+    { key: 'stopModo', label: 'Stop', type: 'select', default: 'Fixo', options: ['Fixo', 'Pela estrutura (pula se passar do maximo)', 'Pela estrutura (corta no maximo)', 'Livre (linha do UT)'] },
+    { key: 'stopFixoWIN', label: 'Stop fixo WIN (pontos; 250 = R$ 50 por contrato)', type: 'float', default: 250, min: 5, max: 3000, step: 5 },
+    { key: 'stopMinWIN', label: 'Stop pela estrutura WIN: minimo (pontos)', type: 'float', default: 200, min: 0, max: 3000, step: 5 },
+    { key: 'stopMaxWIN', label: 'Stop pela estrutura WIN: maximo (pontos)', type: 'float', default: 250, min: 5, max: 3000, step: 5 },
+    { key: 'stopFixoWDO', label: 'Stop fixo WDO (pontos; 0 = pela estrutura sem limite)', type: 'float', default: 0, min: 0, max: 100, step: 0.5 },
+    { key: 'stopMaxWDO', label: 'Stop pela estrutura WDO: maximo (pontos; 0 = sem limite)', type: 'float', default: 0, min: 0, max: 100, step: 0.5 },
+    { key: 'alvo', label: 'Alvo em R (0 = sai so na linha)', type: 'float', default: 3, min: 0, max: 10, step: 0.5 },
     { key: 'horario', label: 'Horario de entradas (WIN/WDO)', type: 'select', default: '09:15 as 17:00', options: ['09:15 as 17:00', 'Qualquer horario'] },
     { key: 'sinal', label: 'Sinais: grandes (seta e etiqueta) ou pequenos (marcador padrao)', type: 'select', default: 'Grandes', options: ['Grandes', 'Pequenos'] },
     { key: 'afastar', label: 'Sinais: distancia da vela (pixels)', type: 'int', default: 14, min: 2, max: 80 },
@@ -252,7 +267,11 @@ export default {
     if (p.big === 'Ligado' && BT && A !== 'BIT') { const sb = bigPorVela(bars, A, BT, A === 'WDO' ? p.btWDO : p.btWIN); grandesAoVivo(bars, A, sb, A === 'WDO' ? p.vivoWDO : p.vivoWIN); if (sb.some((x) => x)) { q.bt = sb; q.btExigir = true; } }
     const tfMin = n > 1 ? Math.max(1, Math.round((bars[n - 1].time - bars[n - 2].time) / 60)) : 1;
     q.vwapIncl = p.vwapDir === 'Ligado' ? Math.max(1, Math.round(p.vwapMin / tfMin)) : 0; q.rejDist = p.rejeicao > 0 ? p.rejeicao : 0;
-    q.exaustao = p.exaustao === 'Ligado' && temDelta; q.gammaNeg = true;
+    q.exaustao = p.exaustao === 'Ligado' && temDelta;
+    q.alvoAbs = p.alvo > 0 ? p.alvo : p.alvoAbs; q.soAlvoStop = p.saida === 'So alvo ou stop' && p.alvo > 0;
+    q.stopFixo = 0; q.stopMin = 0; q.stopMax = 0; q.riscoModo = String(p.stopModo).includes('corta') ? 'limitar' : 'pular';
+    if (A === 'WIN') { if (p.stopModo === 'Fixo') q.stopFixo = p.stopFixoWIN; else if (String(p.stopModo).startsWith('Pela')) { q.stopMin = p.stopMinWIN; q.stopMax = p.stopMaxWIN; } }
+    else if (A === 'WDO') { if (p.stopModo === 'Fixo' && p.stopFixoWDO > 0) q.stopFixo = p.stopFixoWDO; else if (String(p.stopModo).startsWith('Pela') && p.stopMaxWDO > 0) q.stopMax = p.stopMaxWDO; } q.gammaNeg = true;
     { const G = BT && (BT.ativos || BT)[A] && (BT.ativos || BT)[A].gexHist, d = diaDe(bars[n - 1].time); let k0 = ''; // flip do gamma (ultimo dia antes de hoje)
       for (const k of Object.keys(G || {})) if (k < d && k > k0 && G[k].flip) k0 = k; q.flip = k0 ? G[k0].flip : null; }
     const { trail, pos, ema, ops, semDesl } = sinais(bars, q);

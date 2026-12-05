@@ -27,6 +27,17 @@ const IMPORTS = path.join(DADOS, 'imports');
 // o programa do Windows usa isso para atualizar sozinho durante o pregao, sem recarregar a tela
 const RAPIDO = process.argv.includes('--rapido');
 // ponte ao vivo ligada (profit-ponte / mt5-sync gravam data/vivo-ativo.json a cada 2 s)?
+// No Windows, trocar um arquivo que o terminal esta lendo naquele instante da erro (EPERM/EBUSY): tenta de novo
+// algumas vezes, depois grava direto; se nem assim der, avisa e segue (nunca derruba a atualizacao)
+function gravarSeguro(dest, conteudo) {
+  const tmp = dest + '.tmp';
+  for (let i = 0; i < 8; i++) {
+    try { fs.writeFileSync(tmp, conteudo); fs.renameSync(tmp, dest); return true; }
+    catch (e) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150 * (i + 1)); }
+  }
+  try { fs.writeFileSync(dest, conteudo); try { fs.unlinkSync(tmp); } catch { /* ok */ } return true; }
+  catch (e) { console.log(`Aviso: nao consegui gravar ${path.basename(dest)} agora (${e.code || e.message}); fica para a proxima atualizacao.`); return false; }
+}
 const AO_VIVO = (() => { try { return Date.now() - JSON.parse(fs.readFileSync(path.join(process.env.WIN_ROOT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), 'data', 'vivo-ativo.json'), 'utf8')).em < 30000; } catch { return false; } })();
 // com a ponte ao vivo ligada, o modo rapido continua baixando a B3 so para o historico e o fluxo de estrangeiros/bancos
 const DIAS = Math.max(1, Math.min(30, parseInt(process.argv[2] || '5', 10) || 5));
@@ -1088,8 +1099,8 @@ for (const ativo of LISTA) {
   const csv = ['time,open,high,low,close,volume', ...linhasCsv.map((v) => `${new Date(v[0] * 1000).toISOString().replace('.000Z', 'Z')},${v[1]},${v[2]},${v[3]},${v[4]},${v[5]}`)].join('\n') + '\n';
   // historico da B3 tambem em <ATIVO>.b3.csv (a ponte ao vivo usa como base); com a ponte ligada (Profit/MT5),
   // o grafico de hoje e dela, entao nao sobrescreve o <ATIVO>.csv
-  fs.writeFileSync(path.join(IMPORTS, `${ativo}.b3.csv.tmp`), csv); fs.renameSync(path.join(IMPORTS, `${ativo}.b3.csv.tmp`), path.join(IMPORTS, `${ativo}.b3.csv`));
-  if (!AO_VIVO) { fs.writeFileSync(path.join(IMPORTS, `${ativo}.csv.tmp`), csv); fs.renameSync(path.join(IMPORTS, `${ativo}.csv.tmp`), path.join(IMPORTS, `${ativo}.csv`)); }
+  gravarSeguro(path.join(IMPORTS, `${ativo}.b3.csv`), csv);
+  if (!AO_VIVO) { gravarSeguro(path.join(IMPORTS, `${ativo}.csv`), csv); }
 }
 if (!LISTA.some((a) => todos[a].length)) { console.log('Nao encontrei negocios. Tente de novo mais tarde.'); process.exit(1); }
 
@@ -1120,8 +1131,7 @@ if (fs.existsSync(CUSTOM) && !AO_VIVO) {
     const hj = todos[a].filter((m) => m.hp && diaBr(m.t) === iso(hojeD));
     if (hj.length) vivo.ativos[a] = { tick: ATIVOS[a].tick, t: hj.map((m) => m.t), hp: hj.map((m) => m.hp) };
   }
-  const tmp = path.join(CUSTOM, 'qt-vivo.json.tmp');
-  fs.writeFileSync(tmp, JSON.stringify(vivo)); fs.renameSync(tmp, path.join(CUSTOM, 'qt-vivo.json'));
+  gravarSeguro(path.join(CUSTOM, 'qt-vivo.json'), JSON.stringify(vivo));
 }
 // ordens grandes (Big Trades): custom/bigtrades.json, que o indicador Big Trades le
 if (fs.existsSync(CUSTOM)) {
@@ -1169,7 +1179,7 @@ if (fs.existsSync(CUSTOM)) {
     fs.writeFileSync(path.join(pastaFp, 'index.json'), JSON.stringify(idx));
   }
   const tmp = path.join(CUSTOM, 'bigtrades.json.tmp');
-  fs.writeFileSync(tmp, JSON.stringify(bt)); fs.renameSync(tmp, path.join(CUSTOM, 'bigtrades.json'));
+  gravarSeguro(path.join(CUSTOM, 'bigtrades.json'), JSON.stringify(bt));
 }
 // ---------- fluxo de ESTRANGEIROS x BANCOS (corretoras da B3), em R$: indice = WIN + IND, dolar = WDO + DOL ----------
 // Posicao: corretora compradora soma, vendedora subtrai. Agressao: quem bateu no preco (regra do tick).
@@ -1236,7 +1246,7 @@ if (fs.existsSync(CUSTOM)) {
       saida[nome] = { hoje: resumo[resumo.length - 1] || null, curva, dias: resumo.slice(-22) };
     }
     const tmp = path.join(CUSTOM, 'fluxo-players.json.tmp');
-    fs.writeFileSync(tmp, JSON.stringify(saida)); fs.renameSync(tmp, path.join(CUSTOM, 'fluxo-players.json'));
+    gravarSeguro(path.join(CUSTOM, 'fluxo-players.json'), JSON.stringify(saida));
     const bi = (v) => (v >= 0 ? '+' : '') + (v / 1e9).toFixed(2) + ' bi';
     for (const n of ['indice', 'dolar']) { const h = saida[n].hoje; if (h) console.log(`Fluxo ${n === 'indice' ? 'indice (WIN+IND)' : 'dolar (WDO+DOL)'} ${h.data}: estrangeiros ${bi(h.est)}, bancos ${bi(h.ban)}`); }
   } catch (e) { console.log('Aviso: nao consegui calcular o fluxo de estrangeiros/bancos (' + e.message + ').'); }
@@ -1279,7 +1289,7 @@ await (async () => {
       itens.sort((x, y) => x[0] - y[0]);
       out.ativos[a] = { snap: k, escala: snap.escala, opcoes: alvo.length, itens };
     }
-    const tmp = saida + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(out)); fs.renameSync(tmp, saida);
+    gravarSeguro(saida, JSON.stringify(out));
     console.log('Opcoes de hoje (mapa de calor): ' + Object.entries(out.ativos).map(([a, x]) => `${a} ${x.opcoes} opcoes, ${x.itens.length} minutos com negocio`).join(' | '));
   } catch (e) { console.log('Aviso: opcoes de hoje nao baixadas (' + e.message + ')'); }
 })();
