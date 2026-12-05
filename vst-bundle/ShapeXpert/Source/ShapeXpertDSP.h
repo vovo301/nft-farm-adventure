@@ -38,7 +38,7 @@ namespace sx
         void reset()
         {
             envFast = envSlow = 0.0f;
-            gain = 1.0f;
+            gain = stage = 1.0f;
             phase = Phase::idle;
             armed = true;
             counter = 0;
@@ -50,8 +50,8 @@ namespace sx
             releaseGain = juce::Decibels::decibelsToGain (releaseDb);
             lengthSamples = juce::jmax (1, (int) (lengthMs * 0.001 * fs));
             threshold = juce::Decibels::decibelsToGain (sensitivityDb);
-            riseCoef = coef (live ? 0.00015 : 0.0005);
-            fallCoef = coef (fallTimeMs (lengthMs) * 0.001);
+            riseCoef = coef (live ? 0.00025 : 0.0004);   // per stage (two stages)
+            fallCoef = coef (fallTimeMs (lengthMs) * 0.0005);
         }
 
         /** Time constant of the attack-to-release glide (also drawn by the editor). */
@@ -85,7 +85,9 @@ namespace sx
             else if (phase == Phase::release)
                 target = releaseGain;
 
-            gain = c * gain + (1.0f - c) * target;
+            // Two cascaded one-pole stages: S-shaped transitions, no sharp corners (no spikes).
+            stage = c * stage + (1.0f - c) * target;
+            gain = c * gain + (1.0f - c) * stage;
             return gain;
         }
 
@@ -99,7 +101,7 @@ namespace sx
 
         double fs = 44100.0;
         float fastAttack = 0, fastRelease = 0, slowAttack = 0, slowRelease = 0, riseCoef = 0, fallCoef = 0;
-        float envFast = 0, envSlow = 0, gain = 1, threshold = 0.015f, attackGain = 1, releaseGain = 1;
+        float envFast = 0, envSlow = 0, gain = 1, stage = 1, threshold = 0.015f, attackGain = 1, releaseGain = 1;
         int lengthSamples = 1, counter = 0, triggers = 0;
         bool armed = true;
         Phase phase = Phase::idle;
