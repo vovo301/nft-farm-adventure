@@ -1005,6 +1005,24 @@ fs.mkdirSync(IMPORTS, { recursive: true });
 const hoje = process.env.WIN_HOJE ? new Date(process.env.WIN_HOJE + 'T12:00:00Z') : new Date();
 const hojeD = D(hoje.getUTCFullYear(), hoje.getUTCMonth(), hoje.getUTCDate());
 const dias = [];
+// indicadores que o win-sync mantem atualizados em custom/ (roda antes de tudo: falha na B3 nao impede)
+// pega a versao mais nova entre a pasta scripts e o GitHub; se voce mexeu num deles, salve com outro nome no Indicator editor
+await (async () => {
+  const versao = (t) => +((/\/\/ versao: (\d+)/.exec(t || '') || [])[1] || 0);
+  for (const arq of ['big-trades.js', 'hvn-nos.js', 'ut-bot.js']) {
+    try {
+      const destino = path.join(CUSTOM, arq), modelo = path.join(path.dirname(fileURLToPath(import.meta.url)), arq);
+      const cand = [fs.existsSync(modelo) ? fs.readFileSync(modelo, 'utf8') : null];
+      try {
+        const r = await fetch('https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/' + arq + '?t=' + Date.now(), { signal: AbortSignal.timeout(20000) });
+        if (r.ok) cand.push(await r.text());
+      } catch (e) { /* sem internet: fica o que ja tem */ }
+      const novo = cand.filter((t) => t && t.includes('export default')).sort((a, b) => versao(b) - versao(a))[0];
+      const atual = fs.existsSync(destino) ? fs.readFileSync(destino, 'utf8') : null;
+      if (novo && versao(novo) > versao(atual)) { fs.mkdirSync(CUSTOM, { recursive: true }); fs.writeFileSync(destino, novo); console.log(`Indicador atualizado: ${arq} (versao ${versao(novo)})`); }
+    } catch (e) { console.log(`Aviso: nao consegui atualizar ${arq}: ${e.message}`); }
+  }
+})();
 for (const d = new Date(hojeD); dias.length < DIAS && hojeD - d < 60 * 864e5; d.setUTCDate(d.getUTCDate() - 1)) if (util(d)) dias.push(new Date(d));
 dias.reverse();
 // WIN: velas desde o ultimo vencimento (a B3 so guarda os negocios dos ultimos ~21 pregoes; o que ja foi baixado
@@ -1152,18 +1170,6 @@ if (fs.existsSync(CUSTOM)) {
   }
   const tmp = path.join(CUSTOM, 'bigtrades.json.tmp');
   fs.writeFileSync(tmp, JSON.stringify(bt)); fs.renameSync(tmp, path.join(CUSTOM, 'bigtrades.json'));
-  // o indicador Big Trades: copia (ou baixa) a versao nova; se voce mexeu nele, salve com outro nome no Indicator editor
-  const versao = (t) => +((/\/\/ versao: (\d+)/.exec(t || '') || [])[1] || 0);
-  for (const arq of ['big-trades.js', 'hvn-nos.js', 'ut-bot.js']) { // indicadores que o win-sync mantem atualizados em custom/
-    const destino = path.join(CUSTOM, arq), modelo = path.join(path.dirname(fileURLToPath(import.meta.url)), arq);
-    let novo = fs.existsSync(modelo) ? fs.readFileSync(modelo, 'utf8') : null;
-    if (!novo) try {
-      const r = await fetch('https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/' + arq, { signal: AbortSignal.timeout(20000) });
-      if (r.ok) novo = await r.text();
-    } catch (e) { /* sem internet: fica o que ja tem */ }
-    const atual = fs.existsSync(destino) ? fs.readFileSync(destino, 'utf8') : null;
-    if (novo && novo.includes('export default') && versao(novo) > versao(atual)) fs.writeFileSync(destino, novo);
-  }
 }
 // ---------- fluxo de ESTRANGEIROS x BANCOS (corretoras da B3), em R$: indice = WIN + IND, dolar = WDO + DOL ----------
 // Posicao: corretora compradora soma, vendedora subtrai. Agressao: quem bateu no preco (regra do tick).
