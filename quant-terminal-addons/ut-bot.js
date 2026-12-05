@@ -1,4 +1,4 @@
-// versao: 5
+// versao: 6
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
 // O problema: em cada correcao da tendencia ele vira contra ela. Aqui:
@@ -55,6 +55,18 @@ export function bigPorVela(bars, A, dados, minimo) { // saldo das ordens grandes
   let ult = 0; for (const d of Object.keys(X.dias)) { const L = X.dias[d].lista || []; if (L.length) ult = Math.max(ult, L[L.length - 1][0]); }
   saldo.ate = ult; // depois disso a B3 ainda nao mandou as ordens: o filtro nao bloqueia
   return saldo;
+}
+// ordens grandes pelo fluxo ao vivo (MT5/Profit): agressao de X ou mais contratos num preco dentro do minuto
+export function grandesAoVivo(bars, A, saldo, min) {
+  const V = globalThis.QT_VIVO && globalThis.QT_VIVO.ativos && globalThis.QT_VIVO.ativos[A], n = bars.length;
+  if (!V || !V.t || !V.hp) return false; let usou = false;
+  for (let m = 0; m < V.t.length; m++) {
+    const t = V.t[m], h = V.hp[m]; if (!h || t <= (saldo.ate || 0)) continue;
+    let lo = 0, hi = n - 1; while (lo < hi) { const k = (lo + hi + 1) >> 1; if (bars[k].time <= t) lo = k; else hi = k - 1; }
+    for (let x = 0; 1 + 3 * x < h.length; x++) { if (h[1 + 3 * x] >= min) saldo[lo] += h[1 + 3 * x]; if (h[2 + 3 * x] >= min) saldo[lo] -= h[2 + 3 * x]; }
+    usou = true; saldo.ateVivo = Math.max(saldo.ateVivo || 0, t);
+  }
+  return usou;
 }
 const minutoBR = (t) => (((t - 10800) % 86400) + 86400) % 86400 / 60;
 
@@ -133,7 +145,7 @@ export function sinais(bars, p) {
     }
     if (p.vwap && (virou > 0 ? b.close < vwap[i] : b.close > vwap[i])) continue;
     if (p.soComDelta && !Number.isFinite(dl[i])) continue;
-    if (p.bt && bars[i].time <= (p.bt.ate || Infinity)) { // Big Trades a favor nas ultimas velas (ordens grandes do lado do sinal maiores que do outro lado)
+    if (p.bt && bars[i].time <= Math.max(p.bt.ate || Infinity, p.bt.ateVivo || 0)) { // Big Trades a favor nas ultimas velas (ordens grandes do lado do sinal maiores que do outro lado)
       let sd = 0; for (let j = Math.max(0, i - p.btJanela); j <= i; j++) sd += p.bt[j];
       if (virou * sd < 0 || (p.btExigir && virou * sd <= 0)) continue;
     }
@@ -170,6 +182,8 @@ export default {
     { key: 'btJanela', label: 'Peso Big Trades: ultimas N velas', type: 'int', default: 10, min: 1, max: 60 },
     { key: 'btWIN', label: 'Peso Big Trades: ordem grande no WIN (contratos)', type: 'int', default: 1000, min: 10 },
     { key: 'btWDO', label: 'Peso Big Trades: ordem grande no WDO (contratos)', type: 'int', default: 600, min: 10 },
+    { key: 'vivoWIN', label: 'Peso Big Trades ao vivo (MT5/Profit): agressao no mesmo preco no minuto, WIN', type: 'int', default: 3000, min: 10 },
+    { key: 'vivoWDO', label: 'Peso Big Trades ao vivo (MT5/Profit): agressao no mesmo preco no minuto, WDO', type: 'int', default: 1000, min: 10 },
     { key: 'semDesl', label: 'Marcar agressao forte sem deslocamento (delta sem resultado)', type: 'select', default: 'Nao', options: ['Sim', 'Nao'] },
     { key: 'janelaDesl', label: 'Sem deslocamento: o preco nao passou da vela em N velas', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'alvo', label: 'Alvo em R (0 = sai so na linha)', type: 'float', default: 0, min: 0, max: 10, step: 0.5 },
@@ -191,7 +205,7 @@ export default {
     const delta = A === 'BIT' ? [] : deltaPorVela(bars, A), temDelta = delta.some(Number.isFinite);
     q.delta = delta; q.tick = TICK[A]; q.deltaMin = A === 'WDO' ? p.deltaWDO : p.deltaWIN;
     q.vwap = p.vwap === 'Ligado'; q.absVwap = q.vwap; q.absorcao = p.absorcao === 'Ligado' && temDelta; q.confDelta = p.conf === 'Ligado' && temDelta;
-    if (p.big === 'Ligado' && BT && A !== 'BIT') { const sb = bigPorVela(bars, A, BT, A === 'WDO' ? p.btWDO : p.btWIN); if (sb.some((x) => x)) { q.bt = sb; q.btExigir = true; } }
+    if (p.big === 'Ligado' && BT && A !== 'BIT') { const sb = bigPorVela(bars, A, BT, A === 'WDO' ? p.btWDO : p.btWIN); grandesAoVivo(bars, A, sb, A === 'WDO' ? p.vivoWDO : p.vivoWIN); if (sb.some((x) => x)) { q.bt = sb; q.btExigir = true; } }
     const { trail, pos, ema, ops, semDesl } = sinais(bars, q);
     const markers = [], sinaisG = [], grande = p.sinal !== 'Pequenos';
     for (const o of ops) {
