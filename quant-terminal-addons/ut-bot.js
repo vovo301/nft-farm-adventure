@@ -1,4 +1,4 @@
-// versao: 1
+// versao: 2
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
 // O problema: em cada correcao da tendencia ele vira contra ela. Aqui:
@@ -64,6 +64,8 @@ export default {
     { key: 'incl', label: 'Media subindo/caindo nas ultimas N velas', type: 'int', default: 20, min: 1, max: 200 },
     { key: 'alvo', label: 'Alvo em R (0 = sai so na linha)', type: 'float', default: 0, min: 0, max: 10, step: 0.5 },
     { key: 'horario', label: 'Horario de entradas (WIN/WDO)', type: 'select', default: '09:15 as 17:00', options: ['09:15 as 17:00', 'Qualquer horario'] },
+    { key: 'sinal', label: 'Sinais: grandes (seta e etiqueta) ou pequenos (marcador padrao)', type: 'select', default: 'Grandes', options: ['Grandes', 'Pequenos'] },
+    { key: 'afastar', label: 'Sinais: distancia da vela (pixels)', type: 'int', default: 14, min: 2, max: 80 },
     { key: 'resumo', label: 'Mostrar resultado no grafico', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
   ],
   outputs: [
@@ -77,9 +79,14 @@ export default {
     const A = qualAtivo(bars), hora = p.horario.startsWith('09') && A !== 'BIT';
     const q = { ...p, tendencia: p.tendencia.startsWith('Ligado') ? 'Ligado' : 'Desligado', iniMin: hora ? 9 * 60 + 15 : 0, fimEntMin: 17 * 60, fimMin: hora ? 18 * 60 : 0 };
     const { trail, pos, ema, ops } = sinais(bars, q);
-    const markers = [];
+    const markers = [], sinaisG = [], grande = p.sinal !== 'Pequenos';
     for (const o of ops) {
       const b = bars[o.ent], s = bars[o.saida], ganho = o.lado * (o.ps - o.pe) / o.risco;
+      if (grande) {
+        sinaisG.push({ time: b.time, p: o.lado > 0 ? b.low : b.high, acima: o.lado < 0, dist: p.afastar, cor: o.lado > 0 ? '#00c853' : '#ff1744', txt: o.lado > 0 ? 'COMPRA' : 'VENDA' });
+        sinaisG.push({ time: s.time, p: o.lado > 0 ? s.high : s.low, acima: o.lado > 0, dist: p.afastar, cor: ganho > 0 ? '#00897b' : '#616161', txt: (ganho >= 0 ? '+' : '') + ganho.toFixed(1) + 'R' });
+        continue;
+      }
       markers.push({ time: b.time, position: o.lado > 0 ? 'belowBar' : 'aboveBar', shape: o.lado > 0 ? 'arrowUp' : 'arrowDown', color: o.lado > 0 ? '#26a69a' : '#ef5350', text: o.lado > 0 ? 'Compra' : 'Venda' });
       markers.push({ time: s.time, position: o.lado > 0 ? 'aboveBar' : 'belowBar', shape: 'circle', color: ganho > 0 ? '#26a69a' : '#9e9e9e', text: (ganho >= 0 ? '+' : '') + ganho.toFixed(1) + 'R' });
     }
@@ -94,6 +101,7 @@ export default {
       venda: trail.map((v, i) => (pos[i] < 0 ? v : NaN)),
       ema: q.tendencia === 'Ligado' ? ema : new Array(n).fill(NaN),
       markers,
+      ...(grande ? { nos: { sinais: sinaisG } } : {}),
     };
   },
 };
