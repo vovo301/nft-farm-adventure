@@ -1,4 +1,4 @@
-// versao: 6
+// versao: 7
 // HVN - nos de volume (estilo mapa de liquidez). Le o volume por preco de cada minuto (o mesmo do footprint,
 // custom/fp/<ATIVO>-<dia>.json, dados da B3) e marca os precos onde o volume acumulado do dia ficou bem acima do
 // normal. Cada no vira uma linha (amarelo -> laranja -> vermelho = mais forte) que segue para a direita ate ser
@@ -19,6 +19,7 @@ export default {
     { key: 'agrupar', label: 'Agrupar precos (ticks por no)', type: 'int', default: 3, min: 1, max: 40 },
     { key: 'forca', label: 'No = volume acima de X vezes a mediana do dia', type: 'float', default: 4, min: 1.5, max: 20, step: 0.5 },
     { key: 'afastar', label: 'O preco precisa se afastar X ticks do no (depois ele volta para testar)', type: 'int', default: 30, min: 2, max: 400 },
+    { key: 'faixa', label: 'Largura da faixa do no (ticks para cada lado)', type: 'int', default: 6, min: 1, max: 60 },
     { key: 'consumo', label: 'Consumido: fechar X ticks alem do no', type: 'int', default: 6, min: 1, max: 100 },
     { key: 'presos', label: 'Marcar vendedores/compradores presos', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'dominio', label: 'Presos: lado agressor com pelo menos X% do volume do no', type: 'int', default: 55, min: 50, max: 90 },
@@ -40,19 +41,20 @@ export default {
     for (const d of dias) { const x = F && F.ativos && F.ativos[A] && F.ativos[A][d]; if (x && x.hp) dados[d] = x; else ped.add(A + '|' + d); }
     // indice das velas do grafico por tempo (para conferir o consumo com o preco do proprio grafico)
     const linhas = [], zonas = [];
+    const meia = Math.max(passo / 2, p.faixa * tick);
     let vivos = [], hoje = null; const fmt = (q) => q >= 1000 ? (q / 1000).toFixed(q >= 10000 ? 0 : 1) + 'k' : String(Math.round(q)); // nos ainda nao consumidos: { p, de, f, lado, ab, viu }
     for (const d of dias) {
       const D = dados[d];
       if (D) {
         // volume acumulado por no ao longo do dia; o no "nasce" quando passa de forca x mediana dos precos negociados
-        const vol = new Map(), compra = new Map(), venda = new Map(), nasc = new Map(), faixa = new Map();
+        const vol = new Map(), compra = new Map(), venda = new Map(), nasc = new Map(), faixa = new Map(), vt = new Map();
         for (let m = 0; m < D.t.length; m++) {
           const h = D.hp[m]; if (!h) continue;
           let hi = -Infinity, lo = Infinity;
           for (let k = 0; 1 + 3 * k < h.length; k++) {
             const pr = h[0] + k * tick, c = h[1 + 3 * k], v = h[2 + 3 * k]; if (!(c + v)) continue;
             const y = Math.floor(pr / passo) * passo;
-            vol.set(y, (vol.get(y) || 0) + c + v); compra.set(y, (compra.get(y) || 0) + c); venda.set(y, (venda.get(y) || 0) + v);
+            vol.set(y, (vol.get(y) || 0) + c + v); vt.set(pr, (vt.get(pr) || 0) + c + v); compra.set(y, (compra.get(y) || 0) + c); venda.set(y, (venda.get(y) || 0) + v);
             hi = Math.max(hi, pr); lo = Math.min(lo, pr);
           }
           if (m % 5 !== 4 && m !== D.t.length - 1) continue; // confere a cada 5 minutos
@@ -65,25 +67,37 @@ export default {
         const maxV = Math.max(1, ...[...nasc.keys()].map((y) => vol.get(y)));
         const novos = [...nasc.keys()].sort((a, b) => vol.get(b) - vol.get(a)).slice(0, p.maxNos);
         for (const y of novos) {
-          if (vivos.some((no) => Math.abs(no.p - (y + passo / 2)) < passo * 1.5)) continue; // ja tem no vivo nesse preco
+          if (vivos.some((no) => Math.abs(no.p - (y + passo / 2)) < meia * 2)) continue; // ja tem no vivo nesse preco
           const v = vol.get(y), c = compra.get(y), s = venda.get(y), fx = faixa.get(y);
           const lado = s / v * 100 >= p.dominio ? -1 : c / v * 100 >= p.dominio ? 1 : 0; // -1 venda dominou, +1 compra dominou
           const absorcao = fx && fx.hi - fx.lo <= passo * 2; // muito volume e o preco parado
-          vivos.push({ p: y + passo / 2, de: nasc.get(y), f: v / maxV, lado, abs: absorcao, viu: 0, q: v });
+          let sp = 0, sv = 0; // centro do no = preco medio ponderado pelo volume (bloco e vizinhos)
+          for (const [pr, q] of vt) if (pr >= y - passo && pr < y + 2 * passo) { sp += pr * q; sv += q; }
+          const centro = sv ? Math.round(sp / sv / tick) * tick : y + passo / 2;
+          vivos.push({ p: centro, de: nasc.get(y), f: v / maxV, lado, abs: absorcao, viu: 0, q: v, cons: 0 });
         }
       }
-      // consumo pelas velas do grafico desse dia
+      // consumo por volume: contratos negociados dentro da faixa depois que o no nasceu; quando chega ao volume do no, ele acaba
+      if (D) for (let m = 0; m < D.t.length; m++) {
+        const t = D.t[m], h = D.hp[m]; if (!h) continue;
+        for (const no of vivos) {
+          if (no.ate || t <= no.de) continue;
+          for (let k = 0; 1 + 3 * k < h.length; k++) { const pr = h[0] + k * tick; if (Math.abs(pr - no.p) <= meia + 1e-9) no.cons += h[1 + 3 * k] + h[2 + 3 * k]; }
+          if (no.cons >= no.q) no.ate = t;
+        }
+      }
+      // presos: pelas velas do grafico desse dia (o preco atravessou o no)
       const dist = p.consumo * tick;
       for (let i = 0; i < n; i++) {
         const b = bars[i]; if (diaDe(b.time) !== d) continue;
         for (const no of vivos) {
-          if (no.ate || b.time <= no.de) continue;
+          if (no.cruzou || b.time <= no.de) continue;
           if (!no.viu) { if (Math.abs(b.close - no.p) > p.afastar * tick) no.viu = Math.sign(b.close - no.p); continue; } // o preco precisa se afastar do no antes
           if ((b.close - no.p) * no.viu < -dist) { // atravessou e fechou do outro lado: consumido
-            no.ate = b.time;
+            no.cruzou = b.time;
             const subiu = b.close > no.p;
             if (p.presos === 'Sim' && ((subiu && no.lado < 0) || (!subiu && no.lado > 0))) {
-              const z = { de: b.time, ate: null, pmin: no.p - passo / 2, pmax: no.p + passo / 2, rotulo: subiu ? 'VENDEDORES PRESOS' : 'COMPRADORES PRESOS', lado: subiu ? 1 : -1 };
+              const z = { de: b.time, ate: null, pmin: no.p - meia, pmax: no.p + meia, rotulo: subiu ? 'VENDEDORES PRESOS' : 'COMPRADORES PRESOS', lado: subiu ? 1 : -1 };
               zonas.push(z);
             }
           } else if ((b.close - no.p) * no.viu > dist) { /* voltou para o lado de antes: defendido, segue */ }
@@ -97,22 +111,10 @@ export default {
       vivos = vivos.filter((no) => !no.ate);
     }
     linhas.push(...vivos);
-    // consumido: volume negociado dentro do no depois que ele nasceu (ate ser consumido ou ate agora)
-    for (const no of linhas) {
-      const y = no.p - passo / 2; let q = 0;
-      for (const d of dias) {
-        const D = dados[d]; if (!D) continue;
-        for (let m = 0; m < D.t.length; m++) {
-          const t = D.t[m], h = D.hp[m]; if (t <= no.de || (no.ate && t > no.ate) || !h) continue;
-          for (let k = 0; 1 + 3 * k < h.length; k++) { const pr = h[0] + k * tick; if (pr >= y - 1e-9 && pr < y + passo - 1e-9) q += h[1 + 3 * k] + h[2 + 3 * k]; }
-        }
-      }
-      no.cons = q;
-    }
     const inicioDia = {}; for (const b of bars) { const d = diaDe(b.time); if (!(d in inicioDia)) inicioDia[d] = b.time; }
     const ultimo = bars[n - 1].time; // o no sai do perfil (inicio do dia em que nasceu) e vai ate o preco, sem passar da ultima vela
-    const res = { ...vazio, nos: { linhas: linhas.map((x) => ({ de: inicioDia[diaDe(x.de)] ?? x.de, ate: x.ate || ultimo, p: x.p, f: x.f, abs: x.abs, meia: passo / 2, opac: p.opac / 100,
-      txt: fmt(x.q) + (x.abs ? ' absorcao' : ''), cons: fmt(x.cons) })), zonas: zonas.map((z) => ({ ...z, ate: z.ate || ultimo })) } };
+    const res = { ...vazio, nos: { linhas: linhas.map((x) => ({ de: inicioDia[diaDe(x.de)] ?? x.de, ate: x.ate || ultimo, p: x.p, f: x.f, abs: x.abs, meia, opac: p.opac / 100,
+      txt: fmt(x.q) + (x.abs ? ' absorcao' : ''), cons: fmt(Math.min(x.cons, x.q)) })), zonas: zonas.map((z) => ({ ...z, ate: z.ate || ultimo })) } };
     if (p.perfil === 'Sim') { // um perfil por dia, preso no inicio do dia (negocios da B3; depois do ultimo minuto da B3, as velas do grafico)
       const diasP = [...new Set(bars.map((b) => diaDe(b.time)))].sort().slice(-p.diasPerfil), perfis = [];
       for (const d of diasP) {

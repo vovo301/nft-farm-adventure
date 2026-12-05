@@ -1,4 +1,4 @@
-// versao: 2
+// versao: 4
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
 // O problema: em cada correcao da tendencia ele vira contra ela. Aqui:
@@ -8,6 +8,39 @@
 // Leitura: triangulo = entrada, X = saida. A linha muda de cor com a direcao.
 const TICK = { WIN: 5, WDO: 0.5, BIT: 20 };
 function qualAtivo(bars) { const c = bars[bars.length - 1].close; return c < 20000 ? 'WDO' : c < 250000 ? 'WIN' : 'BIT'; }
+const diaDe = (t) => new Date((t - 10800) * 1000).toISOString().slice(0, 10);
+// delta (compra agressora - venda agressora) de cada vela, pelos negocios da B3 por preco (custom/fp)
+export function deltaPorVela(bars, A, FP) {
+  const n = bars.length, delta = new Array(n).fill(NaN), F = FP || globalThis.QT_FP, ped = globalThis.QT_FP_PEDIR || (globalThis.QT_FP_PEDIR = new Set());
+  const dias = [...new Set(bars.map((b) => diaDe(b.time)))].slice(-12);
+  for (const d of dias) {
+    const D = F && F.ativos && F.ativos[A] && F.ativos[A][d];
+    if (!D || !D.hp) { ped.add(A + '|' + d); continue; }
+    let i = 0;
+    for (let m = 0; m < D.t.length; m++) {
+      const t = D.t[m], h = D.hp[m]; if (!h) continue;
+      while (i < n - 1 && bars[i + 1].time <= t) i++;
+      if (bars[i].time > t || diaDe(bars[i].time) !== d) continue;
+      let dl = 0; for (let k = 0; 1 + 3 * k < h.length; k++) dl += h[1 + 3 * k] - h[2 + 3 * k];
+      delta[i] = (Number.isFinite(delta[i]) ? delta[i] : 0) + dl;
+    }
+  }
+  return delta;
+}
+// Big Trades: as mesmas ordens grandes do indicador Big Trades (custom/bigtrades.json), para pesar no sinal
+let BT = null;
+async function carregarBT() { try { const r = await fetch(new URL('bigtrades.json', import.meta.url).href + '?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) BT = await r.json(); } catch (e) { /* sem dados */ } }
+if (typeof fetch !== 'undefined' && typeof window !== 'undefined') { await carregarBT(); setInterval(carregarBT, 60000); }
+export function bigPorVela(bars, A, dados, minimo) { // saldo das ordens grandes por vela: compra - venda (contratos)
+  const n = bars.length, saldo = new Array(n).fill(0), X = dados && (dados.ativos || dados)[A]; if (!X || !X.dias) return saldo;
+  const t0 = bars[0].time;
+  for (const d of Object.keys(X.dias)) for (const [t, , q, lado] of X.dias[d].lista || []) {
+    if (q < minimo || t < t0) continue;
+    let lo = 0, hi = n - 1; while (lo < hi) { const k = (lo + hi + 1) >> 1; if (bars[k].time <= t) lo = k; else hi = k - 1; }
+    saldo[lo] += lado * q;
+  }
+  return saldo;
+}
 const minutoBR = (t) => (((t - 10800) % 86400) + 86400) % 86400 / 60;
 
 export function sinais(bars, p) {
@@ -26,6 +59,35 @@ export function sinais(bars, p) {
     trail[i] = s > pv && s1 > pv ? Math.max(pv, s - loss) : s < pv && s1 < pv ? Math.min(pv, s + loss) : s > pv ? s - loss : s + loss;
     pos[i] = s1 < pv && s > pv ? 1 : s1 > pv && s < pv ? -1 : i ? pos[i - 1] : 0;
   }
+  // VWAP do dia
+  const vwap = new Array(n).fill(NaN); let pv = 0, vv = 0;
+  for (let i = 0; i < n; i++) {
+    const b = bars[i]; if (i && diaDe(b.time) !== diaDe(bars[i - 1].time)) { pv = 0; vv = 0; }
+    const v = b.volume || b.vol || 1; pv += v * (b.high + b.low + b.close) / 3; vv += v; vwap[i] = pv / vv;
+  }
+  // absorcao: agressao forte de um lado (delta >= X) sem recompensa (o preco nao andou) e depois o outro lado agride forte
+  const abs = new Array(n).fill(0), dl = p.delta || [], X = p.deltaMin || Infinity, tk = p.tick || 0;
+  for (let i = 2; i < n && isFinite(X); i++) {
+    if (!(Math.abs(dl[i]) >= X)) continue;
+    const lado = dl[i] > 0 ? 1 : -1; if (lado * (bars[i].close - bars[i].open) <= 0) continue; // vela a favor de quem agrediu agora
+    let forte = -1;
+    for (let j = i - 1; j >= Math.max(0, i - p.janelaAbs); j--) if (-lado * dl[j] >= X) { forte = j; break; }
+    if (forte < 0) continue;
+    // sem recompensa: depois da agressao contraria o preco nao foi mais que 2 ticks alem do extremo dela
+    const ext = lado > 0 ? bars[forte].low : bars[forte].high; let andou = false;
+    for (let j = forte + 1; j < i; j++) if (lado > 0 ? bars[j].low < ext - 2 * tk : bars[j].high > ext + 2 * tk) andou = true;
+    if (andou) continue;
+    let st = ext; for (let j = forte; j <= i; j++) st = lado > 0 ? Math.min(st, bars[j].low) : Math.max(st, bars[j].high);
+    abs[i] = lado; abs.stop = abs.stop || {}; abs.stop[i] = st - lado * tk;
+  }
+  // agressao sem deslocamento: delta forte e o preco nao andou mais que 2 ticks alem da vela nas proximas K velas
+  const semDesl = [];
+  for (let i = 0; i < n - 1 && isFinite(X); i++) {
+    if (!(Math.abs(dl[i]) >= X)) continue;
+    const lado = dl[i] > 0 ? 1 : -1, ext = lado > 0 ? bars[i].high : bars[i].low; let andou = false;
+    for (let j = i + 1; j <= Math.min(n - 1, i + p.janelaDesl); j++) if (lado > 0 ? bars[j].high > ext + 2 * tk : bars[j].low < ext - 2 * tk) andou = true;
+    if (!andou && i + p.janelaDesl <= n - 1) semDesl.push({ i, lado, d: dl[i] });
+  }
   // entradas e saidas
   const ops = []; let op = null;
   const fim = (i, preco, motivo) => { op.saida = i; op.ps = preco; op.motivo = motivo; ops.push(op); op = null; };
@@ -34,23 +96,42 @@ export function sinais(bars, p) {
     if (op) { // saida: stop na linha (fechamento do outro lado), alvo em R, sinal contrario, fim do dia
       const m = minutoBR(b.time), novoDia = minutoBR(bars[i - 1].time) > m;
       if (novoDia) { fim(i - 1, bars[i - 1].close, 'dia'); }
-      else if (p.alvo > 0 && (op.lado > 0 ? b.high >= op.alvo : b.low <= op.alvo)) fim(i, op.alvo, 'alvo');
-      else if (virou === -op.lado) fim(i, b.close, 'linha');
+      else if (op.stop != null && (op.lado > 0 ? b.low <= op.stop : b.high >= op.stop)) fim(i, op.stop, 'stop');
+      else if (op.alvo === op.alvo && (op.lado > 0 ? b.high >= op.alvo : b.low <= op.alvo)) fim(i, op.alvo, 'alvo');
+      else if (virou === -op.lado && op.tipo !== 'abs') fim(i, b.close, 'linha');
       else if (p.fimMin && m >= p.fimMin) fim(i, b.close, 'dia');
     }
-    if (!virou || op) continue;
+    if (op) continue;
     const m = minutoBR(b.time);
+    if (abs[i] && p.absorcao) { // entrada de absorcao: stop alem do extremo da agressao, alvo em R
+      if (p.iniMin && (m < p.iniMin || m >= p.fimEntMin)) continue;
+      if (p.vwap && (abs[i] > 0 ? b.close < vwap[i] : b.close > vwap[i]) && p.absVwap) continue;
+      const st = abs.stop[i], risco = Math.abs(b.close - st);
+      if (risco > 0) { op = { lado: abs[i], ent: i, pe: b.close, risco, stop: st, alvo: b.close + abs[i] * p.alvoAbs * risco, tipo: 'abs' }; continue; }
+    }
+    if (!virou) continue;
     if (p.iniMin && (m < p.iniMin || m >= p.fimEntMin)) continue;
     if (p.tendencia === 'Ligado') {
       const sobe = b.close > ema[i] && ema[i] > ema[Math.max(0, i - p.incl)];
       const desce = b.close < ema[i] && ema[i] < ema[Math.max(0, i - p.incl)];
       if (virou > 0 ? !sobe : !desce) continue;
     }
+    if (p.vwap && (virou > 0 ? b.close < vwap[i] : b.close > vwap[i])) continue;
+    if (p.soComDelta && !Number.isFinite(dl[i])) continue;
+    if (p.bt) { // Big Trades a favor nas ultimas velas (ordens grandes do lado do sinal maiores que do outro lado)
+      let sd = 0; for (let j = Math.max(0, i - p.btJanela); j <= i; j++) sd += p.bt[j];
+      if (virou * sd < 0 || (p.btExigir && virou * sd <= 0)) continue;
+    }
+    if (p.confDelta) { // peso do fluxo: agressor forte (delta >= X) a favor nas ultimas velas e pouco volume contra
+      let a = 0, contra = 0, tem = false;
+      for (let j = Math.max(0, i - p.confJanela); j <= i; j++) if (Number.isFinite(dl[j])) { tem = true; a = Math.max(a, virou * dl[j]); contra = Math.max(contra, -virou * dl[j]); }
+      if (tem && (!(a >= X) || contra >= X)) continue; // sem delta ainda (B3 atrasada): nao bloqueia
+    }
     const risco = Math.abs(b.close - trail[i]);
     if (!(risco > 0)) continue;
     op = { lado: virou, ent: i, pe: b.close, risco, alvo: p.alvo > 0 ? b.close + virou * p.alvo * risco : NaN };
   }
-  return { trail, pos, ema, ops };
+  return { trail, pos, ema, ops, vwap, semDesl };
 }
 
 export default {
@@ -62,6 +143,20 @@ export default {
     { key: 'tendencia', label: 'Filtro de tendencia (so entra a favor da media longa)', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado (original: vira a mao em todo sinal)'] },
     { key: 'media', label: 'Media longa (EMA)', type: 'int', default: 200, min: 20, max: 1000 },
     { key: 'incl', label: 'Media subindo/caindo nas ultimas N velas', type: 'int', default: 20, min: 1, max: 200 },
+    { key: 'vwap', label: 'Filtro VWAP: compra so acima, venda so abaixo', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
+    { key: 'conf', label: 'Peso do fluxo: so entra com agressor forte a favor (delta) e pouco contra', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
+    { key: 'confJanela', label: 'Peso do fluxo: olhar as ultimas N velas', type: 'int', default: 3, min: 0, max: 20 },
+    { key: 'absorcao', label: 'Sinal de absorcao (agressao forte sem recompensa e o outro lado responde)', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
+    { key: 'deltaWIN', label: 'Delta forte no WIN (contratos por vela)', type: 'int', default: 7000, min: 100 },
+    { key: 'deltaWDO', label: 'Delta forte no WDO (contratos por vela)', type: 'int', default: 2000, min: 50 },
+    { key: 'janelaAbs', label: 'Absorcao: a agressao contraria nas ultimas N velas', type: 'int', default: 5, min: 1, max: 30 },
+    { key: 'alvoAbs', label: 'Absorcao: alvo em R (stop alem do extremo da agressao)', type: 'float', default: 3, min: 1, max: 10, step: 0.5 },
+    { key: 'big', label: 'Peso Big Trades: so entra com ordens grandes a favor nas ultimas N velas', type: 'select', default: 'Ligado', options: ['Ligado', 'Desligado'] },
+    { key: 'btJanela', label: 'Peso Big Trades: ultimas N velas', type: 'int', default: 10, min: 1, max: 60 },
+    { key: 'btWIN', label: 'Peso Big Trades: ordem grande no WIN (contratos)', type: 'int', default: 1000, min: 10 },
+    { key: 'btWDO', label: 'Peso Big Trades: ordem grande no WDO (contratos)', type: 'int', default: 600, min: 10 },
+    { key: 'semDesl', label: 'Marcar agressao forte sem deslocamento (delta sem resultado)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
+    { key: 'janelaDesl', label: 'Sem deslocamento: o preco nao passou da vela em N velas', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'alvo', label: 'Alvo em R (0 = sai so na linha)', type: 'float', default: 0, min: 0, max: 10, step: 0.5 },
     { key: 'horario', label: 'Horario de entradas (WIN/WDO)', type: 'select', default: '09:15 as 17:00', options: ['09:15 as 17:00', 'Qualquer horario'] },
     { key: 'sinal', label: 'Sinais: grandes (seta e etiqueta) ou pequenos (marcador padrao)', type: 'select', default: 'Grandes', options: ['Grandes', 'Pequenos'] },
@@ -78,17 +173,26 @@ export default {
     if (n < 3) return vazio;
     const A = qualAtivo(bars), hora = p.horario.startsWith('09') && A !== 'BIT';
     const q = { ...p, tendencia: p.tendencia.startsWith('Ligado') ? 'Ligado' : 'Desligado', iniMin: hora ? 9 * 60 + 15 : 0, fimEntMin: 17 * 60, fimMin: hora ? 18 * 60 : 0 };
-    const { trail, pos, ema, ops } = sinais(bars, q);
+    const delta = A === 'BIT' ? [] : deltaPorVela(bars, A), temDelta = delta.some(Number.isFinite);
+    q.delta = delta; q.tick = TICK[A]; q.deltaMin = A === 'WDO' ? p.deltaWDO : p.deltaWIN;
+    q.vwap = p.vwap === 'Ligado'; q.absVwap = q.vwap; q.absorcao = p.absorcao === 'Ligado' && temDelta; q.confDelta = p.conf === 'Ligado' && temDelta;
+    if (p.big === 'Ligado' && BT && A !== 'BIT') { const sb = bigPorVela(bars, A, BT, A === 'WDO' ? p.btWDO : p.btWIN); if (sb.some((x) => x)) { q.bt = sb; q.btExigir = true; } }
+    const { trail, pos, ema, ops, semDesl } = sinais(bars, q);
     const markers = [], sinaisG = [], grande = p.sinal !== 'Pequenos';
     for (const o of ops) {
       const b = bars[o.ent], s = bars[o.saida], ganho = o.lado * (o.ps - o.pe) / o.risco;
       if (grande) {
-        sinaisG.push({ time: b.time, p: o.lado > 0 ? b.low : b.high, acima: o.lado < 0, dist: p.afastar, cor: o.lado > 0 ? '#00c853' : '#ff1744', txt: o.lado > 0 ? 'COMPRA' : 'VENDA' });
+        sinaisG.push({ time: b.time, p: o.lado > 0 ? b.low : b.high, acima: o.lado < 0, dist: p.afastar, cor: o.lado > 0 ? '#00c853' : '#ff1744', txt: (o.lado > 0 ? 'COMPRA' : 'VENDA') + (o.tipo === 'abs' ? ' ABS' : '') });
         sinaisG.push({ time: s.time, p: o.lado > 0 ? s.high : s.low, acima: o.lado > 0, dist: p.afastar, cor: ganho > 0 ? '#00897b' : '#616161', txt: (ganho >= 0 ? '+' : '') + ganho.toFixed(1) + 'R' });
         continue;
       }
       markers.push({ time: b.time, position: o.lado > 0 ? 'belowBar' : 'aboveBar', shape: o.lado > 0 ? 'arrowUp' : 'arrowDown', color: o.lado > 0 ? '#26a69a' : '#ef5350', text: o.lado > 0 ? 'Compra' : 'Venda' });
       markers.push({ time: s.time, position: o.lado > 0 ? 'aboveBar' : 'belowBar', shape: 'circle', color: ganho > 0 ? '#26a69a' : '#9e9e9e', text: (ganho >= 0 ? '+' : '') + ganho.toFixed(1) + 'R' });
+    }
+    if (p.semDesl === 'Sim') for (const x of semDesl) { // vendedor forte sem resultado = absorvido em baixo (e o contrario)
+      const b = bars[x.i], k = Math.abs(x.d) >= 10000 ? Math.round(x.d / 1000) + 'k' : (x.d / 1000).toFixed(1) + 'k';
+      if (grande) sinaisG.push({ time: b.time, p: x.lado > 0 ? b.high : b.low, acima: x.lado > 0, dist: 6, pequeno: true, cor: x.lado > 0 ? 'rgba(0,230,118,0.9)' : 'rgba(255,82,82,0.9)', txt: (x.d > 0 ? '+' : '') + k });
+      else markers.push({ time: b.time, position: x.lado > 0 ? 'aboveBar' : 'belowBar', shape: 'circle', color: x.lado > 0 ? '#00c853' : '#ff1744', text: 'Δ' + k + ' s/desl' });
     }
     if (p.resumo === 'Sim' && ops.length) {
       const rs = ops.map((o) => o.lado * (o.ps - o.pe) / o.risco), g = rs.filter((r) => r > 0);
