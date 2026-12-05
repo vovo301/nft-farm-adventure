@@ -1,0 +1,81 @@
+# PhaseXpert 1.0.2
+
+Alinhamento de fase kick/baixo com ducking sincronizado à grade do host. JUCE 8, VST3.
+
+## Gerar o instalador no Windows (automatico)
+
+1. Instale Visual Studio Community com o workload "Desenvolvimento para desktop com C++" e o Inno Setup 6. Git e CMake são opcionais.
+2. De dois cliques em `build.bat`.
+3. O instalador sai em `dist\PhaseXpert-Setup-1.0.2.exe`.
+
+## Compilar manualmente
+
+```
+git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+cmake -B build -A x64
+cmake --build build --config Release
+```
+
+O plugin sai em `build/PhaseXpert_artefacts/Release/VST3/PhaseXpert.vst3`.
+Para gerar o instalador, aponte o seu script do Inno Setup para esse caminho e mude a versão para 1.0.0.
+
+Testes offline (opcional): `cmake -B build -DPHASEXPERT_BUILD_TESTS=ON` e rode `PhaseXpertTests`.
+
+## O que mudou em relação à 0.6
+
+### Sidechain e grade
+- A curva era aplicada antes da linha de atraso, então o ducking era empurrado pelo Delay (até 20 ms fora da grade, variando no modo adaptativo). Agora o ganho é aplicado na saída e calculado no tempo da saída, com compensação da latência.
+- O editor desenhava a grade num retângulo recuado 12 px, mas posicionava e encaixava os nós no retângulo inteiro: os nós nunca caíam nas linhas. Agora grade, nós, scope e playhead usam o mesmo sistema de coordenadas e a mesma função `gridSteps()`.
+- A curva desenhada (Bézier) era diferente da aplicada no áudio (Catmull-Rom em y). Agora o editor desenha amostrando a mesma função do áudio, uma cúbica monotônica sem overshoot.
+- Os presets eram invertidos (começavam em ganho cheio e terminavam em ducking total). Foram refeitos.
+- O parâmetro "Shape" aplicava preset quando o host mudava o valor (automação ou recarga de sessão), apagando a curva do usuário. Os presets agora são botões.
+- Com o transporte parado, a curva continua rodando no BPM do host para pré-escuta.
+
+### Modo adaptativo
+- Antes: autocorrelação de período do baixo (até ~115 mil operações) várias vezes por segundo dentro do loop de amostras, limiar fixo de 0,08 e alinhamento por cruzamento de zero, sem olhar a forma de onda do kick. A mudança de atraso deslizava em 12 ms, causando variação de pitch.
+- Agora: detecção de transiente relativa com limiar ajustável (Kick detect), correlação cruzada normalizada kick × baixo filtrados em 160 Hz e decimados a ~4 kHz (cerca de 8 mil operações por kick), refinamento sub-amostra, histerese contra oscilação e consideração da polaridade (Invert).
+- Os 25 ms de lookahead (reportados ao host como latência) fazem a análise terminar antes do kick chegar à saída. A troca de atraso é um crossfade de 8 ms entre duas leituras, sem glide e sem warble.
+- "Learn 8 hits" mede 8 kicks e grava a mediana no Delay manual.
+
+### Áudio em tempo real
+- Removido o `CriticalSection` travado a cada amostra na thread de áudio. Scope e histórico estéreo agora são lock-free; a curva usa spin-lock com try-lock por bloco e tabela de 2048 pontos.
+- Interpolação Hermite nas leituras de atraso, layouts mono/estéreo e sidechain mono/estéreo/desligado.
+
+### Interface
+- Visual clean em fundo quase preto com um único destaque verde-limão neon: teclas com relevo suave que acendem em limão quando ativas, knobs com arco de valor em neon, ciclo em botões rápidos (1/1 a 1/32), presets em blocos com miniatura da curva e medidores de LED de kick e saída no topo.
+- No display, o kick aparece em branco, o baixo alinhado em limão e a curva de ganho em limão forte.
+- Redimensionável com proporção fixa (60–160%); o tamanho fica salvo na sessão.
+- Mix mostrava "1,0 %" (faixa 0–1 com sufixo de %). Corrigido.
+
+## 1.0 - ajustes após teste
+- **Ducking visível no scope:** o baixo aparece antes (cinza) e depois do ducking (limão) na mesma escala, com o kick em branco.
+- **Clique no silêncio corrigido:** a calibração Stereo L/R subtraía um offset fixo que, com o áudio parado, virava um nível constante modulado pelo ducking. Agora um filtro de DC de 2 Hz trata o DC (também o DC do próprio baixo), e o offset não é mais aplicado.
+- **Smooth (0,1 a 10 ms):** suaviza as bordas do ducking em curvas duras.
+- **Adaptive em tempo real:** além de cada kick, reanalisa a cada 30 ms enquanto o kick soa, detecta kicks mais baixos (padrão -40 dB) e corrige desvios a partir de ~0,2 ms.
+
+- **Balance L/R:** nivela o volume de L e R do baixo em tempo real (janela de 400 ms, correção suave de 150 ms, limite de ±9 dB). Preserva o volume total, não mexe em fase nem timing e congela os ganhos no silêncio. O antigo Stereo L/R virou **Stereo Fix**, a correção de uma vez só que inclui atraso e polaridade.
+
+- **Adaptive só no tempo:** o baixo é apenas atrasado para alinhar com o kick, nunca invertido nem com a fase rodada. Uma análise por kick, a mais próxima do atraso em uso (nunca pula um ciclo), seguindo a mediana dos últimos 3 kicks em passos de no máximo 1 ms, com transição de 15 ms escondida sob o kick. Isso elimina o "roncado" de correções seguidas.
+- **Stereo Fix sem inversão:** corrige nível e só erros reais de tempo entre L e R (até 1 ms); nunca inverte a polaridade nem desloca um lado em meio ciclo.
+
+## 1.0.1
+- **Adaptive nota a nota:** em cada kick compara o baixo com o do kick anterior. Se a nota mudou, ou se o alinhamento atual ficou abaixo de 80% do melhor possível, realinha já naquele kick. Se é a mesma nota, fica parado (só muda se dois kicks seguidos concordarem). Só tempo: nunca inverte nem roda a fase.
+- **Alcance de 35 ms** (antes 20 ms): cobre um ciclo inteiro até ~30 Hz, então notas graves também alinham. O knob Delay vai até 35 ms.
+- **Lookahead de 40 ms** (antes 25 ms): a correção fica pronta e a transição termina antes de o kick soar. A DAW compensa a latência automaticamente.
+- **SYMMETRY (compressão por semiciclo):** divide o baixo em semiciclos pelos cruzamentos por zero dos graves, mede o pico real de cada um e comprime só o semiciclo maior até a média dos dois vizinhos do lado oposto. O lado menor nunca é tocado, o alvo acompanha o decaimento natural da nota e a troca de ganho é uma rampa suave de ~1,5 ms no cruzamento por zero (sem estalo nem zumbido). Usa o lookahead para ver o semiciclo seguinte (funciona até ~25 Hz). Comprimir um lado mexe um pouco nos harmônicos pares, proporcional à assimetria corrigida.
+- Botões 1/16 e 1/32 não são mais cortados e a versão não fica por cima do título.
+
+- **Adaptive alinha o que se ouve:** a análise é ponderada pela curva de ducking (onde o baixo está mudo, peso zero) e cobre até 200 ms após o kick. Com ducking forte, mede onde o baixo volta junto com a cauda do kick, e a troca de alinhamento acontece só enquanto o baixo está mudo (inaudível). Sem ducking, funciona imediato como antes.
+
+## 1.0.2
+- **Alinhamento adaptativo em notas diferentes da tônica do kick:** a decisão continua pronta antes do kick (40 ms de lookahead), mas agora vale para o corpo inteiro do kick (~200 ms), não só para os primeiros 24 ms. O plugin guarda o corpo do kick anterior e prevê o baixo pelo próprio período da nota. Antes, o alinhamento só acertava o ataque, e em notas como 55, 49, 36 e 73 Hz o corpo ficava até invertido.
+- **Segue a nota kick a kick:** em nota sustentada cuja duração de ciclo não divide o tempo, a relação de fase muda a cada kick. Agora ele realinha sempre que o encaixe cai abaixo de 92% do melhor possível. Medido com 8 notas (36–73 Hz): de 19% para 99,6% do ideal.
+- Nota que começa exatamente no kick: no primeiro kick dessa nota ficam só ~25 ms para decidir, então o acerto médio é ~85%. Do segundo kick em diante, ~99%.
+- Baixo que é cópia do próprio kick (layer/mesmo sample) continua com alinhamento exato.
+- **SYMMETRY corrigido acima de ~70 Hz:** os limites de cada semiciclo agora caem no cruzamento por zero real do áudio, e não no do filtro detector, que atrasa conforme a frequência. Cada semiciclo também é medido nele mesmo. Antes, em 82 Hz e 110 Hz a correção passava do ponto e invertia o desequilíbrio (até 1,65:1). Agora fica em 1,00 de 41 a 110 Hz.
+- **Curva por trecho:** cada trecho entre dois pontos tem um losango no meio. Arraste para cima ou para baixo para entortar (Shift = ajuste fino). Clique direito no losango escolhe Exponencial ou Parabólica, duplo clique volta ao automático. Tudo é salvo com a sessão.
+- **SNAP não impede mais criar pontos:** se a linha da grade já tem um ponto, o novo ponto fica onde você clicou. Arrastando, se não há linha da grade entre os vizinhos, o ponto acompanha o mouse em vez de travar.
+- Ferramenta de medição opcional: `-DPHASEXPERT_BUILD_MEASURE=ON` (`Tests/Measure.cpp`).
+
+## Compatibilidade de sessões
+Os pontos da curva, a calibração estéreo e todos os parâmetros são lidos de sessões 0.6. O parâmetro "Shape Preset" deixou de existir. O plugin agora reporta 25 ms de latência ao host.

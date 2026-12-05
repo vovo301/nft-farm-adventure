@@ -1,0 +1,157 @@
+// Measures adaptive alignment per bass note and half-wave symmetry.
+#include <JuceHeader.h>
+#include "PluginProcessor.h"
+#include <cstdio>
+
+namespace
+{
+    constexpr double sr = 48000.0;
+    constexpr int block = 480, beat = 24000;   // 120 BPM
+
+    struct PH final : juce::AudioPlayHead
+    {
+        juce::int64 pos = 0;
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo i; i.setBpm (120.0); i.setIsPlaying (true); i.setTimeInSamples (pos);
+            i.setPpqPosition ((double) pos / beat); return i;
+        }
+    };
+
+    void setP (PhaseXpertAudioProcessor& p, const char* id, float v)
+    { auto* q = p.getValueTreeState().getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); }
+
+    float kickTone (double t)
+    {
+        if (t < 0.0 || t > 0.45) return 0.0f;
+        const double f0 = 110.0, f1 = 48.0, k = 18.0;
+        const double ph = juce::MathConstants<double>::twoPi * (f1 * t + (f0 - f1) * (1.0 - std::exp (-k * t)) / k);
+        return (float) (std::sin (ph) * std::exp (-t / 0.14));
+    }
+
+    // Runs the plugin; returns main-channel output.
+    std::vector<float> run (PhaseXpertAudioProcessor& p, const std::vector<float>& bass, const std::vector<float>& kick)
+    {
+        PH ph; p.setPlayHead (&ph);
+        std::vector<float> out (bass.size());
+        juce::AudioBuffer<float> buf (4, block); juce::MidiBuffer m;
+        for (size_t s = 0; s < bass.size(); s += block)
+        {
+            const int n = (int) juce::jmin ((size_t) block, bass.size() - s);
+            buf.setSize (4, n, false, false, true);
+            for (int i = 0; i < n; ++i)
+            { buf.setSample (0, i, bass[s + i]); buf.setSample (1, i, bass[s + i]); buf.setSample (2, i, kick[s + i]); buf.setSample (3, i, kick[s + i]); }
+            ph.pos = (juce::int64) s; p.processBlock (buf, m);
+            for (int i = 0; i < n; ++i) out[s + i] = buf.getSample (0, i);
+        }
+        return out;
+    }
+
+    // Low-passed copy (what matters for kick/bass summing).
+    std::vector<float> lowpass (const std::vector<float>& x)
+    {
+        juce::dsp::IIR::Filter<float> f1, f2;
+        auto c = juce::dsp::IIR::Coefficients<float>::makeLowPass (sr, 150.0);
+        f1.coefficients = c; f2.coefficients = c;
+        std::vector<float> y (x.size());
+        for (size_t i = 0; i < x.size(); ++i) y[i] = f2.processSample (f1.processSample (x[i]));
+        return y;
+    }
+}
+
+int main (int argc, char**)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    const double notes[] { 41.2, 55.0, 49.0, 65.4, 36.7, 73.4, 46.2, 61.7 };
+    const int kicksPerNote = 4, numNotes = 8;
+    const int total = beat * (kicksPerNote * numNotes + 2);
+
+    // ---------------- alignment
+    {
+        std::vector<float> kick ((size_t) total, 0.0f), bass ((size_t) total, 0.0f);
+        for (int n = 0; n < total; ++n) kick[(size_t) n] = 0.8f * kickTone ((double) (n % beat) / sr);
+        juce::Random rnd (7);
+        for (int note = 0; note < numNotes; ++note)
+        {
+            const int start = juce::jmax (0, beat * (1 + note * kicksPerNote) - (std::getenv ("PX_ONKICK") != nullptr && *std::getenv ("PX_ONKICK") ? 0 : beat / 3));   // note starts a third of a beat before its first kick
+            const int end = juce::jmin (total, start + beat * kicksPerNote);
+            const double f = notes[note], phase0 = rnd.nextDouble() * 6.283;
+            for (int n = start; n < end; ++n)
+            {
+                const double t = (double) (n - start) / sr, w = juce::MathConstants<double>::twoPi * f * t + phase0;
+                const double env = juce::jmin (1.0, t / 0.005) * juce::jmin (1.0, (double) (end - n) / 240.0);
+                bass[(size_t) n] = (float) (0.5 * env * (std::sin (w) + 0.3 * std::sin (2.0 * w)));
+            }
+        }
+        PhaseXpertAudioProcessor p;
+        p.enableAllBuses();
+        p.prepareToPlay (sr, block);
+        setP (p, px::id::adaptive, 1.0f);
+        setP (p, px::id::mix, 0.0f);
+        const auto out = run (p, bass, kick);
+        const int L = p.getLatencySamples();
+        const auto kl = lowpass (kick), bl = lowpass (bass), ol = lowpass (out);
+
+        std::printf ("ALIGNMENT  (achieved / best possible, 1.00 = ideal; window over the kick body)\n");
+        std::printf ("note    kick1  kick2  kick3  kick4   | sum-energy loss vs ideal (dB)\n");
+        double sumRatio = 0; int cnt = 0;
+        for (int note = 0; note < numNotes; ++note)
+        {
+            std::printf ("%5.1fHz", notes[note]);
+            juce::String loss, dbg;
+            for (int k = 0; k < kicksPerNote; ++k)
+            {
+                const int on = beat * (1 + note * kicksPerNote + k);
+                const int W = (int) (0.200 * sr), maxD = (int) (0.035 * sr);
+                auto corrIn = [&] (int d) { double c = 0; for (int i = 0; i < W; ++i) c += (double) kl[(size_t) (on + i)] * bl[(size_t) (on + i - d)]; return c; };
+                double best = -1e9; int bestD = 0; for (int d = 0; d <= maxD; d += 4) { const double c = corrIn (d); if (c > best) { best = c; bestD = d; } }
+                int effD = 0; double effC = -1e9;
+                for (int d = 0; d <= maxD; ++d) { double c = 0; for (int i = 0; i < W; i += 2) c += (double) ol[(size_t) (on + i + L)] * bl[(size_t) (on + i - d)]; if (c > effC) { effC = c; effD = d; } }
+                dbg << juce::String (bestD / 48.0, 1) << "/" << juce::String (effD / 48.0, 1) << " ";
+                double got = 0; for (int i = 0; i < W; ++i) got += (double) kl[(size_t) (on + i)] * ol[(size_t) (on + i + L)];
+                double ek = 0, eb = 0; for (int i = 0; i < W; ++i) { ek += kl[(size_t) (on + i)] * kl[(size_t) (on + i)]; eb += bl[(size_t) (on + i)] * bl[(size_t) (on + i)]; }
+                const double idealSum = ek + eb + 2 * best, gotSum = ek + eb + 2 * got;
+                std::printf ("  %5.2f", best > 0 ? got / best : 0.0);
+                loss << juce::String (10.0 * std::log10 (juce::jmax (1e-9, gotSum) / idealSum), 1) << " ";
+                if (k > 0) { sumRatio += best > 0 ? got / best : 0.0; ++cnt; }
+            }
+            std::printf ("   | %s | best/used ms %s\n", loss.toRawUTF8(), dbg.toRawUTF8());
+        }
+        std::printf ("mean (kicks 2-4): %.3f\n\n", sumRatio / cnt);
+    }
+
+    // ---------------- symmetry
+    std::printf ("SYMMETRY  (positive peak / negative peak; 1.00 = symmetric)\n");
+    for (double f : { 41.2, 55.0, 82.4, 110.0 })
+        for (int decay = 0; decay < 2; ++decay)
+        {
+            const int n = (int) sr * 3;
+            std::vector<float> bass ((size_t) n), kick ((size_t) n, 0.0f);
+            for (int i = 0; i < n; ++i)
+            {
+                const double t = (double) i / sr, w = juce::MathConstants<double>::twoPi * f * t;
+                const double env = decay ? std::exp (-(t - std::floor (t / 0.75) * 0.75) / 0.35) : 1.0;
+                bass[(size_t) i] = (float) (0.4 * env * (std::sin (w) + 0.5 * std::sin (2.0 * w + 0.6) + 0.15 * std::sin (3.0 * w)));
+            }
+            PhaseXpertAudioProcessor p;
+            p.enableAllBuses();
+            p.prepareToPlay (sr, block);
+            setP (p, px::id::mix, 0.0f);
+            setP (p, px::id::symmetry, 1.0f);
+            const auto out = run (p, bass, kick);
+            auto ratio = [&] (const std::vector<float>& x, int from)
+            {
+                // ratio of + to - peaks per cycle, averaged (normalised per local cycle so decay does not bias)
+                const int period = (int) (sr / f); double acc = 0; int c = 0;
+                for (int s = from; s + period < n; s += period)
+                {
+                    float pmax = 0, nmax = 0;
+                    for (int i = s; i < s + period; ++i) { pmax = juce::jmax (pmax, x[(size_t) i]); nmax = juce::jmax (nmax, -x[(size_t) i]); }
+                    if (nmax > 0.01f) { acc += pmax / nmax; ++c; }
+                }
+                return c ? acc / c : 0.0;
+            };
+            std::printf ("%6.1f Hz %-9s in %.2f -> out %.2f\n", f, decay ? "decaying" : "steady", ratio (bass, (int) sr), ratio (out, (int) sr));
+        }
+    return 0;
+}
