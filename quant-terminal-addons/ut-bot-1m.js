@@ -1,4 +1,4 @@
-// versao: 2
+// versao: 3
 // Mesmo UT Bot, com a direcao pela inclinacao da VWAP ligada: feito para o grafico de 1 minuto.
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
@@ -202,7 +202,7 @@ export function sinais(bars, p) {
     risco = ajustarRisco(p, risco); if (!(risco > 0)) continue;
     op = { lado: dir, ent: i, pe: b.close, risco, stop: p.stopFixo || p.stopMax || p.stopMin ? b.close - dir * risco : null, alvo: p.alvo > 0 ? b.close + dir * p.alvo * risco : NaN };
   }
-  return { trail, pos, ema, ops, vwap, semDesl };
+  return { trail, pos, ema, ops, vwap, semDesl, aberta: op };
 }
 
 export default {
@@ -274,7 +274,7 @@ export default {
     else if (A === 'WDO') { if (p.stopModo === 'Fixo' && p.stopFixoWDO > 0) q.stopFixo = p.stopFixoWDO; else if (String(p.stopModo).startsWith('Pela') && p.stopMaxWDO > 0) q.stopMax = p.stopMaxWDO; } q.gammaNeg = true;
     { const G = BT && (BT.ativos || BT)[A] && (BT.ativos || BT)[A].gexHist, d = diaDe(bars[n - 1].time); let k0 = ''; // flip do gamma (ultimo dia antes de hoje)
       for (const k of Object.keys(G || {})) if (k < d && k > k0 && G[k].flip) k0 = k; q.flip = k0 ? G[k0].flip : null; }
-    const { trail, pos, ema, ops, semDesl } = sinais(bars, q);
+    const { trail, pos, ema, ops, semDesl, aberta } = sinais(bars, q);
     const markers = [], sinaisG = [], grande = p.sinal !== 'Pequenos';
     for (const o of ops) {
       const b = bars[o.ent], s = bars[o.saida], ganho = o.lado * (o.ps - o.pe) / o.risco;
@@ -285,6 +285,28 @@ export default {
       }
       markers.push({ time: b.time, position: o.lado > 0 ? 'belowBar' : 'aboveBar', shape: o.lado > 0 ? 'arrowUp' : 'arrowDown', color: o.lado > 0 ? '#26a69a' : '#ef5350', text: o.lado > 0 ? 'Compra' : 'Venda' });
       markers.push({ time: s.time, position: o.lado > 0 ? 'aboveBar' : 'belowBar', shape: 'circle', color: ganho > 0 ? '#26a69a' : '#9e9e9e', text: (ganho >= 0 ? '+' : '') + ganho.toFixed(1) + 'R' });
+    }
+    // operacao aberta agora: a entrada aparece na hora (antes so aparecia depois do alvo ou do stop)
+    const nomeSinal = (o) => (o.lado > 0 ? 'COMPRA' : 'VENDA') + (o.tipo === 'abs' ? ' ABS' : o.tipo === 'exa' ? ' EXAUST' : '');
+    const entradas = new Set(ops.map((o) => bars[o.ent].time));
+    if (aberta) {
+      const b = bars[aberta.ent]; entradas.add(b.time);
+      if (grande) sinaisG.push({ time: b.time, p: aberta.lado > 0 ? b.low : b.high, acima: aberta.lado < 0, dist: p.afastar, cor: aberta.lado > 0 ? '#00c853' : '#ff1744', txt: nomeSinal(aberta) });
+      else markers.push({ time: b.time, position: aberta.lado > 0 ? 'belowBar' : 'aboveBar', shape: aberta.lado > 0 ? 'arrowUp' : 'arrowDown', color: aberta.lado > 0 ? '#26a69a' : '#ef5350', text: aberta.lado > 0 ? 'Compra' : 'Venda' });
+    }
+    // sinal travado: se as condicoes valeram em algum momento da vela, a marca fica (mesmo que a vela feche diferente)
+    if (typeof window !== 'undefined') {
+      const memo = (globalThis.QT_UT_MEMO ||= {}), chave = 'ut1|' + A + '|' + (n > 1 ? bars[n - 1].time - bars[n - 2].time : 0);
+      const L = (memo[chave] ||= []), ultT = bars[n - 1].time;
+      if (aberta && aberta.ent === n - 1 && !L.some((x) => x.time === ultT)) L.push({ time: ultT, lado: aberta.lado, txt: nomeSinal(aberta) });
+      for (const x of L) {
+        if (entradas.has(x.time)) continue;
+        const k = bars.findIndex((b) => b.time === x.time); if (k < 0) continue;
+        const fechou = k < n - 1, b = bars[k];
+        if (grande) sinaisG.push({ time: x.time, p: x.lado > 0 ? b.low : b.high, acima: x.lado < 0, dist: p.afastar, cor: fechou ? '#757575' : x.lado > 0 ? '#00c853' : '#ff1744', txt: x.txt + (fechou ? ' (vela fechou sem confirmar)' : '') });
+        else markers.push({ time: x.time, position: x.lado > 0 ? 'belowBar' : 'aboveBar', shape: x.lado > 0 ? 'arrowUp' : 'arrowDown', color: fechou ? '#757575' : x.lado > 0 ? '#26a69a' : '#ef5350', text: fechou ? 'nao confirmou' : x.txt });
+      }
+      if (L.length > 200) L.splice(0, L.length - 200);
     }
     if (p.semDesl === 'Sim') for (const x of semDesl) { // vendedor forte sem resultado = absorvido em baixo (e o contrario)
       const b = bars[x.i], k = Math.abs(x.d) >= 10000 ? Math.round(x.d / 1000) + 'k' : (x.d / 1000).toFixed(1) + 'k';
