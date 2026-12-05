@@ -9,16 +9,22 @@
 //| lado: 1 = agressor comprador, -1 = agressor vendedor, 0 = sem    |
 //| agressor (leilao/cruzamento). O horario e o do servidor da       |
 //| corretora (para a B3, normalmente o de Brasilia).                |
+//| Book (v1.10): qt_book_WIN_AAAAMMDD.csv, uma foto a cada N seg:   |
+//|   tempo_ms;preco:quantidade:lado|preco:quantidade:lado|...      |
+//| lado: 1 = ordem de compra parada (bid), -1 = de venda (ask).     |
 //+------------------------------------------------------------------+
 #property copyright "Quant Terminal - uso pessoal"
-#property version   "1.00"
+#property version   "1.10"
 #property description "Grava os negocios do WIN e do WDO para o Quant Terminal. So le dados: nao envia ordens."
 
 input string Simbolos   = "WIN$N;WDO$N"; // Simbolos separados por ; (ex.: WINZ26;WDOF27)
 input int    IntervaloMs = 1000;          // De quanto em quanto tempo gravar (milissegundos)
+input bool   GravarBook  = true;          // Gravar o book (ordens paradas) para o mapa de calor
+input int    BookSeg     = 2;             // Foto do book a cada N segundos
 
 string sims[];
-long   ultimo[];   // tempo (ms) do ultimo negocio gravado
+long   ultimo[];
+long   bookEm = 0;  // ultima foto do book (ms)   // tempo (ms) do ultimo negocio gravado
 int    naMesma[];  // quantos negocios ja gravados com esse mesmo tempo
 
 //--- nome do ativo no arquivo: WIN ou WDO (as 3 primeiras letras)
@@ -96,6 +102,8 @@ int OnInit()
       ultimo[i] = inicioDia; // primeira vez no dia: grava desde a abertura
       naMesma[i] = 0;
       RetomarDoArquivo(i);
+      if(GravarBook && !MarketBookAdd(sims[i]))
+         PrintFormat("QT_Fluxo: a corretora nao liberou o book de %s (o mapa de calor fica sem ordens paradas).", sims[i]);
      }
    EventSetMillisecondTimer(MathMax(200, IntervaloMs));
    PrintFormat("QT_Fluxo: gravando %s na pasta comum do MetaTrader (Files). So leitura, nenhuma ordem.", Simbolos);
@@ -105,12 +113,45 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    EventKillTimer();
+   if(GravarBook)
+      for(int i = 0; i < ArraySize(sims); i++)
+         MarketBookRelease(sims[i]);
   }
 
 void OnTimer()
   {
    for(int i = 0; i < ArraySize(sims); i++)
       Gravar(i);
+   long agora = (long)TimeTradeServer() * 1000;
+   if(GravarBook && agora - bookEm >= (long)MathMax(1, BookSeg) * 1000)
+     {
+      bookEm = agora;
+      for(int i = 0; i < ArraySize(sims); i++)
+         GravarBookFoto(i, agora);
+     }
+  }
+
+//--- uma foto do book: todas as ordens paradas que a corretora mostra
+void GravarBookFoto(const int i, const long agora)
+  {
+   MqlBookInfo b[];
+   if(!MarketBookGet(sims[i], b) || ArraySize(b) == 0)
+      return;
+   string linha = StringFormat("%I64d;", agora);
+   for(int k = 0; k < ArraySize(b); k++)
+     {
+      int lado = (b[k].type == BOOK_TYPE_BUY || b[k].type == BOOK_TYPE_BUY_MARKET) ? 1 : -1;
+      linha += StringFormat("%s%s:%I64d:%d", k ? "|" : "", DoubleToString(b[k].price, 2), b[k].volume, lado);
+     }
+   MqlDateTime d;
+   TimeToStruct((datetime)(agora / 1000), d);
+   string arq = StringFormat("qt_book_%s_%04d%02d%02d.csv", Ativo(sims[i]), d.year, d.mon, d.day);
+   int h = FileOpen(arq, FILE_READ | FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE);
+   if(h == INVALID_HANDLE)
+      return;
+   FileSeek(h, 0, SEEK_END);
+   FileWriteString(h, linha + "\r\n");
+   FileClose(h);
   }
 
 void Gravar(const int i)

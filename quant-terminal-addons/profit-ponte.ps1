@@ -7,6 +7,9 @@
 # Usa a SUA planilha (profit-rtd.xlsx, em Documentos ou subpastas): no Profit, Exportar em Tempo Real > RTD > Copiar,
 # colado no Excel. Abre essa planilha no EXCEL da Microsoft (EXCEL.EXE, nao o WPS) e acha as linhas WINFUT / WDOFUT
 # (ou DOLFUT) e as colunas Ultimo, Quantidade, Agr. Compra e Agr. Venda.
+# Book (mapa de calor): no Profit, Livro de Ofertas do WINFUT > Exportar para o Excel (RTD), colado numa aba chamada
+# "livro WIN" (e outra "livro WDO"), celula A1. A ponte acha as colunas de preco e quantidade de compra e de venda
+# e grava uma foto a cada 2 s em data\profit\qt_book_WIN_AAAAMMDD.csv (tempo;preco:qtd:lado|...).
 param([int]$IntervaloMs = 250, [string]$Arquivo = '', [string]$Win = 'WINFUT_F_0', [string]$Wdo = 'WDOFUT_F_0')
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent $PSScriptRoot
@@ -117,6 +120,59 @@ Write-Host ("Lendo: " + (($fontes | ForEach-Object { $_.nome }) -join ', '))
 if ($fontes | Where-Object { $_.nome -like 'DOL*' -and -not $_.extra }) { Write-Host 'Aviso: DOLFUT e o dolar cheio (contratos 5x maiores que o WDO). Para o mini dolar use WDOFUT no Profit.' }
 if ($fontes | Where-Object { -not $_.extra -and -not $_.col.agc }) { Write-Host 'Aviso: sem as colunas Agr. Compra / Agr. Venda o lado do agressor sera estimado pelo preco.' }
 
+# ---------- livro de ofertas (book) ----------
+function LivrosDaPasta($wb) {
+  $res = @()
+  foreach ($sh in @($wb.Worksheets)) {
+    $nm = SemAcento $sh.Name
+    if ($nm -notmatch 'livro|book|ofertas') { continue }
+    $ativo = if ($nm -match 'win|ind') { 'WIN' } elseif ($nm -match 'wdo|dol') { 'WDO' } else { $null }
+    if (-not $ativo) { continue }
+    for ($l = 1; $l -le 6; $l++) {
+      $h = @{}
+      for ($c = 1; $c -le 24; $c++) { $h[$c] = SemAcento ($sh.Cells.Item($l, $c).Text) }
+      $pc = $null; $pv = $null; $qtds = @(); $qc = $null; $qv = $null
+      foreach ($c in 1..24) {
+        $t = $h[$c]; if (-not $t) { continue }
+        $ehQtd = $t -match '^(qtd|qtde|quant|quantidade)'
+        if ($t -match 'compra' -and $t -match 'pre') { $pc = $c } elseif ($t -match 'venda' -and $t -match 'pre') { $pv = $c }
+        elseif ($t -match 'compra' -and $ehQtd) { $qc = $c } elseif ($t -match 'venda' -and $ehQtd) { $qv = $c }
+        elseif ($t -eq 'compra' -or $t -eq 'oferta compra') { $pc = $c } elseif ($t -eq 'venda' -or $t -eq 'oferta venda') { $pv = $c }
+        elseif ($ehQtd) { $qtds += $c }
+      }
+      if ($pc -and $pv) {
+        if (-not $qc) { $qc = ($qtds | Where-Object { [Math]::Abs($_ - $pc) -lt [Math]::Abs($_ - $pv) } | Sort-Object { [Math]::Abs($_ - $pc) } | Select-Object -First 1) }
+        if (-not $qv) { $qv = ($qtds | Where-Object { [Math]::Abs($_ - $pv) -lt [Math]::Abs($_ - $pc) } | Sort-Object { [Math]::Abs($_ - $pv) } | Select-Object -First 1) }
+        if ($qc -and $qv) { $res += @{ ativo = $ativo; sh = $sh; lin = $l + 1; pc = $pc; qc = $qc; pv = $pv; qv = $qv }; break }
+      }
+    }
+  }
+  return $res
+}
+$livros = @(); try { $livros = @(LivrosDaPasta $wb) } catch { }
+if ($livros.Count) { Write-Host ("Book (livro de ofertas): " + (($livros | ForEach-Object { $_.ativo + ' na aba ' + $_.sh.Name }) -join ', ')) }
+else { Write-Host 'Sem aba de livro de ofertas (para o mapa de calor do book, exporte o Livro de Ofertas do Profit numa aba "livro WIN").' }
+$ultimoBook = [DateTime]::MinValue
+function GravarBook($dia) {
+  foreach ($lv in $livros) {
+    try {
+      $n = 60; $mc = [Math]::Max([Math]::Max($lv.pc, $lv.qc), [Math]::Max($lv.pv, $lv.qv))
+      $v = $lv.sh.Range($lv.sh.Cells.Item($lv.lin, 1), $lv.sh.Cells.Item($lv.lin + $n - 1, $mc)).Value2
+      $soma = @{}
+      for ($i = 1; $i -le $n; $i++) {
+        foreach ($par in @(@($lv.pc, $lv.qc, 1), @($lv.pv, $lv.qv, -1))) {
+          $pr = Num $v[$i, $par[0]]; $q = Num $v[$i, $par[1]]
+          if ($pr -gt 0 -and $q -gt 0) { $k = $pr.ToString($inv) + ':' + $par[2]; if ($soma.ContainsKey($k)) { $soma[$k] += $q } else { $soma[$k] = $q } }
+        }
+      }
+      if (-not $soma.Count) { continue }
+      $itens = $soma.GetEnumerator() | ForEach-Object { $pp = $_.Key -split ':'; $pp[0] + ':' + [Math]::Round($_.Value) + ':' + $pp[1] }
+      $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+      [IO.File]::AppendAllText((Join-Path $pasta ("qt_book_" + $lv.ativo + "_$dia.csv")), "$ms;" + ($itens -join '|') + "`n")
+    } catch { }
+  }
+}
+
 Write-Host 'Ponte Profit -> Quant Terminal ligada. Deixe o Profit e o Excel abertos durante o pregao.'
 $est = @{}
 $ultimoAviso = [DateTime]::MinValue
@@ -189,6 +245,7 @@ while ($true) {
     }
     $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; neg = $neg; ult = $ult; dia = $dia }
   }
+  if ($livros.Count -and ([DateTime]::UtcNow - $ultimoBook).TotalMilliseconds -ge 2000) { $ultimoBook = [DateTime]::UtcNow; GravarBook $dia }
   # ultimo preco de todas as linhas (WIN, WDO, DI1F29, INDZ26...) a cada 1 s: o Radar e o semaforo leem pelo terminal
   if (([DateTime]::UtcNow - $ultimaCot).TotalMilliseconds -ge 1000) {
     $ultimaCot = [DateTime]::UtcNow

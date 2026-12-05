@@ -5,6 +5,7 @@
 // Ele atualiza a cada 2 segundos:
 //   data/imports/WIN.csv e WDO.csv   -> as velas (dias anteriores da B3 + hoje ao vivo)
 //   custom/qt-vivo.json              -> volume por preço de hoje, com o lado REAL do agressor (footprint, bolhas, CVD, perfil)
+//   custom/qt-book.json              -> book (ordens paradas) por minuto, para o mapa de calor (robo QT_Fluxo 1.10 ou mais novo)
 // Opções:  --pasta "C:\...\MetaQuotes\Terminal\Common\Files"   (se o MT5 guardar em outro lugar)
 //          --fuso -3   (fuso do horário do servidor da corretora; B3 normalmente é o de Brasília, -3)
 import fs from 'node:fs';
@@ -19,6 +20,46 @@ const FUSO_MS = -Number(arg('--fuso', '-3')) * 3600 * 1000; // soma ao horário 
 const ATIVOS = { WIN: { tick: 5, maxLote: 30000 }, WDO: { tick: 0.5, maxLote: 10000 }, BIT: { tick: 20, maxLote: 1000 } };
 const IMPORTS = path.join(RAIZ, 'data', 'imports');
 const VIVO = path.join(RAIZ, 'custom', 'qt-vivo.json');
+const BOOK = path.join(RAIZ, 'custom', 'qt-book.json');
+// book: media das fotos de cada minuto, por preco (+ compra parada, - venda parada)
+const book = {};
+function zerarBook() { for (const a of Object.keys(ATIVOS)) book[a] = { pos: 0, resto: '', min: new Map(), agora: null, mudou: false }; }
+zerarBook();
+function lerBook(a) {
+  const arq = path.join(PASTA, `qt_book_${a}_${dia}.csv`), E = book[a];
+  let st; try { st = fs.statSync(arq); } catch { return; }
+  if (st.size < E.pos) { E.pos = 0; E.resto = ''; E.min.clear(); }
+  if (st.size === E.pos) return;
+  const fd = fs.openSync(arq, 'r'), buf = Buffer.alloc(Math.min(st.size - E.pos, 64 * 1024 * 1024));
+  fs.readSync(fd, buf, 0, buf.length, E.pos); fs.closeSync(fd); E.pos += buf.length;
+  const linhas = (E.resto + buf.toString('latin1')).split(/\r?\n/); E.resto = linhas.pop();
+  for (const l of linhas) {
+    const k = l.indexOf(';'); if (k < 0) continue;
+    const ms = Number(l.slice(0, k)) + FUSO_MS, t = Math.floor(ms / 60000) * 60, niveis = [];
+    for (const x of l.slice(k + 1).split('|')) { const [pr, q, ld] = x.split(':').map(Number); if (pr > 0 && q > 0) niveis.push([pr, ld > 0 ? q : -q]); }
+    if (!niveis.length) continue;
+    let m = E.min.get(t); if (!m) E.min.set(t, (m = { n: 0, soma: new Map() }));
+    m.n++; for (const [pr, q] of niveis) m.soma.set(pr, (m.soma.get(pr) || 0) + q);
+    E.agora = { t: Math.floor(ms / 1000), niveis }; E.mudou = true;
+  }
+}
+function gravarBook() {
+  if (!Object.values(book).some((E) => E.mudou) || Date.now() - (gravarBook.em || 0) < 3000) return;
+  gravarBook.em = Date.now();
+  const out = { versao: Date.now(), ativos: {} };
+  for (const a of Object.keys(ATIVOS)) {
+    const E = book[a]; if (!E.min.size) continue;
+    const t = [], m = [], tick = ATIVOS[a].tick;
+    for (const [tt, x] of [...E.min].sort((p, q) => p[0] - q[0]).slice(-600)) {
+      const ps = [...x.soma.keys()], lo = Math.min(...ps), hi = Math.max(...ps), linha = [lo];
+      for (let k = 0; k <= Math.round((hi - lo) / tick); k++) linha.push(Math.round((x.soma.get(Math.round((lo + k * tick) * 100) / 100) || 0) / x.n));
+      t.push(tt); m.push(linha);
+    }
+    out.ativos[a] = { tick, t, m, agora: E.agora };
+    E.mudou = false;
+  }
+  gravarSeguro(BOOK, JSON.stringify(out));
+}
 
 if (!fs.existsSync(PASTA)) {
   console.log(`Nao achei a pasta do MetaTrader: ${PASTA}`);
@@ -154,13 +195,15 @@ console.log('Deixe esta janela aberta durante o pregao. No terminal: abra CSV:WI
 
 let ultimoAviso = 0;
 async function cicloCorpo() {
-  if (hojeStr() !== dia) { dia = hojeStr(); zerar(); for (const a of Object.keys(ATIVOS)) carregarHistorico(a); }
+  if (hojeStr() !== dia) { dia = hojeStr(); zerar(); zerarBook(); for (const a of Object.keys(ATIVOS)) carregarHistorico(a); }
   let novos = 0;
   for (const a of Object.keys(ATIVOS)) {
     novos += ler(a);
     if (historicoMudou(a)) { carregarHistorico(a); estado[a].mudou = true; }
     if (lerFpHoje(a)) estado[a].mudou = true;
   }
+  for (const a of Object.keys(ATIVOS)) { try { lerBook(a); } catch { /* sem book */ } }
+  gravarBook();
   try { fs.writeFileSync(BATIMENTO, JSON.stringify({ em: Date.now(), pasta: PASTA })); } catch { /* ok */ }
   if (Object.values(estado).some((E) => E.mudou)) {
     const vivo = { versao: Date.now(), fonte: 'ao-vivo', ativos: {}, velas: {}, velas30: {} };
