@@ -1,4 +1,4 @@
-// versao: 4
+// versao: 5
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
 // O problema: em cada correcao da tendencia ele vira contra ela. Aqui:
@@ -25,6 +25,19 @@ export function deltaPorVela(bars, A, FP) {
       delta[i] = (Number.isFinite(delta[i]) ? delta[i] : 0) + dl;
     }
   }
+  // ao vivo (MT5 ou Profit pelo mt5-sync/profit-ponte): lado real do agressor, sem o atraso da B3
+  const V = globalThis.QT_VIVO && globalThis.QT_VIVO.ativos && globalThis.QT_VIVO.ativos[A];
+  if (V && V.t && V.hp) {
+    let i = 0; const feitos = new Set();
+    for (let m = 0; m < V.t.length; m++) {
+      const t = V.t[m], h = V.hp[m]; if (!h) continue;
+      while (i < n - 1 && bars[i + 1].time <= t) i++;
+      if (bars[i].time > t) continue;
+      if (!feitos.has(i)) { feitos.add(i); delta[i] = 0; } // o ao vivo substitui a B3 nessa vela
+      let dl = 0; for (let k = 0; 1 + 3 * k < h.length; k++) dl += h[1 + 3 * k] - h[2 + 3 * k];
+      delta[i] += dl;
+    }
+  }
   return delta;
 }
 // Big Trades: as mesmas ordens grandes do indicador Big Trades (custom/bigtrades.json), para pesar no sinal
@@ -39,6 +52,8 @@ export function bigPorVela(bars, A, dados, minimo) { // saldo das ordens grandes
     let lo = 0, hi = n - 1; while (lo < hi) { const k = (lo + hi + 1) >> 1; if (bars[k].time <= t) lo = k; else hi = k - 1; }
     saldo[lo] += lado * q;
   }
+  let ult = 0; for (const d of Object.keys(X.dias)) { const L = X.dias[d].lista || []; if (L.length) ult = Math.max(ult, L[L.length - 1][0]); }
+  saldo.ate = ult; // depois disso a B3 ainda nao mandou as ordens: o filtro nao bloqueia
   return saldo;
 }
 const minutoBR = (t) => (((t - 10800) % 86400) + 86400) % 86400 / 60;
@@ -118,7 +133,7 @@ export function sinais(bars, p) {
     }
     if (p.vwap && (virou > 0 ? b.close < vwap[i] : b.close > vwap[i])) continue;
     if (p.soComDelta && !Number.isFinite(dl[i])) continue;
-    if (p.bt) { // Big Trades a favor nas ultimas velas (ordens grandes do lado do sinal maiores que do outro lado)
+    if (p.bt && bars[i].time <= (p.bt.ate || Infinity)) { // Big Trades a favor nas ultimas velas (ordens grandes do lado do sinal maiores que do outro lado)
       let sd = 0; for (let j = Math.max(0, i - p.btJanela); j <= i; j++) sd += p.bt[j];
       if (virou * sd < 0 || (p.btExigir && virou * sd <= 0)) continue;
     }
@@ -155,7 +170,7 @@ export default {
     { key: 'btJanela', label: 'Peso Big Trades: ultimas N velas', type: 'int', default: 10, min: 1, max: 60 },
     { key: 'btWIN', label: 'Peso Big Trades: ordem grande no WIN (contratos)', type: 'int', default: 1000, min: 10 },
     { key: 'btWDO', label: 'Peso Big Trades: ordem grande no WDO (contratos)', type: 'int', default: 600, min: 10 },
-    { key: 'semDesl', label: 'Marcar agressao forte sem deslocamento (delta sem resultado)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
+    { key: 'semDesl', label: 'Marcar agressao forte sem deslocamento (delta sem resultado)', type: 'select', default: 'Nao', options: ['Sim', 'Nao'] },
     { key: 'janelaDesl', label: 'Sem deslocamento: o preco nao passou da vela em N velas', type: 'int', default: 3, min: 1, max: 20 },
     { key: 'alvo', label: 'Alvo em R (0 = sai so na linha)', type: 'float', default: 0, min: 0, max: 10, step: 0.5 },
     { key: 'horario', label: 'Horario de entradas (WIN/WDO)', type: 'select', default: '09:15 as 17:00', options: ['09:15 as 17:00', 'Qualquer horario'] },
