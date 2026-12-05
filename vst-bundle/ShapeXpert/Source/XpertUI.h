@@ -675,7 +675,7 @@ namespace xui
             {
                 const float db = juce::Decibels::gainToDecibels (fftData[(size_t) k] * scale, -120.0f);
                 auto& s = spectrum[(size_t) k];
-                s += (db - s) * (db > s ? 0.6f : 0.22f);
+                s += (db - s) * (db > s ? 0.35f : 0.12f);
             }
             repaint();
         }
@@ -735,27 +735,53 @@ namespace xui
 
             // Spectrum (+3 dB/oct tilt around 1 kHz so a mix reads roughly flat).
             const double sr = processor.getCurrentSampleRate();
-            juce::Path line;
-            bool started = false;
-            for (float x = plot.getX(); x <= plot.getRight(); x += 1.5f)
+            // Power average per pixel column, then ~1/6-octave smoothing across columns: a rounded line, no spikes.
+            const int cols = juce::jmax (2, (int) (plot.getWidth() / 2.0f));
+            const float colW = plot.getWidth() / (float) (cols - 1);
+            std::vector<float> dbs ((size_t) cols);
+            for (int i = 0; i < cols; ++i)
             {
-                const float f0 = freqForX (x), f1 = freqForX (x + 1.5f);
+                const float x = plot.getX() + (float) i * colW;
+                const float f0 = freqForX (x - colW * 0.5f), f1 = freqForX (x + colW * 0.5f);
                 const float b0 = (float) (f0 * fftSize / sr), b1 = (float) (f1 * fftSize / sr);
-                float db = -120.0f;
+                float power = 0.0f;
                 if (b1 - b0 < 1.0f)
                 {
                     const float bc = juce::jlimit (0.0f, (float) (fftSize / 2 - 1), 0.5f * (b0 + b1));
                     const int k = (int) bc;
                     const float t = bc - (float) k;
-                    db = spectrum[(size_t) k] + (spectrum[(size_t) k + 1] - spectrum[(size_t) k]) * t;
+                    power = juce::Decibels::decibelsToGain (spectrum[(size_t) k] + (spectrum[(size_t) k + 1] - spectrum[(size_t) k]) * t);
+                    power *= power;
                 }
                 else
-                    for (int k = juce::jmax (0, (int) b0); k <= juce::jmin (fftSize / 2, (int) b1); ++k)
-                        db = juce::jmax (db, spectrum[(size_t) k]);
-                db += 3.0f * std::log2 (juce::jmax (20.0f, 0.5f * (f0 + f1)) / 1000.0f);
-                const float y = juce::jlimit (plot.getY(), plot.getBottom(), yForDb (db));
-                if (! started) { line.startNewSubPath (x, y); started = true; }
-                else line.lineTo (x, y);
+                {
+                    int num = 0;
+                    for (int k = juce::jmax (0, (int) b0); k <= juce::jmin (fftSize / 2, (int) b1); ++k, ++num)
+                    {
+                        const float g = juce::Decibels::decibelsToGain (spectrum[(size_t) k]);
+                        power += g * g;
+                    }
+                    power /= (float) juce::jmax (1, num);
+                }
+                dbs[(size_t) i] = 10.0f * std::log10 (power + 1.0e-14f)
+                                + 3.0f * std::log2 (juce::jmax (20.0f, freqForX (x)) / 1000.0f);   // +3 dB/oct tilt around 1 kHz
+            }
+            const int radius = juce::jmax (1, juce::roundToInt (plot.getWidth() / 60.0f / colW));   // ~1/6 octave
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                const auto src = dbs;
+                for (int i = 0; i < cols; ++i)
+                {
+                    float sum = 0.0f; int num = 0;
+                    for (int j = juce::jmax (0, i - radius); j <= juce::jmin (cols - 1, i + radius); ++j) { sum += src[(size_t) j]; ++num; }
+                    dbs[(size_t) i] = sum / (float) num;
+                }
+            }
+            juce::Path line;
+            for (int i = 0; i < cols; ++i)
+            {
+                const juce::Point<float> pt (plot.getX() + (float) i * colW, juce::jlimit (plot.getY(), plot.getBottom(), yForDb (dbs[(size_t) i])));
+                if (i == 0) line.startNewSubPath (pt); else line.lineTo (pt);
             }
             juce::Path fill (line);
             fill.lineTo (plot.getRight(), plot.getBottom());

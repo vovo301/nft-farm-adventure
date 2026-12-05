@@ -79,7 +79,7 @@ void EnvelopeGraph::paint (juce::Graphics& g)
     const float floorDb = -rangeDb;
     const float riseTau = riseMs * 0.3f, fallTau = sx::EnvelopeShaperBand::fallTimeMs (length) * 0.5f;
     const float tl = onsetMs + juce::jmax (riseMs + 2.0f, length);
-    // Sample the envelope, then round every corner with two passes of a moving average (no pointy tips).
+    // Sample the envelope with the same two-stage smoothing the audio uses.
     constexpr float dt = 0.25f;
     const int count = (int) (windowMs / dt) + 1;
     std::vector<float> lv ((size_t) count);
@@ -92,17 +92,6 @@ void EnvelopeGraph::paint (juce::Graphics& g)
         stage = cf * stage + (1.0f - cf) * target;
         level = cf * level + (1.0f - cf) * stage;
         lv[(size_t) k] = level;
-    }
-    const int radius = juce::jmax (2, (int) (juce::jlimit (3.0f, 12.0f, length * 0.25f) / dt));
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        std::vector<float> src (lv);
-        for (int k = 0; k < count; ++k)
-        {
-            float sum = 0.0f; int num = 0;
-            for (int j = juce::jmax (0, k - radius); j <= juce::jmin (count - 1, k + radius); ++j) { sum += src[(size_t) j]; ++num; }
-            lv[(size_t) k] = sum / (float) num;
-        }
     }
     juce::Path curve;
     for (int k = 0; k < count; ++k)
