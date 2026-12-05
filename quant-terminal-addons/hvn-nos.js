@@ -1,4 +1,4 @@
-// versao: 3
+// versao: 5
 // HVN - nos de volume (estilo mapa de liquidez). Le o volume por preco de cada minuto (o mesmo do footprint,
 // custom/fp/<ATIVO>-<dia>.json, dados da B3) e marca os precos onde o volume acumulado do dia ficou bem acima do
 // normal. Cada no vira uma linha (amarelo -> laranja -> vermelho = mais forte) que segue para a direita ate ser
@@ -23,7 +23,7 @@ export default {
     { key: 'presos', label: 'Marcar vendedores/compradores presos', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'dominio', label: 'Presos: lado agressor com pelo menos X% do volume do no', type: 'int', default: 55, min: 50, max: 90 },
     { key: 'opac', label: 'Area do no: opacidade (%)', type: 'int', default: 30, min: 5, max: 90 },
-    { key: 'perfil', label: 'Perfil de volume de cada dia (no inicio do dia)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
+    { key: 'perfil', label: 'Perfil de volume de cada dia (melhor usar o indicador Perfil de volume diario)', type: 'select', default: 'Nao', options: ['Sim', 'Nao'] },
     { key: 'diasPerfil', label: 'Perfil: quantos dias', type: 'int', default: 5, min: 1, max: 20 },
     { key: 'largura', label: 'Perfil: largura (% do dia)', type: 'int', default: 30, min: 5, max: 100 },
     { key: 'area', label: 'Perfil: area de valor (% do volume)', type: 'int', default: 70, min: 50, max: 95 },
@@ -109,8 +109,10 @@ export default {
       }
       no.cons = q;
     }
-    const res = { ...vazio, nos: { linhas: linhas.map((x) => ({ de: x.de, ate: x.ate || null, p: x.p, f: x.f, abs: x.abs, meia: passo / 2, opac: p.opac / 100,
-      txt: fmt(x.q) + (x.abs ? ' absorcao' : ''), cons: 'consumido ' + fmt(x.cons) })), zonas } };
+    const inicioDia = {}; for (const b of bars) { const d = diaDe(b.time); if (!(d in inicioDia)) inicioDia[d] = b.time; }
+    const ultimo = bars[n - 1].time; // o no sai do perfil (inicio do dia em que nasceu) e vai ate o preco, sem passar da ultima vela
+    const res = { ...vazio, nos: { linhas: linhas.map((x) => ({ de: inicioDia[diaDe(x.de)] ?? x.de, ate: x.ate || ultimo, p: x.p, f: x.f, abs: x.abs, meia: passo / 2, opac: p.opac / 100,
+      txt: fmt(x.q) + (x.abs ? ' absorcao' : ''), cons: 'consumido ' + fmt(x.cons) })), zonas: zonas.map((z) => ({ ...z, ate: z.ate || ultimo })) } };
     if (p.perfil === 'Sim') { // um perfil por dia, preso no inicio do dia (negocios da B3; depois do ultimo minuto da B3, as velas do grafico)
       const diasP = [...new Set(bars.map((b) => diaDe(b.time)))].sort().slice(-p.diasPerfil), perfis = [];
       for (const d of diasP) {
