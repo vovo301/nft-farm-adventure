@@ -1048,7 +1048,7 @@ for (const ativo of LISTA) {
     }
     if (fechado && fs.existsSync(arqVazio)) continue; // a B3 ja nao tinha esse dia
     process.stdout.write(`${data} ${tk}: baixando os negocios da B3... `);
-    let zip; try { zip = await baixar(tk, data); } catch (e) { if (fechado) throw e; zip = null; console.log(e.message); resumoHoje[ativo] = `${tk} falhou o download (${e.message.slice(0, 60)})`; continue; } // hoje: segue com os outros ativos
+    let zip; try { zip = await baixar(tk, data); } catch (e) { console.log(e.message + ' (pulei esse dia, tento de novo na proxima atualizacao)'); if (!fechado) resumoHoje[ativo] = `${tk} falhou o download (${e.message.slice(0, 60)})`; continue; } // B3 fora do ar (504 etc.): segue com os outros dias e ativos
     if (!fechado) resumoHoje[ativo] = zip ? '' : `${tk} sem negocios na B3 ainda`;
     if (!zip) { console.log('sem negocios nesse dia'); if (fechado && !ZIPS) fs.writeFileSync(arqVazio, ''); continue; }
     const { minutos, negocios, ordens, velas30: v30 } = await minutosDoArquivo(zip, data, A.tick, A.lote, A.piso);
