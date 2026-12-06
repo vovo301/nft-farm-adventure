@@ -78,6 +78,12 @@ Testes offline (opcional): `cmake -B build -DPHASEXPERT_BUILD_TESTS=ON` e rode `
 - **Adaptive com ducking sem atraso de um kick:** antes, com ducking, a análise esperava o baixo voltar do duck. A decisão saía tarde demais e só era aplicada no kick seguinte, com o alinhamento do kick anterior, o que causava variação de timbre e cancelamento no sub. Agora a decisão sai 24 ms após o kick, usando o corpo previsto e a curva de ducking (conhecida de antemão pela grade), e é aplicada no próprio kick, enquanto o baixo está mudo. Medido: de 15% para ~90% do ideal.
 - Na mesma nota, o realinhamento escolhe a posição equivalente mais próxima da atual. O salto fica menor, então a transição (quando o duck não muta o baixo) não cancela o sub.
 - **SYMMETRY no início do transiente:** o primeiro semiciclo de uma nota usava como referência o fim, já decaído, da nota anterior (ou silêncio), e a correção passava do ponto (até 1,21:1). Agora, num início de nota, só o semiciclo seguinte serve de referência, e o primeiro ciclo já sai equilibrado (0,99 a 1,00).
+- **Correções no detector para notas diferentes da tônica do kick:**
+  - a curva de ducking era avaliada deslocada pelo delay em uso (até 35 ms) e agora é avaliada no tempo do kick;
+  - o filtro passa-alta de 25 Hz do detector girava a fase de um kick de 43 Hz e de um baixo de 65 Hz por quantidades diferentes; agora o corte é em 8 Hz;
+  - o corpo do kick passa a ser guardado sempre, mesmo quando o kick e o baixo combinam pouco (antes, uma nota diferente podia travar o detector para sempre);
+  - o corpo guardado é alinhado ao kick atual, e o período do baixo é medido com precisão abaixo de uma amostra.
+- **Limite físico:** com o kick e o baixo em notas diferentes (ex.: kick em Fá a 43,6 Hz e baixo em Dó a 65,4 Hz), as duas notas batem uma contra a outra (~22 vezes por segundo). Onde se sobrepõem com níveis parecidos sempre haverá algum vale, qualquer que seja o atraso. O alinhamento só muda onde ele cai. Medido: o plugin fica a até ~1 dB do melhor atraso possível em 55, 58 e 65 Hz, e a ~5 dB em 49 Hz.
 - Ferramenta de medição opcional: `-DPHASEXPERT_BUILD_MEASURE=ON` (`Tests/Measure.cpp`).
 
 ## Compatibilidade de sessões

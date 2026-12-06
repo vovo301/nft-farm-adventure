@@ -136,6 +136,72 @@ int main (int argc, char**)
         std::printf ("mean (kicks 2-4): %.3f\n\n", sumRatio / cnt);
     }
 
+    // ---------------- handover: kick tail -> bass (sum envelope dip), Classic ducking
+    {
+        std::printf ("HANDOVER  (deepest dip of kick+bass while the bass comes in, dB vs steady bass; plugin / best fixed delay)\n");
+        const double fF = 43.65;
+        auto kickF = [&] (double t)
+        {
+            if (t < 0.0 || t > 0.6) return 0.0f;
+            const double f0 = 140.0, f1 = fF, k = 25.0;
+            const double ph = juce::MathConstants<double>::twoPi * (f1 * t + (f0 - f1) * (1.0 - std::exp (-k * t)) / k);
+            return (float) (0.9 * std::sin (ph) * std::exp (-t / 0.22));
+        };
+        for (double fb : { 43.65, 49.0, 55.0, 58.27, 65.41 })
+        {
+            const int kicks = 6, total = beat * (kicks + 1);
+            std::vector<float> kick ((size_t) total), bass ((size_t) total);
+            double ph = 0.0;
+            for (int n = 0; n < total; ++n)
+            {
+                kick[(size_t) n] = n >= beat ? kickF ((double) ((n - beat) % beat) / sr) : 0.0f;
+                ph += fb / sr; ph -= std::floor (ph);
+                bass[(size_t) n] = (float) (0.5 * (2.0 * ph - 1.0));         // saw
+            }
+            PhaseXpertAudioProcessor p; p.enableAllBuses(); p.prepareToPlay (sr, block);
+            setP (p, px::id::adaptive, 1.0f); setP (p, px::id::mix, 1.0f);
+            const auto out = run (p, bass, kick);
+            const int L = p.getLatencySamples();
+            PhaseXpertAudioProcessor q; q.enableAllBuses(); q.prepareToPlay (sr, block);
+            setP (q, px::id::mix, 1.0f);
+            std::vector<float> probe ((size_t) total);
+            for (int n = 0; n < total; ++n) probe[(size_t) n] = 0.5f * (float) std::sin (6.283185307 * 1000.0 * n / sr);
+            const auto po = run (q, probe, kick);
+            std::vector<float> duckG ((size_t) total, 1.0f);
+            for (int n = 48; n + L + 48 < total; ++n)
+            { float m = 0; for (int j = -24; j <= 24; ++j) m = juce::jmax (m, std::abs (po[(size_t) (n + L + j)])); duckG[(size_t) n] = m / 0.5f; }
+            const auto bl = lowpass (bass), kl = lowpass (kick), ol = lowpass (out);
+            const int win = (int) (sr / 40.0);   // 25 ms RMS window
+            auto dip = [&] (int on, auto sumAt)
+            {
+                auto rms = [&] (int c) { double e = 0; for (int i = -win / 2; i < win / 2; ++i) { const double v = sumAt (c + i); e += v * v; } return std::sqrt (e / win); };
+                double eb = 0; for (int i = 0; i < win; ++i) { const double v = bl[(size_t) (on + (int) (0.42 * sr) + i)]; eb += v * v; }
+                double steady = std::sqrt (eb / win), lo = 1e9;   // the bass alone: same reference for every delay
+                for (int c = on + (int) (0.03 * sr); c < on + (int) (0.33 * sr); c += 48) lo = juce::jmin (lo, rms (c));
+                return 20.0 * std::log10 (lo / steady);
+            };
+            std::printf ("bass %5.1f Hz:", fb);
+            for (int k = 2; k <= kicks; ++k)
+            {
+                const int on = beat * k;
+                const double got = dip (on, [&] (int n) { return (double) kl[(size_t) n] + ol[(size_t) (n + L)]; });
+                double best = -1e9; int bd = 0;
+                for (int d = 0; d <= (int) (0.035 * sr); d += 24)
+                { const double v = dip (on, [&] (int n) { return (double) kl[(size_t) n] + duckG[(size_t) n] * bl[(size_t) (n - d)]; }); if (v > best) { best = v; bd = d; } }
+                std::printf ("  %5.1f/%5.1f", got, best);
+                if (std::getenv ("PX_DEBUG"))
+                {
+                    if (fb > 58 && fb < 59 && k == 3) { FILE* f = std::fopen ("/tmp/claude-0/dump_me.txt", "w"); for (int i = on - 2400; i < on + (int) (0.4 * sr); ++i) std::fprintf (f, "%g %g %g\n", kl[(size_t) i], duckG[(size_t) i], bl[(size_t) i]); std::fclose (f); }
+                    if (fb > 58 && fb < 59) { std::printf ("\n[pmean dB:"); for (int d = 0; d <= (int) (0.035 * sr); d += 120) { const int bl0 = 1200, hop = 300; double acc = 0; int nb = 0; for (int b0 = on - 48; b0 + bl0 <= on + (int) (0.35 * sr); b0 += hop) { double e = 0; for (int i = b0; i < b0 + bl0; ++i) { const double v = kl[(size_t) i] + duckG[(size_t) i] * bl[(size_t) (i - d)]; e += v * v; } e /= bl0; acc += 1.0 / (e * e); ++nb; } std::printf (" %.1f", -0.25 * 10.0 * std::log10 (acc / nb)); } std::printf ("]"); }
+                    if (fb > 58 && fb < 59) { std::printf ("\n[measure dB:"); for (int d = 0; d <= (int) (0.035 * sr); d += 120) std::printf (" %.1f", dip (on, [&] (int n) { return (double) kl[(size_t) n] + duckG[(size_t) n] * bl[(size_t) (n - d)]; })); std::printf ("]\n"); }
+                    const int da = (int) std::round ((k % 2 == 0 ? 6.9 : 0.0) * 48.0);
+                    std::printf ("(bestD %.1f sim@%.1f %.1f)", bd / 48.0, da / 48.0, dip (on, [&] (int n) { return (double) kl[(size_t) n] + duckG[(size_t) n] * bl[(size_t) (n - da)]; }));
+                }
+            }
+            std::printf ("\n");
+        }
+    }
+
     // ---------------- symmetry
     std::printf ("SYMMETRY  (positive peak / negative peak; 1.00 = symmetric)\n");
     for (double f : { 41.2, 55.0, 82.4, 110.0 })

@@ -312,7 +312,11 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
         // How audible this bass sample will be once ducked: it reaches the output
         // L + d samples later, where the envelope uses ppq(now + d).
-        weightContext = { this, blockPpq + (double) s / samplesPerBeat, samplesPerBeat, cycleBeats, mix, activeTarget };
+        // The duck is heard in step with the kick (both reach the output L samples later),
+        // so in the kick's own time axis - the one the aligner compares on - its weight
+        // does not depend on the bass delay. (Shifting it by the delay in use put the
+        // handover in the wrong place by up to 35 ms.)
+        weightContext = { this, blockPpq + (double) s / samplesPerBeat, samplesPerBeat, cycleBeats, mix, 0.0f };
         aligner.setFutureWeight (mix > 0.0f ? &PhaseXpertAudioProcessor::futureWeightCallback : nullptr, &weightContext);
         const float audibleWeight = audibleWeightAt (0.0);
 

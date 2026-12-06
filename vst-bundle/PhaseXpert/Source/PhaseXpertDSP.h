@@ -296,6 +296,7 @@ namespace px
             maxWindowD = juce::roundToInt (0.200 * sampleRate / factor);
             periodD = juce::jmax (8, juce::roundToInt (0.030 * sampleRate / factor));
             correlation.assign ((size_t) maxLagD + 1, 0.0f);
+            rawCorrelation.assign ((size_t) maxLagD + 1, 0.0f);
             bodyD = juce::roundToInt (0.200 * sampleRate / factor);
             kickTemplate.assign ((size_t) bodyD, 0.0f);
             kickExt.assign ((size_t) bodyD, 0.0f);
@@ -304,7 +305,9 @@ namespace px
 
             for (auto* f : { &kickLp1, &bassLp1 }) f->setLowPass (sampleRate, 160.0, 0.5412);
             for (auto* f : { &kickLp2, &bassLp2 }) f->setLowPass (sampleRate, 160.0, 1.3066);
-            for (auto* f : { &kickHp, &bassHp })   f->setHighPass (sampleRate, 25.0, 0.7071);
+            // Rumble guard only, far below the notes: a 25 Hz high-pass turned the phase of a
+            // 43 Hz kick tail and a 65 Hz bass by different amounts and skewed the match.
+            for (auto* f : { &kickHp, &bassHp })   f->setHighPass (sampleRate, 8.0, 0.5);
 
             const auto coef = [sampleRate] (double seconds)
             {
@@ -428,7 +431,7 @@ namespace px
 
     private:
         /** Period (decimated samples) of the bass just before 'end', 0 if not periodic. */
-        int bassPeriod (juce::int64 end) const noexcept
+        float bassPeriod (juce::int64 end) const noexcept
         {
             const int minP = juce::jmax (4, (int) (sr / factor / 220.0)), maxP = (int) (sr / factor / 27.0);
             const int span = juce::jmin (2 * maxP, (int) (0.060 * sr / factor));
@@ -447,12 +450,17 @@ namespace px
                 bestV = juce::jmax (bestV, nac[(size_t) p]);
             }
             if (bestV < 0.92f)
-                return 0;
+                return 0.0f;
             // First local peak close to the best: avoids locking onto 2x the period.
+            // Refined between samples: an integer period drifts over a long prediction.
             for (int p = minP + 1; p < juce::jmin (maxP, 255); ++p)
                 if (nac[(size_t) p] >= 0.93f * bestV && nac[(size_t) p] >= nac[(size_t) p - 1] && nac[(size_t) p] >= nac[(size_t) p + 1])
-                    return p;
-            return 0;
+                {
+                    const float ym = nac[(size_t) p - 1], y0 = nac[(size_t) p], yp = nac[(size_t) p + 1];
+                    const float den = ym - 2.0f * y0 + yp;
+                    return (float) p + (std::abs (den) > 1.0e-9f ? juce::jlimit (-0.5f, 0.5f, 0.5f * (ym - yp) / den) : 0.0f);
+                }
+            return 0.0f;
         }
 
         /** Period of a note that began with the kick, from the two latest upward zero
@@ -517,22 +525,33 @@ namespace px
             // A bass that is the kick's own waveform (layered / same sample) is matched
             // exactly on what is known; prediction is for tonal bass notes.
             // (Under heavy ducking the window already waited for the audible bass: no prediction.)
+            templateShift = 0;
             if (haveTemplate && length <= windowD + 2 * preRollD && shortWindowBest (start, length) < 0.9f)
             {
-                double c = 0.0, ec = 0.0, et = 0.0;
-                for (int i = 0; i < length; ++i)
+                // The onset is found a few samples earlier or later from kick to kick:
+                // line the stored body up with this kick before continuing it.
+                const int maxShift = preRollD * 3;
+                double bestSim = -1.0, bestC = 0.0, bestEt = 1.0;
+                for (int sh = -maxShift; sh <= maxShift; ++sh)
                 {
-                    const auto v = kickRing[(size_t) ((start + i) & ringMask)];
-                    const auto t = kickTemplate[(size_t) i];
-                    c += (double) v * t; ec += (double) v * v; et += (double) t * t;
+                    double c = 0.0, ec = 0.0, et = 0.0;
+                    for (int i = maxShift; i < length; ++i)
+                    {
+                        const auto v = kickRing[(size_t) ((start + i) & ringMask)];
+                        const auto t = kickTemplate[(size_t) (i + sh)];
+                        c += (double) v * t; ec += (double) v * v; et += (double) t * t;
+                    }
+                    const double sim = ec > 1.0e-12 && et > 1.0e-12 ? c / std::sqrt (ec * et) : -1.0;
+                    if (sim > bestSim) { bestSim = sim; bestC = c; bestEt = et; templateShift = sh; }
                 }
-                if (ec > 1.0e-12 && et > 1.0e-12 && c / std::sqrt (ec * et) > 0.85)
+                if (bestSim > 0.85)
                 {
-                    kickScale = (float) (c / et);
-                    body = bodyD;
+                    kickScale = (float) (bestC / bestEt);
+                    body = bodyD - maxShift;
                 }
             }
-            int period = body > length ? bassPeriod (start + length) : 0;
+            const float exactPeriod = body > length ? bassPeriod (start + length) : 0.0f;
+            int period = (int) std::round (exactPeriod);
             if (period > 0)
             {
                 // The newest bass (since the kick) must repeat with that period too,
@@ -547,7 +566,7 @@ namespace px
                 if (e0 < 1.0e-12 || e1 < 1.0e-12 || c / std::sqrt (e0 * e1) < 0.95)
                     period = 0;
             }
-            float fracPeriod = (float) period;
+            float fracPeriod = period > 0 ? exactPeriod : 0.0f;
             if (period == 0 && body > length)
                 fracPeriod = newNotePeriod (start, length);   // note started with the kick
             if (fracPeriod <= 0.0f)
@@ -556,7 +575,8 @@ namespace px
             const float lastWeight = weightRing[(size_t) ((start + length - 1) & ringMask)];
             for (int i = 0; i < body; ++i)
             {
-                kickExt[(size_t) i] = i < length ? kickRing[(size_t) ((start + i) & ringMask)] : kickScale * kickTemplate[(size_t) i];
+                kickExt[(size_t) i] = i < length ? kickRing[(size_t) ((start + i) & ringMask)]
+                                                 : kickScale * kickTemplate[(size_t) juce::jlimit (0, bodyD - 1, i + templateShift)];
                 weightExt[(size_t) i] = i < length ? weightRing[(size_t) ((start + i) & ringMask)]
                                       : futureWeight != nullptr ? futureWeight (futureContext, (int) (start + i - (writeCount - 1)) * factor)
                                                                 : lastWeight;
@@ -578,6 +598,7 @@ namespace px
         Result analyse (juce::int64 start, int shortLength, float polarity, float currentDelaySamples, float minConfidence) noexcept
         {
             Result r;
+            templateStart = start;            // keep this kick's body even if no decision comes out of it
             const int length = buildExtended (start, shortLength);
             double kickEnergy = 0.0;
             for (int i = 0; i < length; ++i)
@@ -612,8 +633,13 @@ namespace px
             }
 
             // No bass under this kick, or nothing resembling it: keep what we have.
-            if (bassEnergyAtZero < silence || best < minConfidence)
+            // (A weak kick/bass correlation is normal for two different notes: when the
+            // whole kick body is predicted, the choice is made by the level of the sum.)
+            if (bassEnergyAtZero < silence || (best < minConfidence && length <= shortLength))
                 return r;
+            const float rawBest = best;
+
+            rawCorrelation = correlation;
 
             // Of the strong peaks (>= 90% of the best), take the one closest to the
             // delay already in use: the bass is never thrown a whole cycle away.
@@ -658,7 +684,6 @@ namespace px
             }
             r.bestDelaySamples = refine (bestLag) * (float) factor;
             r.bassChanged = compareWithPreviousKick (start);
-            templateStart = start;
 
             const float peakValue = correlation[(size_t) peak];
             const float currentD = juce::jlimit (0.0f, (float) maxLagD, currentDelaySamples / (float) factor);
@@ -669,7 +694,7 @@ namespace px
 
             r.valid = true;
             r.delaySamples = refined * (float) factor;
-            r.confidence = juce::jlimit (0.0f, 1.0f, peakValue);
+            r.confidence = juce::jlimit (0.0f, 1.0f, juce::jmax (rawCorrelation[(size_t) peak], 0.0f) > 0.0f ? rawCorrelation[(size_t) peak] : rawBest * peakValue);
             r.shouldMove = currentValue < 0.995f * peakValue;
             const float bestValue = correlation[(size_t) juce::jlimit (0, maxLagD, (int) std::round (r.bestDelaySamples / (float) factor))];
             r.currentRatio = bestValue > 1.0e-6f ? juce::jlimit (-1.0f, 1.0f, currentValue / bestValue) : 1.0f;
@@ -725,7 +750,7 @@ namespace px
         std::array<float, ringSize> kickRing {}, bassRing {}, weightRing {};
         float weightAccumulator = 0.0f, audibleSum = 0.0f;
         int maxWindowD = 800;
-        std::vector<float> correlation;
+        std::vector<float> correlation, rawCorrelation;
         juce::int64 writeCount = 0, pendingOnset = -1;
         int decimationPhase = 0;
         float fastEnv = 0.0f, slowEnv = 0.0f;
@@ -738,6 +763,7 @@ namespace px
         std::vector<float> kickTemplate, kickExt, weightExt, bassExt;
         bool haveTemplate = false;
         juce::int64 templateStart = -1;
+        int templateShift = 0;
         FutureWeight futureWeight = nullptr;
         void* futureContext = nullptr;
     };
