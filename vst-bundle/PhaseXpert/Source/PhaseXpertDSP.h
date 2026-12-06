@@ -495,6 +495,9 @@ namespace px
                 for (int i = 0; i < bodyD; ++i)
                     kickTemplate[(size_t) i] = kickRing[(size_t) ((templateStart + i) & ringMask)];
                 haveTemplate = true;
+                // Pitch of the kick tail (after the sweep): the "tonic" the bass is compared with.
+                const int from = juce::roundToInt (0.060 * sr / factor);
+                kickTailPeriod = periodOf (kickTemplate.data() + from, bodyD - from);
                 templateStart = -1;
             }
 
@@ -545,6 +548,43 @@ namespace px
         void setFutureWeight (FutureWeight fn, void* context) noexcept { futureWeight = fn; futureContext = context; }
 
     private:
+        /** Period (decimated samples) of a short signal, 0 if not periodic. */
+        float periodOf (const float* x, int n) const noexcept
+        {
+            const int minP = juce::jmax (4, (int) (sr / factor / 220.0)), maxP = juce::jmin (255, (int) (sr / factor / 27.0));
+            std::array<float, 257> nac {};
+            float bestV = 0.0f;
+            for (int p = minP; p <= maxP && p < n / 2; ++p)
+            {
+                double c = 0.0, e0 = 0.0, e1 = 0.0;
+                for (int i = p; i < n; ++i) { c += (double) x[i] * x[i - p]; e0 += (double) x[i] * x[i]; e1 += (double) x[i - p] * x[i - p]; }
+                nac[(size_t) p] = e0 > 1.0e-12 && e1 > 1.0e-12 ? (float) (c / std::sqrt (e0 * e1)) : 0.0f;
+                bestV = juce::jmax (bestV, nac[(size_t) p]);
+            }
+            if (bestV < 0.7f) return 0.0f;
+            for (int p = minP + 1; p < maxP && p < n / 2 - 1; ++p)
+                if (nac[(size_t) p] >= 0.93f * bestV && nac[(size_t) p] >= nac[(size_t) p - 1] && nac[(size_t) p] >= nac[(size_t) p + 1])
+                {
+                    const float ym = nac[(size_t) p - 1], y0 = nac[(size_t) p], yp = nac[(size_t) p + 1];
+                    const float den = ym - 2.0f * y0 + yp;
+                    return (float) p + (std::abs (den) > 1.0e-9f ? juce::jlimit (-0.5f, 0.5f, 0.5f * (ym - yp) / den) : 0.0f);
+                }
+            return 0.0f;
+        }
+
+        /** Is the bass on the kick's note (same note or an octave)? Then its cycles
+            already meet the kick's: it is never inverted. */
+        bool bassOnKickNote() const noexcept
+        {
+            if (kickTailPeriod <= 0.0f || lastBassPeriod <= 0.0f)
+                return false;
+            const float ratio = kickTailPeriod / lastBassPeriod;     // = bass freq / kick freq
+            for (float r : { 0.5f, 1.0f, 2.0f })
+                if (std::abs (ratio / r - 1.0f) < 0.03f)              // within ~half a semitone
+                    return true;
+            return false;
+        }
+
         /** Period (decimated samples) of the bass just before 'end', 0 if not periodic. */
         float bassPeriod (juce::int64 end) const noexcept
         {
@@ -682,6 +722,7 @@ namespace px
                     period = 0;
             }
             float fracPeriod = period > 0 ? exactPeriod : 0.0f;
+            lastBassPeriod = exactPeriod > 0.0f ? exactPeriod : bassPeriod (start + length);
             if (period == 0 && body > length)
                 fracPeriod = newNotePeriod (start, length);   // note started with the kick
             if (fracPeriod <= 0.0f)
@@ -750,9 +791,18 @@ namespace px
             // No bass under this kick, or nothing resembling it: keep what we have.
             // Auto polarity: an inverted note is a match too (half a cycle without moving
             // the bass in time). Peaks are taken on |correlation|; the sign is the polarity.
-            if (allowFlip)
+            // Only for notes that do not meet the kick (not on its note), and only when
+            // the inverted match is clearly better (+10%): the tonic keeps its polarity.
+            flipThisKick = false;
+            if (allowFlip && ! bassOnKickNote())
             {
-                signedCorrelation = correlation;
+                float bestPos = 0.0f, bestNeg = 0.0f;
+                for (auto v : correlation) { bestPos = juce::jmax (bestPos, v); bestNeg = juce::jmax (bestNeg, -v); }
+                flipThisKick = bestNeg > 1.10f * bestPos;
+            }
+            signedCorrelation = correlation;
+            if (flipThisKick)
+            {
                 best = 0.0f;
                 for (auto& v : correlation) { v = std::abs (v); best = juce::jmax (best, v); }
             }
@@ -814,10 +864,9 @@ namespace px
             const int c0 = juce::jmin ((int) currentD, maxLagD);
             const int c1 = juce::jmin (c0 + 1, maxLagD);
             const float frac = currentD - (float) c0;
-            const auto& cv = allowFlip ? signedCorrelation : correlation;
             const float currentValue = (allowFlip ? currentSign : 1.0f)
-                                       * (cv[(size_t) c0] + frac * (cv[(size_t) c1] - cv[(size_t) c0]));
-            if (allowFlip)
+                                       * (signedCorrelation[(size_t) c0] + frac * (signedCorrelation[(size_t) c1] - signedCorrelation[(size_t) c0]));
+            if (flipThisKick)
             {
                 r.flip = signedCorrelation[(size_t) peak] < 0.0f;
                 r.bestFlip = signedCorrelation[(size_t) juce::jlimit (0, maxLagD, (int) std::round (r.bestDelaySamples / (float) factor))] < 0.0f;
@@ -895,7 +944,8 @@ namespace px
         bool haveTemplate = false;
         juce::int64 templateStart = -1;
         int templateShift = 0;
-        bool allowFlip = false;
+        bool allowFlip = false, flipThisKick = false;
+        float kickTailPeriod = 0.0f, lastBassPeriod = 0.0f;
         float currentSign = 1.0f;
         std::vector<float> signedCorrelation;
         FutureWeight futureWeight = nullptr;
