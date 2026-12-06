@@ -19,6 +19,9 @@ namespace px::id
     inline constexpr const char* smooth          = "duckSmooth";
     inline constexpr const char* balance         = "autoBalance";
     inline constexpr const char* symmetry        = "waveSymmetry";
+    inline constexpr const char* cycleLock       = "cycleLock";
+    inline constexpr const char* cycleLockAmount = "cycleLockAmount";
+    inline constexpr const char* autoPolarity    = "autoPolarity";
 }
 
 class PhaseXpertAudioProcessor final : public juce::AudioProcessor
@@ -124,6 +127,10 @@ private:
     std::atomic<float>* smoothParam = nullptr;
     std::atomic<float>* balanceParam = nullptr;
     std::atomic<float>* symmetryParam = nullptr;
+    std::atomic<float>* cycleLockParam = nullptr;
+    std::atomic<float>* autoPolarityParam = nullptr;
+    std::atomic<float>* cycleLockAmountParam = nullptr;
+    px::CycleLock cycleLock;
     px::HalfWaveSymmetry symmetry;
     std::atomic<float> symBefore { 0.0f }, symAfter { 0.0f }, symReduction { 0.0f };
 
@@ -146,6 +153,8 @@ private:
 
     // ---- tap crossfader (delay changes never glide = no pitch warble)
     float tapCurrent = 0.0f, tapNext = 0.0f, tapFadePos = 1.0f, tapFadeIncrement = 0.0f;
+    float signCurrent = 1.0f, signNext = 1.0f;          // per-note polarity of each tap (auto polarity)
+    float adaptiveSign = 1.0f, proposedSign = 1.0f;
     bool tapFading = false;
     float duckGainSmoothed = 1.0f, duckSmoothCoefficient = 1.0f;
 

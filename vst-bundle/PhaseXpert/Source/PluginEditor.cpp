@@ -850,7 +850,7 @@ PhaseXpertPanel::PhaseXpertPanel (PhaseXpertAudioProcessor& p)
     mixAttachment       = std::make_unique<SliderAttachment> (vts, px::id::mix, mixKnob);
     thresholdAttachment = std::make_unique<SliderAttachment> (vts, px::id::threshold, thresholdKnob);
 
-    for (auto* b : { &adaptiveButton, &invertButton, &snapButton, &straightButton, &balanceButton, &symmetryButton })
+    for (auto* b : { &adaptiveButton, &invertButton, &snapButton, &straightButton, &balanceButton, &symmetryButton, &cycleLockButton, &autoPolarityButton })
     {
         b->setClickingTogglesState (true);
         addAndMakeVisible (*b);
@@ -865,6 +865,13 @@ PhaseXpertPanel::PhaseXpertPanel (PhaseXpertAudioProcessor& p)
     straightAttachment = std::make_unique<ButtonAttachment> (vts, px::id::linear, straightButton);
     balanceAttachment  = std::make_unique<ButtonAttachment> (vts, px::id::balance, balanceButton);
     symmetryAttachment = std::make_unique<ButtonAttachment> (vts, px::id::symmetry, symmetryButton);
+    cycleLockAttachment = std::make_unique<ButtonAttachment> (vts, px::id::cycleLock, cycleLockButton);
+    autoPolarityAttachment = std::make_unique<ButtonAttachment> (vts, px::id::autoPolarity, autoPolarityButton);
+    autoPolarityButton.setTooltip ("Auto polarity (Adaptive): a note may be inverted when that lines it up with the kick "
+                                   "better than moving it in time. Switched under the duck, with the delay crossfade.");
+    cycleLockButton.setTooltip ("Keeps the bass cycles on the kick cycles in real time while the kick tail and the bass "
+                                "overlap. Notes different from the kick bend slightly during the overlap only "
+                                "(Cycle Lock Amount, host parameter: 50% by default), then glide back.");
     symmetryButton.setTooltip ("Evens out the waveform: each half-cycle that is bigger than its opposite neighbours is "
                                "compressed down to them, following the note's natural decay. The smaller side is never touched.");
     balanceButton.setTooltip ("Keeps L and R of the bass at the same loudness in real time, without touching timing or phase. "
@@ -958,7 +965,8 @@ void PhaseXpertPanel::resized()
 
     // Left: alignment
     delayKnob.setBounds (34, 110, 200, 190);
-    adaptiveButton.setBounds (32, 312, 204, 44);
+    adaptiveButton.setBounds (32, 312, 146, 44);
+    autoPolarityButton.setBounds (182, 312, 54, 44);
     learnButton.setBounds (32, 362, 204, 44);
     invertButton.setBounds (32, 412, 99, 44);
     resetButton.setBounds (137, 412, 99, 44);
@@ -982,7 +990,8 @@ void PhaseXpertPanel::resized()
     smoothKnob.setBounds (1044, 280, 112, 150);
     balanceButton.setBounds (944, 436, 204, 38);
     stereoButton.setBounds (944, 478, 204, 38);
-    symmetryButton.setBounds (944, 520, 204, 38);
+    symmetryButton.setBounds (944, 520, 100, 38);
+    cycleLockButton.setBounds (1048, 520, 100, 38);
     stereoLcd.setBounds (944, 564, 204, 104);
 }
 

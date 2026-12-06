@@ -38,6 +38,9 @@ PhaseXpertAudioProcessor::PhaseXpertAudioProcessor()
     smoothParam      = parameters.getRawParameterValue (px::id::smooth);
     balanceParam     = parameters.getRawParameterValue (px::id::balance);
     symmetryParam    = parameters.getRawParameterValue (px::id::symmetry);
+    cycleLockParam   = parameters.getRawParameterValue (px::id::cycleLock);
+    autoPolarityParam = parameters.getRawParameterValue (px::id::autoPolarity);
+    cycleLockAmountParam = parameters.getRawParameterValue (px::id::cycleLockAmount);
 
     shape = px::makePreset (0);
     audioShape = shape;
@@ -76,6 +79,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout PhaseXpertAudioProcessor::cr
 
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { px::id::balance, 1 }, "Balance L/R", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { px::id::symmetry, 1 }, "Waveform Symmetry", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { px::id::cycleLock, 1 }, "Cycle Lock", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { px::id::autoPolarity, 1 }, "Auto Polarity", false));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { px::id::cycleLockAmount, 1 }, "Cycle Lock Amount",
+                                                       NormalisableRange<float> (0.0f, 1.0f), 1.0f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction (percentText)));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { px::id::smooth, 1 }, "Duck Smoothing",
         NormalisableRange<float> (0.1f, 10.0f, 0.01f, 0.5f), 1.0f,
@@ -101,9 +109,12 @@ void PhaseXpertAudioProcessor::prepareToPlay (double sampleRate, int)
 
     aligner.prepare (sampleRate, maxAlign, (int) (sampleRate * analysisSeconds));
     symmetry.prepare (sampleRate, ringSize);
+    cycleLock.prepare (sampleRate, ringSize);
+
 
     const auto manual = delayParam->load() * 0.001f * (float) sampleRate;
     tapCurrent = tapNext = adaptiveTarget = manual;
+    signCurrent = signNext = adaptiveSign = proposedSign = 1.0f;
     tapFading = false;
     tapFadePos = 1.0f;
     tapFadeIncrement = (float) (1.0 / (sampleRate * tapFadeSeconds));
@@ -197,6 +208,8 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     const auto cycleBeats = (double) px::divisionBeats ((int) divisionParam->load());
     const bool linear = linearParam->load() > 0.5f;
     const float mix = mixParam->load();
+    const float lockAmount = cycleLockParam->load() > 0.5f ? cycleLockAmountParam->load() : 0.0f;
+    const float lockMaxDelay = (float) (currentSampleRate * maxAlignSeconds);
     const float manualDelay = delayParam->load() * 0.001f * (float) currentSampleRate;
     const bool invert = invertParam->load() > 0.5f;
     const bool adaptive = adaptiveParam->load() > 0.5f;
@@ -206,6 +219,9 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     const auto smoothMs = juce::jlimit (0.1f, 10.0f, smoothParam->load());
     duckSmoothCoefficient = 1.0f - std::exp (-1.0f / ((float) currentSampleRate * smoothMs * 0.001f));
     const float maxDelay = (float) (currentSampleRate * maxAlignSeconds);
+    const bool autoPolarity = adaptive && autoPolarityParam->load() > 0.5f;
+    if (! autoPolarity)
+        adaptiveSign = proposedSign = 1.0f;
 
     if (adaptive && ! adaptiveWasOn)
     {
@@ -220,6 +236,7 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     if (resetRequested.exchange (false))
     {
         adaptiveTarget = 0.0f;
+        adaptiveSign = proposedSign = 1.0f;
         adaptiveLocked = false;
         hasProposal = false;
         havePending = false;
@@ -319,8 +336,11 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         weightContext = { this, blockPpq + (double) s / samplesPerBeat, samplesPerBeat, cycleBeats, mix, 0.0f };
         aligner.setFutureWeight (mix > 0.0f ? &PhaseXpertAudioProcessor::futureWeightCallback : nullptr, &weightContext);
         const float audibleWeight = audibleWeightAt (0.0);
+        cycleLock.process (kick, bassMono, audibleWeight, activeTarget, lockAmount, lockMaxDelay);
 
         px::AdaptiveAligner::Result result;
+        aligner.setPolarityChoice (autoPolarity, adaptiveSign);
+        cycleLock.outputSign = adaptiveSign;
         if (aligner.process (kick, bassMono, threshold, polarity, activeTarget, result, audibleWeight) && result.valid)
         {
             matchConfidence.store (result.confidence);
@@ -351,7 +371,9 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
                     // Same note drifting against the kick: take the equivalent match closest
                     // to the delay in use, so the switch is a small move (an audible crossfade
                     // between two far-apart delays partly cancels the sub). New note: strongest.
-                    proposedTarget = (adaptiveLocked && ! result.bassChanged) ? nearest : strongest;
+                    const bool useNearest = adaptiveLocked && ! result.bassChanged;
+                    proposedTarget = useNearest ? nearest : strongest;
+                    proposedSign = autoPolarity && (useNearest ? result.flip : result.bestFlip) ? -1.0f : 1.0f;
                     hasProposal = true;
                     adaptiveLocked = true;
                     havePending = false;
@@ -361,6 +383,7 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
                     if (havePending && std::abs (nearest - pendingEstimate) < agree)
                     {
                         proposedTarget = nearest;
+                        proposedSign = autoPolarity && result.flip ? -1.0f : 1.0f;
                         hasProposal = true;
                         havePending = false;
                     }
@@ -398,16 +421,19 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             if (! curveMutes || duckGainSmoothed < 0.3f)
             {
                 adaptiveTarget = proposedTarget;
+                adaptiveSign = proposedSign;
                 hasProposal = false;
             }
         }
 
         // ---- delay tap crossfade (raised cosine)
         const float target = adaptive ? adaptiveTarget : manualDelay;
-        if (! tapFading && std::abs (target - tapCurrent) > 0.05f)
+        const float targetSign = adaptive ? adaptiveSign : 1.0f;
+        if (! tapFading && (std::abs (target - tapCurrent) > 0.05f || targetSign != signCurrent))
         {
             delayMoves.fetch_add (1, std::memory_order_relaxed);
             tapNext = target;
+            signNext = targetSign;
             tapFading = true;
             tapFadePos = 0.0f;
         }
@@ -442,6 +468,8 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         const float invertT = stereoAlign && stereoInvertRightTarget.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
         stereoInvertRightSmoothed += (invertT - stereoInvertRightSmoothed) * stereoSmooth;
 
+        const float lockOffset = cycleLock.offsetAtOutput (latencySamples);
+
         // ---- per channel: write, read aligned taps, duck at output
         float alignedSum = 0.0f, duckedSum = 0.0f;
         for (int ch = 0; ch < numChannels; ++ch)
@@ -464,11 +492,11 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             }
             ring[writePosition] = v;
 
-            const float base = latencyF + stereoDelay;
-            float y = px::readHermite (ring, ringMask, writePosition, base + tapCurrent)
+            const float base = latencyF + stereoDelay + lockOffset;
+            float y = signCurrent * px::readHermite (ring, ringMask, writePosition, base + tapCurrent)
                     * symmetry.gainBehind (base + tapCurrent);
             if (tapFading)
-                y += nextWeight * (px::readHermite (ring, ringMask, writePosition, base + tapNext)
+                y += nextWeight * (signNext * px::readHermite (ring, ringMask, writePosition, base + tapNext)
                                    * symmetry.gainBehind (base + tapNext) - y);
 
             if (stereoCorrection && ch == 1)
@@ -488,6 +516,7 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             if (tapFadePos >= 1.0f)
             {
                 tapCurrent = tapNext;
+                signCurrent = signNext;
                 tapFading = false;
             }
         }

@@ -89,6 +89,8 @@ int main (int argc, char**)
         setP (p, px::id::adaptive, 1.0f);
         const bool duck = std::getenv ("PX_MIX") != nullptr && *std::getenv ("PX_MIX");
         setP (p, px::id::mix, duck ? 1.0f : 0.0f);
+        const bool flipOk = std::getenv ("PX_FLIP") != nullptr && *std::getenv ("PX_FLIP");
+        if (flipOk) setP (p, px::id::autoPolarity, 1.0f);
         const auto out = run (p, bass, kick);
         const int L = p.getLatencySamples();
         // ducking gain in output time, measured with a 1 kHz probe (adaptive off, delay 0)
@@ -120,7 +122,7 @@ int main (int argc, char**)
                 const int on = beat * (1 + note * kicksPerNote + k);
                 const int W = (int) (0.200 * sr), maxD = (int) (0.035 * sr);
                 auto corrIn = [&] (int d) { double c = 0; for (int i = 0; i < W; ++i) c += (double) kl[(size_t) (on + i)] * duckGain[(size_t) (on + i)] * bl[(size_t) (on + i - d)]; return c; };
-                double best = -1e9; int bestD = 0; for (int d = 0; d <= maxD; d += 4) { const double c = corrIn (d); if (c > best) { best = c; bestD = d; } }
+                double best = -1e9; int bestD = 0; for (int d = 0; d <= maxD; d += 4) { const double c = flipOk ? std::abs (corrIn (d)) : corrIn (d); if (c > best) { best = c; bestD = d; } }
                 int effD = 0; double effC = -1e9;
                 for (int d = 0; d <= maxD; ++d) { double c = 0; for (int i = 0; i < W; i += 2) c += (double) ol[(size_t) (on + i + L)] * bl[(size_t) (on + i - d)]; if (c > effC) { effC = c; effD = d; } }
                 dbg << juce::String (bestD / 48.0, 1) << "/" << juce::String (effD / 48.0, 1) << " ";
@@ -160,6 +162,9 @@ int main (int argc, char**)
             }
             PhaseXpertAudioProcessor p; p.enableAllBuses(); p.prepareToPlay (sr, block);
             setP (p, px::id::adaptive, 1.0f); setP (p, px::id::mix, 1.0f);
+            const bool flipOk = std::getenv ("PX_FLIP") != nullptr && *std::getenv ("PX_FLIP");
+            if (flipOk) setP (p, px::id::autoPolarity, 1.0f);
+            if (const char* lock = std::getenv ("PX_LOCK")) { setP (p, px::id::cycleLock, 1.0f); setP (p, px::id::cycleLockAmount, (float) std::atof (lock)); }
             const auto out = run (p, bass, kick);
             const int L = p.getLatencySamples();
             PhaseXpertAudioProcessor q; q.enableAllBuses(); q.prepareToPlay (sr, block);
@@ -187,7 +192,12 @@ int main (int argc, char**)
                 const double got = dip (on, [&] (int n) { return (double) kl[(size_t) n] + ol[(size_t) (n + L)]; });
                 double best = -1e9; int bd = 0;
                 for (int d = 0; d <= (int) (0.035 * sr); d += 24)
-                { const double v = dip (on, [&] (int n) { return (double) kl[(size_t) n] + duckG[(size_t) n] * bl[(size_t) (n - d)]; }); if (v > best) { best = v; bd = d; } }
+                for (double sg : { 1.0, -1.0 })
+                {
+                    if (sg < 0 && ! flipOk) continue;
+                    const double v = dip (on, [&] (int n) { return (double) kl[(size_t) n] + sg * duckG[(size_t) n] * bl[(size_t) (n - d)]; });
+                    if (v > best) { best = v; bd = d; }
+                }
                 std::printf ("  %5.1f/%5.1f", got, best);
                 if (std::getenv ("PX_DEBUG"))
                 {

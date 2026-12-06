@@ -148,7 +148,7 @@ private:
                      invertButton { "INVERT" }, resetButton { "RESET" },
                      snapButton { "SNAP" }, straightButton { "STRAIGHT" },
                      stereoButton { "STEREO FIX" }, balanceButton { "BALANCE L/R" },
-                     symmetryButton { "SYMMETRY" };
+                     symmetryButton { "SYMMETRY" }, cycleLockButton { "CYCLE LOCK" }, autoPolarityButton { "+/-" };
     std::array<juce::TextButton, 6> cycleChips;
     std::vector<std::unique_ptr<PresetTile>> presetTiles;
     juce::ComboBox gridBox;
@@ -158,6 +158,7 @@ private:
     juce::Label tempoLabel;
 
     std::unique_ptr<SliderAttachment> delayAttachment, mixAttachment, thresholdAttachment, smoothAttachment;
+    std::unique_ptr<ButtonAttachment> cycleLockAttachment, autoPolarityAttachment;
     std::unique_ptr<ButtonAttachment> adaptiveAttachment, invertAttachment, snapAttachment, straightAttachment, balanceAttachment, symmetryAttachment;
     std::unique_ptr<ComboBoxAttachment> gridAttachment;
 

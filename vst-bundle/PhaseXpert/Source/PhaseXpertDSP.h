@@ -255,6 +255,116 @@ namespace px
         return ((c3 * f + c2) * f + c1) * f + x0;
     }
 
+    // ----------------------------------------------------------- cycle lock ---
+    /**
+        Real-time cycle lock. While the kick tail and the (ducked) bass are heard at
+        similar levels, the bass delay is moved sample by sample so the bass cycles
+        stay on top of the kick cycles (gradient of kick x bass towards in-phase).
+        Two different notes only stay in step if the bass bends a little while they
+        overlap: the bend is capped by Amount and only happens in the overlap; when
+        the kick tail is gone the delay glides back to the normal alignment.
+
+        Runs at input time, in the kick's own time axis (kick now vs. the bass sample
+        that will be heard with it); the offsets are stored and read at output time.
+    */
+    class CycleLock
+    {
+    public:
+        void prepare (double sampleRate, int ringSize)
+        {
+            sr = sampleRate;
+            bassRing.assign ((size_t) ringSize, 0.0f);
+            offsetRing.assign ((size_t) ringSize, 0.0f);
+            mask = ringSize - 1;
+            for (auto* f : { &kLp1, &bLp1 }) f->setLowPass (sampleRate, 160.0, 0.5412);
+            for (auto* f : { &kLp2, &bLp2 }) f->setLowPass (sampleRate, 160.0, 1.3066);
+            for (auto* f : { &kHp, &bHp })   f->setHighPass (sampleRate, 8.0, 0.5);
+            const auto coef = [sampleRate] (double s) { return (float) (1.0 - std::exp (-1.0 / (sampleRate * s))); };
+            envAttack = coef (0.002); envRelease = coef (0.020);
+            gradSmooth = coef (0.004);
+            velSmooth = coef (0.003);
+            reset();
+        }
+
+        void reset() noexcept
+        {
+            for (auto* f : { &kLp1, &kLp2, &bLp1, &bLp2, &kHp, &bHp }) f->reset();
+            std::fill (bassRing.begin(), bassRing.end(), 0.0f);
+            std::fill (offsetRing.begin(), offsetRing.end(), 0.0f);
+            position = 0; offset = velocity = grad = integral = 0.0f;
+            kEnv = bEnv = dEnv = 0.0f;
+        }
+
+        /** kick/bass: raw input now. weight: how audible the bass is under the duck at
+            this kick time. baseDelay: alignment delay in use. maxTotal: delay limit. */
+        void process (float kick, float bass, float weight, float baseDelay, float amount, float maxTotal) noexcept
+        {
+            bass *= outputSign;
+            const float k = kLp2.process (kLp1.process (kHp.process (kick)));
+            const float bNow = bLp2.process (bLp1.process (bHp.process (bass)));
+            bassRing[(size_t) (position & mask)] = bNow;
+
+            const float d = juce::jlimit (3.0f, (float) mask - 4.0f, baseDelay + offset);
+            const float b  = readHermite (bassRing.data(), (int) mask, (int) (position & mask), d);
+            const float db = readHermite (bassRing.data(), (int) mask, (int) (position & mask), d - 0.5f)
+                           - readHermite (bassRing.data(), (int) mask, (int) (position & mask), d + 0.5f);   // slope
+
+            const auto follow = [this] (float& env, float x) { env += (x > env ? envAttack : envRelease) * (x - env); };
+            follow (kEnv, std::abs (k));
+            follow (bEnv, std::abs (b) * weight);
+            follow (dEnv, std::abs (db));
+
+            // Overlap: 1 when kick and heard bass are equally loud, 0 when one dominates.
+            const float hi = juce::jmax (kEnv, bEnv), lo = juce::jmin (kEnv, bEnv);
+            const float overlap = hi > 1.0e-4f ? juce::jlimit (0.0f, 1.0f, (lo / hi - 0.15f) / 0.85f) : 0.0f;
+
+            // d(k*b(t-d))/dd = -k * b'(t-d): move the delay towards in-phase cycles.
+            const float g = amount > 0.0f && overlap > 0.0f ? -k * db / (kEnv * dEnv + 1.0e-9f) : 0.0f;
+            grad += (juce::jlimit (-1.0f, 1.0f, g) - grad) * gradSmooth;
+
+            // Second-order loop: the integral learns the drift between the two notes'
+            // cycles (the bend needed), the proportional part closes the phase error.
+            const float maxRate = 0.35f * amount;                     // samples per sample = pitch bend cap
+            // Dead zone: cycles already on top of each other (same note) are left alone.
+            const float err = std::abs (grad) < deadZone ? 0.0f : grad - std::copysign (deadZone, grad);
+            if (overlap > 0.0f)
+            {
+                integral = juce::jlimit (-maxRate, maxRate, integral + ki * err * overlap);
+                velocity = juce::jlimit (-maxRate, maxRate, integral + kp * err * overlap);
+            }
+            else                                                      // overlap over: glide back to normal timing
+            {
+                integral *= 0.995f;
+                const float back = juce::jlimit (-0.25f * maxRate - 0.002f, 0.25f * maxRate + 0.002f, -offset * 0.01f);
+                velocity += (back - velocity) * velSmooth;
+            }
+            offset = juce::jlimit (-baseDelay, juce::jmax (0.0f, maxTotal - baseDelay), offset + velocity);
+            if (amount <= 0.0f && std::abs (offset) < 0.01f) offset = 0.0f;
+
+            offsetRing[(size_t) (position & mask)] = offset;
+            ++position;
+        }
+
+        /** Offset for the output sample that is `latency` samples behind the newest input. */
+        float offsetAtOutput (int latency) const noexcept
+        {
+            return offsetRing[(size_t) ((position - 1 - latency) & mask)];
+        }
+
+        float getOffset() const noexcept { return offset; }
+        float outputSign = 1.0f;     // polarity the bass is heard with (auto polarity)
+
+    private:
+        double sr = 48000.0;
+        std::vector<float> bassRing, offsetRing;
+        juce::int64 mask = 0, position = 0;
+        Biquad kLp1, kLp2, bLp1, bLp2, kHp, bHp;
+        float envAttack = 0.0f, envRelease = 0.0f, gradSmooth = 0.0f, velSmooth = 0.0f;
+        float offset = 0.0f, velocity = 0.0f, grad = 0.0f, integral = 0.0f, kEnv = 0.0f, bEnv = 0.0f, dEnv = 0.0f;
+    public:
+        float kp = 0.02f, ki = 0.0015f, deadZone = 0.15f;
+    };
+
     // ---------------------------------------------------- adaptive engine ---
     /**
         Real-time kick/bass alignment.
@@ -281,6 +391,7 @@ namespace px
             bool shouldMove = false;
             float delaySamples = 0.0f;       // strong match closest to the delay in use
             float bestDelaySamples = 0.0f;   // strongest match overall (used on a new note)
+            bool flip = false, bestFlip = false;   // polarity to use with delaySamples / bestDelaySamples
             float confidence = 0.0f;         // normalised correlation 0..1
             bool bassChanged = true;         // the bass under this kick differs from the last kick's (new note)
             float currentRatio = 1.0f;       // match of the delay in use / best match (1 = already ideal)
@@ -297,6 +408,7 @@ namespace px
             periodD = juce::jmax (8, juce::roundToInt (0.030 * sampleRate / factor));
             correlation.assign ((size_t) maxLagD + 1, 0.0f);
             rawCorrelation.assign ((size_t) maxLagD + 1, 0.0f);
+            signedCorrelation.assign ((size_t) maxLagD + 1, 0.0f);
             bodyD = juce::roundToInt (0.200 * sampleRate / factor);
             kickTemplate.assign ((size_t) bodyD, 0.0f);
             kickExt.assign ((size_t) bodyD, 0.0f);
@@ -422,6 +534,9 @@ namespace px
         }
 
         int getHitCount() const noexcept { return hitCount; }
+
+        /** Allow an inverted note as a match; currentSign = polarity in use (+1 / -1). */
+        void setPolarityChoice (bool allow, float signInUse) noexcept { allowFlip = allow; currentSign = signInUse; }
 
         /** How audible the bass will be `offset` input samples from now (the ducking
             curve is known ahead from the host grid). Lets a kick be judged before the
@@ -633,6 +748,15 @@ namespace px
             }
 
             // No bass under this kick, or nothing resembling it: keep what we have.
+            // Auto polarity: an inverted note is a match too (half a cycle without moving
+            // the bass in time). Peaks are taken on |correlation|; the sign is the polarity.
+            if (allowFlip)
+            {
+                signedCorrelation = correlation;
+                best = 0.0f;
+                for (auto& v : correlation) { v = std::abs (v); best = juce::jmax (best, v); }
+            }
+
             // (A weak kick/bass correlation is normal for two different notes: when the
             // whole kick body is predicted, the choice is made by the level of the sum.)
             if (bassEnergyAtZero < silence || (best < minConfidence && length <= shortLength))
@@ -690,7 +814,14 @@ namespace px
             const int c0 = juce::jmin ((int) currentD, maxLagD);
             const int c1 = juce::jmin (c0 + 1, maxLagD);
             const float frac = currentD - (float) c0;
-            const float currentValue = correlation[(size_t) c0] + frac * (correlation[(size_t) c1] - correlation[(size_t) c0]);
+            const auto& cv = allowFlip ? signedCorrelation : correlation;
+            const float currentValue = (allowFlip ? currentSign : 1.0f)
+                                       * (cv[(size_t) c0] + frac * (cv[(size_t) c1] - cv[(size_t) c0]));
+            if (allowFlip)
+            {
+                r.flip = signedCorrelation[(size_t) peak] < 0.0f;
+                r.bestFlip = signedCorrelation[(size_t) juce::jlimit (0, maxLagD, (int) std::round (r.bestDelaySamples / (float) factor))] < 0.0f;
+            }
 
             r.valid = true;
             r.delaySamples = refined * (float) factor;
@@ -764,6 +895,9 @@ namespace px
         bool haveTemplate = false;
         juce::int64 templateStart = -1;
         int templateShift = 0;
+        bool allowFlip = false;
+        float currentSign = 1.0f;
+        std::vector<float> signedCorrelation;
         FutureWeight futureWeight = nullptr;
         void* futureContext = nullptr;
     };
