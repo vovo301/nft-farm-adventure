@@ -409,7 +409,7 @@ namespace px
             correlation.assign ((size_t) maxLagD + 1, 0.0f);
             rawCorrelation.assign ((size_t) maxLagD + 1, 0.0f);
             signedCorrelation.assign ((size_t) maxLagD + 1, 0.0f);
-            bodyD = juce::roundToInt (0.200 * sampleRate / factor);
+            bodyD = juce::roundToInt (0.300 * sampleRate / factor);   // whole overlap (and up to ~200 BPM)
             kickTemplate.assign ((size_t) bodyD, 0.0f);
             kickExt.assign ((size_t) bodyD, 0.0f);
             weightExt.assign ((size_t) bodyD, 1.0f);
@@ -496,7 +496,7 @@ namespace px
                     kickTemplate[(size_t) i] = kickRing[(size_t) ((templateStart + i) & ringMask)];
                 haveTemplate = true;
                 // Pitch of the kick tail (after the sweep): the "tonic" the bass is compared with.
-                const int from = juce::roundToInt (0.060 * sr / factor);
+                const int from = bodyD - juce::roundToInt (0.120 * sr / factor);   // the end of the body: past the pitch sweep
                 kickTailPeriod = periodOf (kickTemplate.data() + from, bodyD - from);
                 templateStart = -1;
             }
@@ -580,7 +580,7 @@ namespace px
                 return false;
             const float ratio = kickTailPeriod / lastBassPeriod;     // = bass freq / kick freq
             for (float r : { 0.5f, 1.0f, 2.0f })
-                if (std::abs (ratio / r - 1.0f) < 0.03f)              // within ~half a semitone
+                if (std::abs (ratio / r - 1.0f) < 0.04f)              // closer than the next semitone (6%)
                     return true;
             return false;
         }
@@ -681,7 +681,12 @@ namespace px
             // exactly on what is known; prediction is for tonal bass notes.
             // (Under heavy ducking the window already waited for the audible bass: no prediction.)
             templateShift = 0;
-            if (haveTemplate && length <= windowD + 2 * preRollD && shortWindowBest (start, length) < 0.9f)
+            // A note just next to the kick's (E against an F kick) also looks like a copy
+            // over the first 64 ms; a different pitch means it is a note, not a layer.
+            const float bp = bassPeriod (start + length);
+            const bool differentPitch = kickTailPeriod > 0.0f && bp > 0.0f && std::abs (kickTailPeriod / bp - 1.0f) > 0.04f;
+            if (haveTemplate && length <= windowD + 2 * preRollD
+                && (differentPitch || shortWindowBest (start, length) < 0.9f))
             {
                 // The onset is found a few samples earlier or later from kick to kick:
                 // line the stored body up with this kick before continuing it.
@@ -755,7 +760,13 @@ namespace px
         {
             Result r;
             templateStart = start;            // keep this kick's body even if no decision comes out of it
-            const int length = buildExtended (start, shortLength);
+            const int fullLength = buildExtended (start, shortLength);
+            // Another note than the kick's (not the kick's own note, not a layered copy of the kick)
+            // beats against it over the whole overlap: chosen by the level of the sum below.
+            const bool layered = haveTemplate && fullLength > shortLength && shortWindowBest (start, shortLength) >= 0.9f;
+            const bool otherNote = fullLength > shortLength && kickTailPeriod > 0.0f && lastBassPeriod > 0.0f && ! bassOnKickNote() && ! layered;
+            // A layered copy of the kick is not periodic: matched over the 200 ms that are known best.
+            const int length = layered ? juce::jmin (fullLength, juce::roundToInt (0.200 * sr / factor)) : fullLength;
             double kickEnergy = 0.0;
             for (int i = 0; i < length; ++i)
             {
@@ -794,14 +805,61 @@ namespace px
             // Only for notes that do not meet the kick (not on its note), and only when
             // the inverted match is clearly better (+10%): the tonic keeps its polarity.
             flipThisKick = false;
-            if (allowFlip && ! bassOnKickNote())
+            if (otherNote)
+            {
+                // Another note than the kick's: the two beat, so somewhere in the overlap they
+                // cancel whatever the delay. The best correlation puts that cancellation right
+                // where both are loud. Instead choose the delay (and polarity) whose deepest
+                // dip of kick + ducked bass is the shallowest: the beat's null is moved to
+                // where the kick has already gone (or not yet met the bass).
+                const int win = juce::jmax (8, juce::roundToInt (0.025 * sr / factor)), first = juce::roundToInt (0.030 * sr / factor);
+                double eb = 0.0;
+                for (int i = 0; i < length; ++i) { const double v = bassExt[(size_t) (i + maxLagD)]; eb += v * v; }
+                const double steady = std::sqrt (eb / length);
+                std::vector<double> pre ((size_t) length + 1);
+                auto minDip = [&] (int lag, float sign)
+                {
+                    pre[0] = 0.0;
+                    for (int i = 0; i < length; ++i)
+                    {
+                        const double v = (double) kickExt[(size_t) i] + sign * weightExt[(size_t) i] * bassExt[(size_t) (i + maxLagD - lag)];
+                        pre[(size_t) i + 1] = pre[(size_t) i] + v * v;
+                    }
+                    double lo = 1.0e30;
+                    for (int a = first; a + win <= length; a += 2)
+                        lo = juce::jmin (lo, pre[(size_t) (a + win)] - pre[(size_t) a]);
+                    return steady > 1.0e-9 ? (float) (std::sqrt (lo / win) / steady) : 0.0f;
+                };
+                float bestPos = 0.0f, bestNeg = 0.0f;
+                for (int lag = 0; lag <= maxLagD; ++lag)
+                {
+                    const float pos = minDip (lag, polarity);
+                    const float neg = allowFlip ? minDip (lag, -polarity) : 0.0f;
+                    bestPos = juce::jmax (bestPos, pos); bestNeg = juce::jmax (bestNeg, neg);
+                    correlation[(size_t) lag] = pos;
+                    signedCorrelation[(size_t) lag] = neg > pos ? -neg : pos;
+                }
+                // Inverted about as good: take whichever needs the smaller time shift.
+                flipThisKick = allowFlip && bestNeg >= 0.95f * bestPos;
+                best = 0.0f;
+                for (int lag = 0; lag <= maxLagD; ++lag)
+                {
+                    if (flipThisKick) correlation[(size_t) lag] = std::abs (signedCorrelation[(size_t) lag]);
+                    else signedCorrelation[(size_t) lag] = correlation[(size_t) lag];
+                    best = juce::jmax (best, correlation[(size_t) lag]);
+                }
+            }
+            else if (allowFlip && ! bassOnKickNote())
             {
                 float bestPos = 0.0f, bestNeg = 0.0f;
                 for (auto v : correlation) { bestPos = juce::jmax (bestPos, v); bestNeg = juce::jmax (bestNeg, -v); }
-                flipThisKick = bestNeg > 1.10f * bestPos;
+                // Inverted about as good as normal: take whichever needs less time shift
+                // (keeps the bass attack where it was). Clearly better: always.
+                flipThisKick = bestNeg >= 0.95f * bestPos;
             }
-            signedCorrelation = correlation;
-            if (flipThisKick)
+            if (! otherNote)
+                signedCorrelation = correlation;
+            if (flipThisKick && ! otherNote)
             {
                 best = 0.0f;
                 for (auto& v : correlation) { v = std::abs (v); best = juce::jmax (best, v); }

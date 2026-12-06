@@ -149,7 +149,7 @@ int main (int argc, char**)
             const double ph = juce::MathConstants<double>::twoPi * (f1 * t + (f0 - f1) * (1.0 - std::exp (-k * t)) / k);
             return (float) (0.9 * std::sin (ph) * std::exp (-t / 0.22));
         };
-        for (double fb : { 43.65, 49.0, 55.0, 58.27, 65.41 })
+        for (double fb : { 43.65, 41.2, 49.0, 55.0, 58.27, 65.41 })
         {
             const int kicks = 6, total = beat * (kicks + 1);
             std::vector<float> kick ((size_t) total), bass ((size_t) total);
@@ -203,12 +203,12 @@ int main (int argc, char**)
                 {
                     if (fb > 58 && fb < 59 && k == 3) { FILE* f = std::fopen ("/tmp/claude-0/dump_me.txt", "w"); for (int i = on - 2400; i < on + (int) (0.4 * sr); ++i) std::fprintf (f, "%g %g %g\n", kl[(size_t) i], duckG[(size_t) i], bl[(size_t) i]); std::fclose (f); }
                     if (fb > 58 && fb < 59) { std::printf ("\n[pmean dB:"); for (int d = 0; d <= (int) (0.035 * sr); d += 120) { const int bl0 = 1200, hop = 300; double acc = 0; int nb = 0; for (int b0 = on - 48; b0 + bl0 <= on + (int) (0.35 * sr); b0 += hop) { double e = 0; for (int i = b0; i < b0 + bl0; ++i) { const double v = kl[(size_t) i] + duckG[(size_t) i] * bl[(size_t) (i - d)]; e += v * v; } e /= bl0; acc += 1.0 / (e * e); ++nb; } std::printf (" %.1f", -0.25 * 10.0 * std::log10 (acc / nb)); } std::printf ("]"); }
-                    if (fb > 58 && fb < 59) { std::printf ("\n[measure dB:"); for (int d = 0; d <= (int) (0.035 * sr); d += 120) std::printf (" %.1f", dip (on, [&] (int n) { return (double) kl[(size_t) n] + duckG[(size_t) n] * bl[(size_t) (n - d)]; })); std::printf ("]\n"); }
+                    if (fb > 41 && fb < 42) { std::printf ("\n[measure dB:"); for (int d = 0; d <= (int) (0.035 * sr); d += 120) std::printf (" %.1f", dip (on, [&] (int n) { return (double) kl[(size_t) n] + duckG[(size_t) n] * bl[(size_t) (n - d)]; })); std::printf ("]\n"); }
                     const int da = (int) std::round ((k % 2 == 0 ? 6.9 : 0.0) * 48.0);
                     std::printf ("(bestD %.1f sim@%.1f %.1f)", bd / 48.0, da / 48.0, dip (on, [&] (int n) { return (double) kl[(size_t) n] + duckG[(size_t) n] * bl[(size_t) (n - da)]; }));
                 }
             }
-            std::printf ("\n");
+            std::printf ("   | delay %.1f ms\n", p.getAppliedDelayMs());
         }
     }
 
