@@ -387,6 +387,21 @@ namespace px
             // Analyse once the bass has been audible (after ducking) for the length of a
             // normal window, or after 200 ms at most. Without ducking that is the usual
             // 24 ms right after the kick; with heavy ducking it covers where the bass comes back.
+            // With ducking: decide at the usual 24 ms from the predicted kick body and the
+            // known ducking curve, instead of waiting for the bass to come back (that was
+            // one kick late). Falls back to waiting when the bass cannot be predicted.
+            if (pendingOnset >= 0 && futureWeight != nullptr && audibleSum < (float) windowD
+                && writeCount - pendingOnset == windowD + preRollD
+                && buildExtended (pendingOnset, windowD + preRollD) > windowD + preRollD)
+            {
+                const int length = (int) (writeCount - pendingOnset);
+                pendingOnset = -1;
+                sinceAnalysisD = 0;
+                audibleSum = 0.0f;
+                result = analyse (writeCount - length, length, polarity, currentDelaySamples, 0.10f);
+                return true;
+            }
+
             if (pendingOnset >= 0 && (audibleSum >= (float) windowD || writeCount - pendingOnset >= maxWindowD))
             {
                 const int length = (int) (writeCount - pendingOnset);
@@ -404,6 +419,12 @@ namespace px
         }
 
         int getHitCount() const noexcept { return hitCount; }
+
+        /** How audible the bass will be `offset` input samples from now (the ducking
+            curve is known ahead from the host grid). Lets a kick be judged before the
+            bass comes back from the duck, so the new alignment lands on THIS kick. */
+        using FutureWeight = float (*) (void* context, int offsetSamples);
+        void setFutureWeight (FutureWeight fn, void* context) noexcept { futureWeight = fn; futureContext = context; }
 
     private:
         /** Period (decimated samples) of the bass just before 'end', 0 if not periodic. */
@@ -536,7 +557,9 @@ namespace px
             for (int i = 0; i < body; ++i)
             {
                 kickExt[(size_t) i] = i < length ? kickRing[(size_t) ((start + i) & ringMask)] : kickScale * kickTemplate[(size_t) i];
-                weightExt[(size_t) i] = i < length ? weightRing[(size_t) ((start + i) & ringMask)] : lastWeight;
+                weightExt[(size_t) i] = i < length ? weightRing[(size_t) ((start + i) & ringMask)]
+                                      : futureWeight != nullptr ? futureWeight (futureContext, (int) (start + i - (writeCount - 1)) * factor)
+                                                                : lastWeight;
             }
             // bassExt[j] = bass at time start - maxLagD + j
             const int known = length + maxLagD;
@@ -715,6 +738,8 @@ namespace px
         std::vector<float> kickTemplate, kickExt, weightExt, bassExt;
         bool haveTemplate = false;
         juce::int64 templateStart = -1;
+        FutureWeight futureWeight = nullptr;
+        void* futureContext = nullptr;
     };
 
     // ------------------------------------------------------------ symmetry ---
@@ -1003,16 +1028,24 @@ namespace px
             segments[0] = segments[1];
             segments[1] = segments[2];
             segments[2] = { segmentStart, end, segmentPeak, sign };
-            if (++count < 3)
+            if (++count < 2)
                 return;
 
             const auto& before = segments[0];
             const auto& mid = segments[1];
             const auto& after = segments[2];
-            if (before.sign != -mid.sign || after.sign != -mid.sign || mid.peak < 1.0e-4f)
+            if (after.sign != -mid.sign || mid.peak < 1.0e-4f)
                 return;
 
-            const float target = 0.5f * (before.peak + after.peak);
+            // At a transient (note start, retrigger, after a gap) the half-cycle before
+            // belongs to the previous note or to silence: it must not set the level.
+            // Then only the next half-cycle counts, so the very first cycle of a note
+            // is already balanced.
+            const float maxGap = 3.0f * (float) (mid.end - mid.start);
+            const bool beforeValid = count >= 3 && before.sign == -mid.sign
+                                     && (float) (mid.start - before.end) < maxGap
+                                     && before.peak > 0.6f * after.peak && before.peak < 1.6f * after.peak;
+            const float target = beforeValid ? 0.5f * (before.peak + after.peak) : after.peak;
             float g = 1.0f;
             if (mid.peak > target && target > 1.0e-5f)
                 g = juce::jmax (0.25f, target / mid.peak);

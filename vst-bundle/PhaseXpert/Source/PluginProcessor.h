@@ -158,6 +158,12 @@ private:
     float proposedTarget = 0.0f;      // decided alignment, applied when the bass is muted
     bool hasProposal = false;
     float lutMinimum = 1.0f;          // lowest point of the ducking curve
+    // ducking weight of the bass at a future input sample (for the adaptive engine)
+    struct WeightContext { const PhaseXpertAudioProcessor* owner; double ppqNow, samplesPerBeat, cycleBeats; float mix, delay; };
+    WeightContext weightContext {};
+    float audibleWeightAt (double samplesFromNow) const noexcept;
+    static float futureWeightCallback (void* ctx, int offset) noexcept
+    { auto* w = static_cast<WeightContext*> (ctx); return w->owner->audibleWeightAt ((double) offset); }
     std::atomic<int> delayMoves { 0 };
     std::atomic<bool> resetRequested { false }, learnRequested { false };
     std::atomic<int> learnState { 0 }, learnProgress { 0 };

@@ -312,16 +312,9 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
         // How audible this bass sample will be once ducked: it reaches the output
         // L + d samples later, where the envelope uses ppq(now + d).
-        float audibleWeight = 1.0f;
-        if (mix > 0.0f)
-        {
-            double wPos = (blockPpq + ((double) s + (double) activeTarget) / samplesPerBeat) / cycleBeats;
-            wPos -= std::floor (wPos);
-            const float wl = (float) wPos * (float) lutSize;
-            const int wi = juce::jlimit (0, lutSize - 1, (int) wl);
-            const float shapeAt = shapeLut[(size_t) wi] + (wl - (float) wi) * (shapeLut[(size_t) wi + 1] - shapeLut[(size_t) wi]);
-            audibleWeight = 1.0f - (1.0f - shapeAt) * mix;
-        }
+        weightContext = { this, blockPpq + (double) s / samplesPerBeat, samplesPerBeat, cycleBeats, mix, activeTarget };
+        aligner.setFutureWeight (mix > 0.0f ? &PhaseXpertAudioProcessor::futureWeightCallback : nullptr, &weightContext);
+        const float audibleWeight = audibleWeightAt (0.0);
 
         px::AdaptiveAligner::Result result;
         if (aligner.process (kick, bassMono, threshold, polarity, activeTarget, result, audibleWeight) && result.valid)
@@ -351,7 +344,10 @@ void PhaseXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
                 if (! adaptiveLocked || newNote)
                 {
-                    proposedTarget = strongest;
+                    // Same note drifting against the kick: take the equivalent match closest
+                    // to the delay in use, so the switch is a small move (an audible crossfade
+                    // between two far-apart delays partly cancels the sub). New note: strongest.
+                    proposedTarget = (adaptiveLocked && ! result.bassChanged) ? nearest : strongest;
                     hasProposal = true;
                     adaptiveLocked = true;
                     havePending = false;
@@ -676,6 +672,19 @@ void PhaseXpertAudioProcessor::setSegmentCurve (int segment, float bend, int typ
             shape.curveType[(size_t) segment] = type == 1 ? 1 : 0;
     }
     shapeVersion.fetch_add (1, std::memory_order_release);
+}
+
+float PhaseXpertAudioProcessor::audibleWeightAt (double samplesFromNow) const noexcept
+{
+    const auto& w = weightContext;
+    if (w.mix <= 0.0f)
+        return 1.0f;
+    double pos = (w.ppqNow + (samplesFromNow + (double) w.delay) / w.samplesPerBeat) / w.cycleBeats;
+    pos -= std::floor (pos);
+    const float l = (float) pos * (float) lutSize;
+    const int i = juce::jlimit (0, lutSize - 1, (int) l);
+    const float shapeAt = shapeLut[(size_t) i] + (l - (float) i) * (shapeLut[(size_t) i + 1] - shapeLut[(size_t) i]);
+    return 1.0f - (1.0f - shapeAt) * w.mix;
 }
 
 void PhaseXpertAudioProcessor::applyPreset (int presetIndex)

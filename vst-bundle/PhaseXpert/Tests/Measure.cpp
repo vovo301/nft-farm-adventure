@@ -87,9 +87,25 @@ int main (int argc, char**)
         p.enableAllBuses();
         p.prepareToPlay (sr, block);
         setP (p, px::id::adaptive, 1.0f);
-        setP (p, px::id::mix, 0.0f);
+        const bool duck = std::getenv ("PX_MIX") != nullptr && *std::getenv ("PX_MIX");
+        setP (p, px::id::mix, duck ? 1.0f : 0.0f);
         const auto out = run (p, bass, kick);
         const int L = p.getLatencySamples();
+        // ducking gain in output time, measured with a 1 kHz probe (adaptive off, delay 0)
+        std::vector<float> duckGain ((size_t) total, 1.0f);
+        if (duck)
+        {
+            PhaseXpertAudioProcessor q; q.enableAllBuses(); q.prepareToPlay (sr, block);
+            setP (q, px::id::mix, 1.0f);
+            std::vector<float> probe ((size_t) total);
+            for (int n = 0; n < total; ++n) probe[(size_t) n] = 0.5f * (float) std::sin (6.283185307 * 1000.0 * n / sr);
+            const auto po = run (q, probe, kick);
+            for (int n = 48; n + L + 48 < total; ++n)
+            {
+                float m = 0; for (int j = -24; j <= 24; ++j) m = juce::jmax (m, std::abs (po[(size_t) (n + L + j)]));
+                duckGain[(size_t) n] = m / 0.5f;
+            }
+        }
         const auto kl = lowpass (kick), bl = lowpass (bass), ol = lowpass (out);
 
         std::printf ("ALIGNMENT  (achieved / best possible, 1.00 = ideal; window over the kick body)\n");
@@ -103,13 +119,13 @@ int main (int argc, char**)
             {
                 const int on = beat * (1 + note * kicksPerNote + k);
                 const int W = (int) (0.200 * sr), maxD = (int) (0.035 * sr);
-                auto corrIn = [&] (int d) { double c = 0; for (int i = 0; i < W; ++i) c += (double) kl[(size_t) (on + i)] * bl[(size_t) (on + i - d)]; return c; };
+                auto corrIn = [&] (int d) { double c = 0; for (int i = 0; i < W; ++i) c += (double) kl[(size_t) (on + i)] * duckGain[(size_t) (on + i)] * bl[(size_t) (on + i - d)]; return c; };
                 double best = -1e9; int bestD = 0; for (int d = 0; d <= maxD; d += 4) { const double c = corrIn (d); if (c > best) { best = c; bestD = d; } }
                 int effD = 0; double effC = -1e9;
                 for (int d = 0; d <= maxD; ++d) { double c = 0; for (int i = 0; i < W; i += 2) c += (double) ol[(size_t) (on + i + L)] * bl[(size_t) (on + i - d)]; if (c > effC) { effC = c; effD = d; } }
                 dbg << juce::String (bestD / 48.0, 1) << "/" << juce::String (effD / 48.0, 1) << " ";
                 double got = 0; for (int i = 0; i < W; ++i) got += (double) kl[(size_t) (on + i)] * ol[(size_t) (on + i + L)];
-                double ek = 0, eb = 0; for (int i = 0; i < W; ++i) { ek += kl[(size_t) (on + i)] * kl[(size_t) (on + i)]; eb += bl[(size_t) (on + i)] * bl[(size_t) (on + i)]; }
+                double ek = 0, eb = 0; for (int i = 0; i < W; ++i) { ek += kl[(size_t) (on + i)] * kl[(size_t) (on + i)]; eb += ol[(size_t) (on + i + L)] * ol[(size_t) (on + i + L)]; }
                 const double idealSum = ek + eb + 2 * best, gotSum = ek + eb + 2 * got;
                 std::printf ("  %5.2f", best > 0 ? got / best : 0.0);
                 loss << juce::String (10.0 * std::log10 (juce::jmax (1e-9, gotSum) / idealSum), 1) << " ";
@@ -151,7 +167,24 @@ int main (int argc, char**)
                 }
                 return c ? acc / c : 0.0;
             };
-            std::printf ("%6.1f Hz %-9s in %.2f -> out %.2f\n", f, decay ? "decaying" : "steady", ratio (bass, (int) sr), ratio (out, (int) sr));
+            // first two cycles after each note start (transient), input vs output
+            auto firstCycles = [&] (const std::vector<float>& x, int lat)
+            {
+                const int period = (int) (sr / f); double acc = 0; int c = 0;
+                for (double t0 = 0.75; t0 < 2.9; t0 += 0.75)
+                    for (int k = 0; k < 2; ++k)
+                    {
+                        const int s0 = (int) (t0 * sr) + k * period + lat;
+                        float pmax = 0, nmax = 0;
+                        for (int i = s0; i < s0 + period && i < n; ++i) { pmax = juce::jmax (pmax, x[(size_t) i]); nmax = juce::jmax (nmax, -x[(size_t) i]); }
+                        if (nmax > 0.01f) { acc += pmax / nmax; ++c; }
+                    }
+                return c ? acc / c : 0.0;
+            };
+            const int lat = p.getLatencySamples();
+            std::printf ("%6.1f Hz %-9s in %.2f -> out %.2f", f, decay ? "decaying" : "steady", ratio (bass, (int) sr), ratio (out, (int) sr));
+            if (decay) std::printf ("   | note start: in %.2f -> out %.2f", firstCycles (bass, 0), firstCycles (out, lat));
+            std::printf ("\n");
         }
     return 0;
 }
