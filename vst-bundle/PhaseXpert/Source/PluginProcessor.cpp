@@ -3,8 +3,8 @@
 
 namespace
 {
-    constexpr double lookaheadSeconds   = 0.040;   // reported latency: analysis (24 ms) + crossfade finish before the kick
-    constexpr double analysisSeconds    = 0.024;   // kick/bass analysis window
+    constexpr double lookaheadSeconds   = 0.080;   // reported latency: analysis (64 ms) + crossfade finish before the kick
+    constexpr double analysisSeconds    = 0.064;   // kick/bass analysis window: >= 2 cycles of a 30 Hz note before deciding
     constexpr double maxAlignSeconds    = 0.035;   // alignment range: one full cycle down to ~30 Hz
     constexpr double tapFadeSeconds     = 0.012;   // crossfade between delay taps, completed before the kick plays
     constexpr double adaptiveDeadbandMs = 0.15;    // ignore differences smaller than this

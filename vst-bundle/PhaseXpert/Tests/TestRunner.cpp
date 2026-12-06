@@ -101,7 +101,7 @@ namespace
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    const int latency = (int) std::ceil (sampleRate * 0.040);
+    const int latency = (int) std::ceil (sampleRate * 0.080);
 
     // -------------------------------------------------------------------------
     std::printf ("\n1) Envelope follows the host grid (Brick curve, 1/4 cycle)\n");
