@@ -281,6 +281,10 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
     const bit = await gexBitcoin(posicoes, refPric, log);
     if (bit) out.ativos.BIT = bit; else out.avisos.push('BIT: sem dados de opcoes da Deribit');
   } catch (e) { out.avisos.push('BIT: Deribit indisponivel (' + e.message + ')'); }
+  for (const tk of ['ES', 'NQ']) {
+    try { const u = await gexUsNasdaq(tk); if (u) out.ativos[tk] = u; else out.avisos.push(tk + ': sem opcoes da Nasdaq'); }
+    catch (e) { out.avisos.push(tk + ': Nasdaq indisponivel (' + e.message + ')'); }
+  }
   return out;
 }
 
@@ -332,6 +336,41 @@ export async function gexUsCboe(tk, precoFut) {
     indice: { flip: n.flip, pw1: n.pw1, cw1: n.cw1, block: n.block, spot: S0 }, escala: e, geradoEm: new Date().toISOString(),
     unidade: e !== 1 ? `pontos do ${tk} (futuro)` : `pontos do ${c.nome} (sem cotação do ${tk})`,
     fonte: `Opções do ${c.nome} (Cboe, ${opts.length} séries, atraso de 15 min, calculado no navegador)` + (e !== 1 ? `, convertidas para o ${tk} pela razão ${e.toFixed(5)}` : ''),
+  };
+}
+
+// ES e NQ no servidor (GitHub/Vercel), onde a Cboe nao responde: cadeia da Nasdaq (SPY para o ES, NDX para o NQ),
+// IV pelo preco medio de cada opcao; niveis convertidos para o futuro pela razao futuro/subjacente (Yahoo)
+const US_NASDAQ = { ES: { sym: 'SPY', classe: 'etf', fut: 'ES=F', nome: 'SPY (S&P 500)' }, NQ: { sym: 'NDX', classe: 'index', fut: 'NQ=F', nome: 'Nasdaq 100 (NDX)' } };
+const MES_US = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+export async function gexUsNasdaq(tk) {
+  const c = US_NASDAQ[tk], hoje = new Date(), ate = new Date(Date.now() + 75 * 864e5);
+  const j = JSON.parse(await getText(`https://api.nasdaq.com/api/quote/${c.sym}/option-chain?assetclass=${c.classe}&limit=10000&money=all&fromdate=${iso(hoje)}&todate=${iso(ate)}`, 60000));
+  const d = j.data || {}, S0 = parseFloat(String(d.lastTrade || '').replace(/[^0-9.]/g, '').replace(/^\./, '')); if (!(S0 > 0)) return null;
+  const n = (v) => { const x = parseFloat(String(v || '').replace(/,/g, '')); return isFinite(x) ? x : NaN; };
+  const agora = Date.now(), opts = []; let ano = hoje.getUTCFullYear();
+  for (const r of (d.table && d.table.rows) || []) {
+    if (r.expirygroup) { const y = /(\d{4})/.exec(r.expirygroup); if (y) ano = +y[1]; continue; }
+    const m = /^([A-Z][a-z]{2}) (\d{1,2})$/.exec(r.expiryDate || ''); if (!m) continue;
+    const T = (Date.UTC(ano, MES_US[m[1]], +m[2], 21) - agora) / (365 * 864e5), K = n(r.strike);
+    if (!(T > 0) || !(K > 0) || Math.abs(K / S0 - 1) > 0.15) continue;
+    for (const [call, p] of [[true, 'c_'], [false, 'p_']]) {
+      const oi = n(r[p + 'Openinterest']), bid = n(r[p + 'Bid']), ask = n(r[p + 'Ask']), last = n(r[p + 'Last']);
+      if (!(oi > 0)) continue;
+      opts.push({ K, T, call, oi, mult: 100, iv: impliedVol(bid > 0 && ask > 0 ? (bid + ask) / 2 : last, S0, K, T, 0.04, call, false) });
+    }
+  }
+  preencherIv(opts);
+  const nv = niveis(opts, S0, 0.04, false, null); if (!nv) return null;
+  let fut = NaN;
+  try { const y = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(c.fut)}?interval=1d&range=1d`, 15000)); fut = y.chart.result[0].meta.regularMarketPrice; } catch (e) { /* sem futuro: fica no indice */ }
+  const e = fut > 0 ? fut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e * 4) / 4 : v);
+  return {
+    ...nv, flip: x(nv.flip), emMin: x(nv.emMin), emMax: x(nv.emMax), pw1: x(nv.pw1), cw1: x(nv.cw1), block: x(nv.block), sig1: x(nv.sig1), spotRef: x(nv.spotRef),
+    strikes: nv.strikes.map((k) => ({ ...k, k: x(k.k) })), perfil: nv.perfil.map((p) => ({ ...p, s: x(p.s) })),
+    escala: e, futRef: fut, geradoEm: new Date().toISOString(),
+    unidade: fut > 0 ? `pontos do ${tk} (futuro)` : `pontos do ${c.nome}`,
+    fonte: `Opções do ${c.nome} (Nasdaq, ${opts.length} séries)` + (fut > 0 ? `, convertidas para o ${tk} pela razão ${e.toFixed(4)}` : ''),
   };
 }
 

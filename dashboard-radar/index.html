@@ -894,7 +894,7 @@ function renderAssets(list) {
       <div class="ln"><span>${reg}</span><span>Flip ${fmtN(L.flip, d)} <b class="${isFinite(a.distFlip) ? (a.distFlip >= 0 ? 'down' : 'up') : 'mut'}">${isFinite(a.distFlip) ? '(' + sign(a.distFlip) + a.distFlip.toFixed(2) + '%)' : ''}</b></span></div>
       ${mapaEspacial(a, false)}
       <div class="ln"><span>PW ${fmtN(L.pw1, d)}</span><span>EM ${fmtN(L.emMin, d)}–${fmtN(L.emMax, d)}</span><span>CW ${fmtN(L.cw1, d)}</span></div>
-      <div class="ln"><span class="src ${a.q ? (a.q.src === 'CALC' || a.q.src === 'MANUAL' ? 'derived' : 'live') : 'none'}">${a.q ? esc(a.q.src) : 'SEM COTAÇÃO'}</span><span>${L0auto(a) ? '<span class="src live">' + ((a.L.tk === 'EWZ' || a.L.tk === 'ES' || a.L.tk === 'NQ') ? 'GEX CBOE' : a.L.tk === 'BIT' ? 'GEX DERIBIT' : 'GEX B3') + '</span> ' : '<span class="src derived">GEX COLADO</span> '}${a.q ? ago(a.q.time) : ''}</span></div>
+      <div class="ln"><span class="src ${a.q ? (a.q.src === 'CALC' || a.q.src === 'MANUAL' ? 'derived' : 'live') : 'none'}">${a.q ? esc(a.q.src) : 'SEM COTAÇÃO'}</span><span>${L0auto(a) ? '<span class="src live">' + ((a.L.tk === 'EWZ' || a.L.tk === 'ES' || a.L.tk === 'NQ') ? (/Nasdaq/.test((a.L.g && a.L.g.fonte) || '') ? 'GEX NASDAQ' : 'GEX CBOE') : a.L.tk === 'BIT' ? 'GEX DERIBIT' : 'GEX B3') + '</span> ' : '<span class="src derived">GEX COLADO</span> '}${a.q ? ago(a.q.time) : ''}</span></div>
       <div class="ln"><span></span><span class="open">⤢ abrir painel com strikes</span></div>
       ${a.warns.length || extras.length ? `<div class="warnline">⚠ ${esc([...extras, ...a.warns].join(' · '))}</div>` : ''}
     </div>`;
@@ -1026,11 +1026,11 @@ function renderGamma(a, p) {
   $(p + 'Gauge')._ref = ref;
   $(p + 'SMin').textContent = miBi(-ref); $(p + 'SMax').textContent = miBi(ref);
   $(p + 'Reg').textContent = `${net >= 0 ? 'LONG' : 'SHORT'} GAMMA ${intensidade(net, ref)}`; $(p + 'Reg').className = 'greg ' + (net >= 0 ? 'up' : 'down');
-  $(p + 'Src').textContent = (L.tk === 'EWZ' || L.tk === 'ES' || L.tk === 'NQ') ? `CBOE ${new Date(g.geradoEm || Date.now()).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 5)} · ${g.nOpcoes} opções` : L.tk === 'BIT' ? `DERIBIT ${new Date(S.gex.geradoEm).toLocaleDateString('pt-BR').slice(0, 5)} · ${g.nOpcoes} opções` : `B3 ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} · ${g.nOpcoes} opções`; $(p + 'Src').className = 'src live';
+  $(p + 'Src').textContent = (L.tk === 'EWZ' || L.tk === 'ES' || L.tk === 'NQ') ? `${/Nasdaq/.test(g.fonte || '') ? 'NASDAQ' : 'CBOE'} ${new Date(g.geradoEm || Date.now()).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 5)} · ${g.nOpcoes} opções` : L.tk === 'BIT' ? `DERIBIT ${new Date(S.gex.geradoEm).toLocaleDateString('pt-BR').slice(0, 5)} · ${g.nOpcoes} opções` : `B3 ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} · ${g.nOpcoes} opções`; $(p + 'Src').className = 'src live';
   $(p + 'Net').textContent = `${miBi(net)} / 1%`; $(p + 'Net').className = net >= 0 ? 'up' : 'down';
   $(p + 'Flip').textContent = isFinite(L.flip) ? `${fmtN(L.flip, d)} (${sign(pct(L.flip, P))}${pct(L.flip, P).toFixed(2)}%)` : 'fora da faixa ±12%';
   $(p + 'Iv').textContent = isFinite(g.ivAtm) ? (g.ivAtm * 100).toFixed(1) + '% a.a.' : '--';
-  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : L.tk === 'ES' ? 'opções do S&P 500 (Cboe) → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 (Cboe) → NQ' : 'opções da B3';
+  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : L.tk === 'ES' ? 'opções do S&P 500 → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 → NQ' : 'opções da B3';
   drawGex($(p + 'Cv'), D, L, d);
 }
 function drawGex(cv, D, L, dec) {
@@ -1444,12 +1444,13 @@ async function carregarUsa() {
       if (!e) { falha.push(tk + ' sem opções'); continue; }
       if (!S.gex) S.gex = { ativos: {}, dataArquivos: new Date().toISOString().slice(0, 10), geradoEm: new Date().toISOString(), avisos: [] };
       S.gex.ativos[tk] = e;
-      // sem cotacao do futuro (link estatico): usa o preco do indice da Cboe como referencia
-      if (!S.quotes[tk]) S.quotes[tk] = { price: e.spotRef, prev: null, time: Date.now(), src: 'CBOE ÍNDICE' };
       ok.push(`${tk} ${e.nOpcoes} opções${e.escala === 1 ? ' (em pontos do índice)' : ''}`);
     } catch (err) { falha.push(tk + ': ' + err.message); }
   }
-  S.diag.usa = (ok.length ? '✔ ' + ok.join(' · ') + ' (Cboe, atraso de 15 min)' : '') + (falha.length ? ' ⚠ ' + falha.join(' · ') : '');
+  // sem cotacao do futuro (link estatico): usa o preco de referencia dos niveis
+  for (const tk of ['ES', 'NQ']) { const g = S.gex && S.gex.ativos[tk]; if (g && !S.quotes[tk] && isFinite(g.spotRef)) S.quotes[tk] = { price: g.spotRef, prev: null, time: Date.parse(g.geradoEm) || Date.now(), src: 'REF. GEX' }; }
+  const doArquivo = ['ES', 'NQ'].filter((tk) => !ok.some((x) => x.startsWith(tk)) && S.gex && S.gex.ativos[tk]);
+  S.diag.usa = (ok.length ? '✔ ' + ok.join(' · ') + ' (Cboe, atraso de 15 min)' : '') + (doArquivo.length ? ' ✔ ' + doArquivo.join(' e ') + ' pelos níveis do servidor (Nasdaq)' : '') + (falha.length ? ' · Cboe: ' + falha.join(' · ') : '');
   S.levels = montarNiveis(); render();
 }
 function render() {
