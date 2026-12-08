@@ -703,3 +703,14 @@ console.log(`Pronto. Niveis da B3 de ${out.dataArquivos}: ${feitos.join(', ')}`)
 if (extraWin) console.log(`${extraWin.win} ${fmt(extraWin.pw, 0)} / IBOV ${fmt(extraWin.pi, 0)} = ${extraWin.ratio.toFixed(5)}`);
 if (out.avisos.length) console.log('Avisos: ' + out.avisos.join(' | '));
 console.log('Recarregue a pagina do terminal (Ctrl+F5) e procure "GEX" em Indicators.');
+
+// ES e NQ (CME): o mesmo botao "Atualizar niveis de GEX do dia" recalcula os niveis deles (us-sync.mjs --gex)
+try {
+  const us = path.join(aqui, 'us-sync.mjs');
+  if (fs.existsSync(us)) {
+    console.log('Calculando o GEX do ES e do NQ...');
+    const { spawnSync } = await import('node:child_process');
+    const r = spawnSync(process.execPath, [us, '--gex'], { cwd: path.join(aqui, '..'), env: { ...process.env, QT_ROOT: process.env.GEX_ROOT || path.join(aqui, '..'), ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 180000, windowsHide: true });
+    for (const l of String(r.stdout || '').split('\n')) if (/^GEX /.test(l)) console.log(l);
+  } else console.log('ES e NQ: falta o us-sync.mjs (use Atualizar extras pela internet).');
+} catch (e) { console.log('ES e NQ: GEX nao calculado (' + e.message + ').'); }
