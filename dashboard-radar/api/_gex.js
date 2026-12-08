@@ -304,6 +304,37 @@ export async function gexEwzCboe() {
   return { ...n, unidade: 'US$', fonte: `Opções de EWZ (Cboe, ${opts.length} séries, atraso de 15 min, calculado no navegador)`, geradoEm: new Date().toISOString() };
 }
 
+// ES e NQ (CME): opcoes do S&P 500 (SPX/SPXW) e do Nasdaq 100 (NDX/NDXP) da Cboe, calculadas no NAVEGADOR (atraso de 15 min).
+// Os niveis saem em pontos do indice e sao convertidos para o futuro pela razao futuro/indice de agora (se houver a cotacao do futuro).
+const US_CBOE = {
+  ES: { arq: '_SPX', re: /^SPXW?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'S&P 500 (SPX)' },
+  NQ: { arq: '_NDX', re: /^NDXP?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'Nasdaq 100 (NDX)' },
+};
+export async function gexUsCboe(tk, precoFut) {
+  const c = US_CBOE[tk]; if (!c) return null;
+  const r = await fetch(`https://cdn.cboe.com/api/global/delayed_quotes/options/${c.arq}.json`);
+  if (!r.ok) throw new Error('Cboe HTTP ' + r.status);
+  const d = (await r.json()).data || {};
+  const S0 = +d.current_price || +d.close; if (!(S0 > 0)) return null;
+  const agora = Date.now(), opts = [];
+  for (const o of d.options || []) {
+    const m = c.re.exec(o.option || ''); if (!m) continue;
+    const T = (Date.UTC(2000 + +m[1], +m[2] - 1, +m[3], 21) - agora) / (365 * 864e5), K = +m[5] / 1000, oi = +o.open_interest, iv = +o.iv;
+    if (!(T > 0) || T > 75 / 365 || !(oi > 0) || !(iv > 0) || Math.abs(K / S0 - 1) > 0.15) continue;
+    opts.push({ K, T, call: m[4] === 'C', oi, mult: 100, iv });
+  }
+  if (opts.length < 6) return null;
+  const n = niveis(opts, S0, 0.04, false, null); if (!n) return null;
+  const e = precoFut > 0 && Math.abs(precoFut / S0 - 1) < 0.05 ? precoFut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e * 4) / 4 : v);
+  return {
+    ...n, flip: x(n.flip), emMin: x(n.emMin), emMax: x(n.emMax), pw1: x(n.pw1), cw1: x(n.cw1), block: x(n.block), sig1: x(n.sig1), spotRef: x(n.spotRef),
+    strikes: n.strikes.map((k) => ({ ...k, k: x(k.k) })), perfil: n.perfil.map((p) => ({ ...p, s: x(p.s) })),
+    indice: { flip: n.flip, pw1: n.pw1, cw1: n.cw1, block: n.block, spot: S0 }, escala: e, geradoEm: new Date().toISOString(),
+    unidade: e !== 1 ? `pontos do ${tk} (futuro)` : `pontos do ${c.nome} (sem cotação do ${tk})`,
+    fonte: `Opções do ${c.nome} (Cboe, ${opts.length} séries, atraso de 15 min, calculado no navegador)` + (e !== 1 ? `, convertidas para o ${tk} pela razão ${e.toFixed(5)}` : ''),
+  };
+}
+
 const MES_EN = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
 export async function gexBitcoin(posicoes, refPric, log = () => {}) {
   const j = JSON.parse(await getText('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option', 30000));

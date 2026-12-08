@@ -4,7 +4,7 @@
 const SYMBOLS = {
   IBOV: '^BVSP', BOVA11: 'BOVA11.SA', PETR4: 'PETR4.SA', VALE3: 'VALE3.SA', ITUB4: 'ITUB4.SA',
   BBDC4: 'BBDC4.SA', BBAS3: 'BBAS3.SA', B3SA3: 'B3SA3.SA', ABEV3: 'ABEV3.SA',
-  EWZ: 'EWZ', SPX: '^GSPC', ES: 'ES=F', '6L': '6L=F', USDBRL: 'BRL=X'
+  EWZ: 'EWZ', SPX: '^GSPC', ES: 'ES=F', NQ: 'NQ=F', NDX: '^NDX', '6L': '6L=F', USDBRL: 'BRL=X'
 };
 
 async function chart(sym, withCandles) {
