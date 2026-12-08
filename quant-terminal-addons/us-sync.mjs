@@ -1,4 +1,4 @@
-// versao: 2
+// versao: 4
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json a cada 5 s (o grafico do ES e do NQ anda sozinho)
@@ -229,6 +229,7 @@ export default {
     { key: 'width', label: 'Largura maxima (% do grafico)', type: 'int', default: 25, min: 5, max: 60 },
     { key: 'faixa', label: 'Strikes ate (% do preco)', type: 'float', default: 4, min: 0.5, max: 12 },
     { key: 'espessura', label: 'Espessura (% do espaco entre strikes)', type: 'int', default: 35, min: 5, max: 100 },
+    { key: 'estilo', label: 'Desenho', type: 'select', default: 'Eixo (gamma + a direita, - a esquerda)', options: ['Eixo (gamma + a direita, - a esquerda)', 'Barras na lateral'] },
     { key: 'modo', label: 'Mostrar', type: 'select', default: 'Liquido', options: ['Liquido', 'Calls e puts'] },
     { key: 'rotulos', label: 'Valores escritos', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
   ],
@@ -243,7 +244,10 @@ export default {
         ? { price: s.price, value: net, color: net >= 0 ? 'rgba(38,166,154,' + alfa + ')' : 'rgba(239,83,80,' + alfa + ')', label: forca >= 0.3 ? s.nome + '  ' + bi(net) : '' }
         : { price: s.price, value: s.call, value2: s.put, color: 'rgba(38,166,154,0.6)', color2: 'rgba(239,83,80,0.6)', label: Math.abs(s.call) + Math.abs(s.put) >= 0.3 * maxCP ? s.nome + '  ' + bi(s.call) + ' / ' + bi(s.put) : '' };
     });
-    return { gex: bars.map(() => NaN), levelProfile: { rows, width: p.width, labels: p.rotulos === 'Sim', thickness: p.espessura / 100 } };
+    const eixo = p.estilo.startsWith('Eixo') && p.modo === 'Liquido';
+    // no eixo: tamanho pela raiz do GEX (os strikes perto do preco nao somem perto dos gigantes) e o valor escrito
+    if (eixo) for (const r of rows) { const v = r.value, mx = Math.sqrt(max); r.label = Math.sqrt(Math.abs(v)) >= 0.35 * mx ? bi(v) : ''; r.value = Math.sign(v) * Math.sqrt(Math.abs(v)); }
+    return { gex: bars.map(() => NaN), levelProfile: { rows, width: p.width, labels: p.rotulos === 'Sim', thickness: p.espessura / 100, ...(eixo ? { estilo: 'centro' } : {}) } };
   },
 };
 `;
