@@ -1135,7 +1135,7 @@ function tese(a) {
   if (L.auto && L.g && L.tk === 'EWZ') partes.push(`Níveis calculados no seu navegador com ${L.g.nOpcoes} opções de EWZ da Cboe (EUA, atraso de 15 min), em US$.`);
   else if (L.auto && L.g && (L.tk === 'ES' || L.tk === 'NQ')) partes.push(`${esc(L.g.fonte)}. Níveis em ${esc(L.g.unidade)}.`);
   else if (L.auto && L.g && L.tk === 'BIT') partes.push(`Níveis calculados com ${L.g.nOpcoes} opções de BTC da Deribit (${new Date(S.gex.geradoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 17)}), em dólar, convertidos para o BIT pelo dólar da B3 (${(L.g.escala || 0).toFixed(4)}). A B3 não tem opções de Bitcoin em aberto.`);
-  else if (L.auto && L.g) partes.push(`Níveis calculados com ${L.g.nOpcoes} opções da B3 (fechamento de ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')}${L.g.ivDe ? `; volatilidade com preços de ${L.g.ivDe.split('-').reverse().slice(0, 2).join('/')}, pois a B3 não publicou os do dia` : ''}).`);
+  else if (L.auto && L.g) partes.push(`Níveis calculados com ${L.g.nOpcoes} opções da B3 (fechamento de ${(L.g.herdadoDe || S.gex.dataArquivos).split('-').reverse().slice(0, 2).join('/')}${L.g.herdadoDe ? ', mantido porque a B3 veio incompleta no dia seguinte' : ''}${L.g.ivDe ? `; volatilidade com preços de ${L.g.ivDe.split('-').reverse().slice(0, 2).join('/')}, pois a B3 não publicou os do dia` : ''}).`);
   if (a.vencido) partes.push(`⚠ <b>Os níveis são do vencimento de ${ddmm(a.venc.ref)}, que já passou</b>. O próximo é ${ddmm(a.venc.prox)}: atualize os níveis.`);
   else if (a.venc) partes.push(`Vencimento de referência: ${ddmm(a.venc.ref)}.`);
   if (a.warns.length) partes.push(`⚠ Níveis suspeitos: ${esc(a.warns.join(', '))}.`);
