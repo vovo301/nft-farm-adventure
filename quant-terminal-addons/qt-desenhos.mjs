@@ -572,6 +572,23 @@ const VIVO_APP = `    // >>> gex-sync vivo
           }
         }
       } catch { /* sem dados ao vivo */ }
+      // ES e NQ (CME): ultimas velas de 1 min do us-sync (custom/qt-vivo-us.json), a cada 3 s
+      if (Date.now() - (globalThis.QT_US_EM || 0) > 3000 && this.panes.some((p) => /^CSV:(ES|NQ)(?![A-Z])/.test(p.cfg.symbol || ""))) {
+        globalThis.QT_US_EM = Date.now();
+        try {
+          const ru = await fetch("/custom/qt-vivo-us.json?t=" + Date.now(), { cache: "no-store" });
+          const ju = ru.ok ? await ru.json() : null;
+          if (ju && ju.versao !== globalThis.QT_VIVO_US?.versao && Date.now() - ju.versao < 60000) {
+            globalThis.QT_VIVO_US = ju;
+            for (const p of this.panes) {
+              const m = /^CSV:(ES|NQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m || p.replay) continue;
+              const vs = ju.velas && ju.velas[m[1]];
+              if (vs && vs.length && p.cfg.tf === "1m") { try { p.merge(vs); } catch { /* ok */ } }
+              redesenhar(p);
+            }
+          }
+        } catch { /* sem ES/NQ ao vivo */ }
+      }
       // dias antigos pedidos pelos indicadores (replay): custom/fp/<ATIVO>-<dia>.json
       const ped = globalThis.QT_FP_PEDIR;
       if (ped && ped.size) {

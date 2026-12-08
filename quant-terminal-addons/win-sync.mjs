@@ -1044,7 +1044,7 @@ await (async () => {
     } catch (e) { /* sem internet: fica o que ja tem */ }
     if (fs.existsSync(arq) && !process.env.QT_SEM_US) {
       const { spawn } = await import('node:child_process');
-      const p = spawn(process.execPath, [arq], { cwd: RAIZ, env: { ...process.env, QT_ROOT: RAIZ, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, detached: true, stdio: 'ignore' });
+      const p = spawn(process.execPath, [arq, '--vivo', '200'], { cwd: RAIZ, env: { ...process.env, QT_ROOT: RAIZ, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, detached: true, stdio: 'ignore' });
       p.unref(); console.log('ES e NQ: atualizando em paralelo (us-sync.mjs)');
     }
   } catch (e) { console.log(`Aviso: ES e NQ nao atualizados: ${e.message}`); }

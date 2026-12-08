@@ -1,6 +1,7 @@
-// versao: 1
+// versao: 2
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
-// Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex]
+// Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
+//  --vivo: fica rodando e grava custom/qt-vivo-us.json a cada 5 s (o grafico do ES e do NQ anda sozinho)
 //  - Velas: Yahoo Finance (ES=F, NQ=F), sem chave, ~10 min de atraso -> data/imports/ES.csv e NQ.csv (graficos CSV:ES, CSV:NQ)
 //  - GEX:   opcoes do S&P 500 (SPX) e do Nasdaq 100 (NDX) pela Cboe (atraso de 15 min); se a Cboe recusar,
 //           opcoes do SPY (para o ES) e do NDX (para o NQ) pela Nasdaq. Os niveis sao convertidos para pontos
@@ -208,6 +209,45 @@ export default {
 };
 `;
 }
+const bi = (v) => { const a = Math.abs(v), s = v < 0 ? '-' : '+'; return a >= 1e9 ? s + fmt(a / 1e9, 1) + 'bi' : s + fmt(a / 1e6, 0) + 'mi'; };
+function indicadorStrikes(A, n, razao, fonte) {
+  const c = ATIVOS[A], S0 = n.spotRef;
+  const lista = (n.strikes || []).filter((e) => e.call || e.put).sort((x, y) => y.k - x.k).map((e) => {
+    const y = Math.round(e.k * razao / c.tick) * c.tick;
+    return { price: y, call: Math.round(e.call), put: Math.round(e.put), dist: Math.round(Math.abs(e.k / S0 - 1) * 10000) / 100, nome: fmt(y, c.dec) };
+  });
+  if (!lista.length) return null;
+  return `// Gerado por us-sync.mjs em ${new Date().toISOString()}. Fonte: ${fonte}.
+// GEX por strike do ${c.indice}, em pontos do ${A}, preso na escala de preco. Verde = calls (freiam o preco), vermelho = puts (aceleram).
+const STRIKES = ${JSON.stringify(lista)};
+const bi = (v) => { const a = Math.abs(v), s = v < 0 ? '-' : '+'; return a >= 1e9 ? s + 'US$' + (a / 1e9).toFixed(1).replace('.', ',') + 'bi' : s + 'US$' + Math.round(a / 1e6) + 'mi'; };
+export default {
+  name: ${JSON.stringify(`GEX ${A} perfil de strikes - use no grafico CSV:${A}`)},
+  overlay: true,
+  noAutoscale: true,
+  inputs: [
+    { key: 'width', label: 'Largura maxima (% do grafico)', type: 'int', default: 25, min: 5, max: 60 },
+    { key: 'faixa', label: 'Strikes ate (% do preco)', type: 'float', default: 4, min: 0.5, max: 12 },
+    { key: 'espessura', label: 'Espessura (% do espaco entre strikes)', type: 'int', default: 35, min: 5, max: 100 },
+    { key: 'modo', label: 'Mostrar', type: 'select', default: 'Liquido', options: ['Liquido', 'Calls e puts'] },
+    { key: 'rotulos', label: 'Valores escritos', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
+  ],
+  outputs: [{ key: 'gex', label: 'GEX', kind: 'line', color: '#26a69a' }],
+  calc(bars, p) {
+    const sel = STRIKES.filter((s) => s.dist <= p.faixa);
+    const max = Math.max(1, ...sel.map((s) => Math.abs(s.call + s.put)));
+    const maxCP = Math.max(1, ...sel.map((s) => Math.abs(s.call) + Math.abs(s.put)));
+    const rows = sel.map((s) => {
+      const net = s.call + s.put, forca = Math.abs(net) / max, alfa = (0.3 + 0.55 * forca).toFixed(2);
+      return p.modo === 'Liquido'
+        ? { price: s.price, value: net, color: net >= 0 ? 'rgba(38,166,154,' + alfa + ')' : 'rgba(239,83,80,' + alfa + ')', label: forca >= 0.3 ? s.nome + '  ' + bi(net) : '' }
+        : { price: s.price, value: s.call, value2: s.put, color: 'rgba(38,166,154,0.6)', color2: 'rgba(239,83,80,0.6)', label: Math.abs(s.call) + Math.abs(s.put) >= 0.3 * maxCP ? s.nome + '  ' + bi(s.call) + ' / ' + bi(s.put) : '' };
+    });
+    return { gex: bars.map(() => NaN), levelProfile: { rows, width: p.width, labels: p.rotulos === 'Sim', thickness: p.espessura / 100 } };
+  },
+};
+`;
+}
 async function gex(A, precoFut) {
   let o = null, erroCboe = '';
   try { o = await opcoesCboe(A); if (o.opts.length < 50) throw new Error('poucas opcoes'); } catch (e) { erroCboe = e.message; o = null; }
@@ -216,6 +256,7 @@ async function gex(A, precoFut) {
   // razao futuro/subjacente: o futuro tem o premio dos juros; o SPY vale ~1/10 do S&P
   const razao = precoFut > 0 ? precoFut / o.S0 : 1;
   gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}.js`), indicador(A, n, razao, o.fonte));
+  const st = indicadorStrikes(A, n, razao, o.fonte); if (st) gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}-strikes.js`), st);
   const r = (v) => (isFinite(v) ? Math.round(v * razao / ATIVOS[A].tick) * ATIVOS[A].tick : undefined);
   const nv = { flip: r(n.flip), cw1: r(n.cw1), pw1: r(n.pw1), block: r(n.block), emMin: r(n.emMin), emMax: r(n.emMax), regime: n.regime, fonte: o.fonte, razao: +razao.toFixed(5) };
   // historico (mesmo arquivo do gex-sync), pela data de Nova York
@@ -239,3 +280,32 @@ for (const A of Object.keys(ATIVOS)) {
   catch (e) { console.log(`GEX ${A}: nao calculado (${e.message})`); }
 }
 if (algumGex) gravarSeguro(marca, String(Date.now()));
+
+// ---------------- ao vivo: grafico andando sozinho ----------------
+// custom/qt-vivo-us.json com as ultimas velas de 1 min do ES e do NQ, a cada 5 s (o terminal junta no grafico)
+const iVivo = process.argv.indexOf('--vivo');
+if (iVivo >= 0) {
+  const ate = Date.now() + Math.max(10, Math.min(3600, +process.argv[iVivo + 1] || 200)) * 1000;
+  const trava = path.join(DADOS, 'us-sync-vivo.json'), eu = process.pid;
+  const outro = () => { try { const t = JSON.parse(fs.readFileSync(trava, 'utf8')); return t.pid !== eu && Date.now() - t.em < 15000 ? t : null; } catch { return null; } };
+  const ultimas = async (A) => {
+    const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ATIVOS[A].yahoo)}?interval=1m&range=1d`, 15000);
+    const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [], out = [];
+    for (let i = Math.max(0, ts.length - 30); i < ts.length; i++) {
+      const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
+      if ([o, h, l, c].every((v) => typeof v === 'number' && isFinite(v))) out.push({ time: ts[i] - (ts[i] % 60), open: o, high: h, low: l, close: c, volume: q.volume[i] || 0 });
+    }
+    const p = r.meta.regularMarketPrice, u = out[out.length - 1]; // preco mais novo no fechamento da ultima vela
+    if (u && p > 0) { u.close = p; u.high = Math.max(u.high, p); u.low = Math.min(u.low, p); }
+    return { velas: out, atualizado: (r.meta.regularMarketTime || 0) * 1000 };
+  };
+  while (Date.now() < ate) {
+    if (outro()) { console.log('Ao vivo: outro us-sync ja esta rodando'); break; }
+    gravarSeguro(trava, JSON.stringify({ pid: eu, em: Date.now() }));
+    const vivo = { versao: Date.now(), fonte: 'yahoo', velas: {}, atualizado: {} };
+    for (const A of Object.keys(ATIVOS)) { try { const u = await ultimas(A); vivo.velas[A] = u.velas; vivo.atualizado[A] = u.atualizado; } catch { /* tenta no proximo ciclo */ } }
+    if (Object.keys(vivo.velas).length) gravarSeguro(path.join(CUSTOM, 'qt-vivo-us.json'), JSON.stringify(vivo));
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  try { if (JSON.parse(fs.readFileSync(trava, 'utf8')).pid === eu) fs.unlinkSync(trava); } catch { /* ok */ }
+}
