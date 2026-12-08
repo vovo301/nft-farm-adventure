@@ -140,7 +140,7 @@ function rodarScript(titulo, script, args) {
 
 // Baixa a versao mais recente dos scripts extras (do repositorio no GitHub) e reinstala os desenhos
 const EXTRAS_URL = 'https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/';
-const EXTRAS = ['qt-desenhos.mjs', 'gex-sync.mjs', 'win-sync.mjs', 'mt5-sync.mjs', 'profit-ponte.ps1', 'instalar-desenhos.mjs', 'criar-app.mjs', 'bubbles-volume.js', 'big-trades.js', 'hvn-nos.js', 'ut-bot.js', 'ut-bot-1m.js', 'perfil-diario.js', 'mapa-book.js', 'QT_Fluxo.mq5'];
+const EXTRAS = ['qt-desenhos.mjs', 'gex-sync.mjs', 'win-sync.mjs', 'mt5-sync.mjs', 'profit-ponte.ps1', 'instalar-desenhos.mjs', 'criar-app.mjs', 'bubbles-volume.js', 'big-trades.js', 'hvn-nos.js', 'ut-bot.js', 'ut-bot-1m.js', 'perfil-diario.js', 'mapa-book.js', 'QT_Fluxo.mq5', 'us-sync.mjs'];
 async function atualizarExtras(silencioso = false) {
   if (rodando) return silencioso ? null : dialog.showMessageBox(janela, { type: 'info', message: 'Ja tem uma atualizacao rodando. Espere ela terminar.' });
   rodando = true;
@@ -197,6 +197,7 @@ function montarMenu() {
         if (item.checked) { if (!ligarProfit()) { item.checked = false; salvarProfit(false); } } else pararProfit();
       } },
       { label: 'Atualizar niveis de GEX do dia', click: () => rodarScript('Atualizando o GEX', 'gex-sync.mjs', []) },
+      { label: 'Atualizar ES e NQ (CME) e o GEX deles', click: () => rodarScript('Atualizando ES e NQ', 'us-sync.mjs', ['--gex']) },
       { label: 'Atualizar GEX com o historico dos ultimos 5 dias', click: () => rodarScript('Atualizando o GEX e o historico', 'gex-sync.mjs', ['--historico', '5']) },
       { type: 'separator' },
       { label: 'Atualizar extras pela internet (scripts e desenhos)', click: () => atualizarExtras() },

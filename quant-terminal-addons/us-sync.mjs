@@ -1,0 +1,241 @@
+// versao: 1
+// us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
+// Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex]
+//  - Velas: Yahoo Finance (ES=F, NQ=F), sem chave, ~10 min de atraso -> data/imports/ES.csv e NQ.csv (graficos CSV:ES, CSV:NQ)
+//  - GEX:   opcoes do S&P 500 (SPX) e do Nasdaq 100 (NDX) pela Cboe (atraso de 15 min); se a Cboe recusar,
+//           opcoes do SPY (para o ES) e do NDX (para o NQ) pela Nasdaq. Os niveis sao convertidos para pontos
+//           do futuro pela razao futuro/indice de agora -> custom/gex-es.js, gex-nq.js e data/gex-historico.json
+// So le dados publicos. Nao precisa de senha, chave nem login.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const aqui = path.dirname(fileURLToPath(import.meta.url));
+const RAIZ = process.env.QT_ROOT || path.join(aqui, '..');
+const IMPORTS = path.join(RAIZ, 'data', 'imports'), CUSTOM = path.join(RAIZ, 'custom'), DADOS = path.join(RAIZ, 'data');
+const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; QuantTerminal/1.0)' };
+const FORCAR_GEX = process.argv.includes('--gex');
+const ATIVOS = {
+  ES: { yahoo: 'ES=F', tick: 0.25, dec: 2, cboe: '_SPX', reCboe: /^SPXW?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['SPY', 'etf'], indice: 'S&P 500', yIndice: '^GSPC' },
+  NQ: { yahoo: 'NQ=F', tick: 0.25, dec: 2, cboe: '_NDX', reCboe: /^NDXP?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['NDX', 'index'], indice: 'Nasdaq 100', yIndice: '^NDX' },
+};
+async function json(url, ms = 60000) {
+  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+function gravarSeguro(dest, conteudo) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const tmp = dest + '.tmp' + process.pid;
+  for (let k = 0; k < 5; k++) { try { fs.writeFileSync(tmp, conteudo); fs.renameSync(tmp, dest); return; } catch { /* arquivo em uso: tenta de novo */ } }
+  try { fs.writeFileSync(dest, conteudo); } catch (e) { console.log(`Aviso: nao consegui gravar ${dest} (${e.message})`); }
+  try { fs.unlinkSync(tmp); } catch { /* nada */ }
+}
+
+// ---------------- velas (Yahoo) ----------------
+async function velas(A) {
+  const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ATIVOS[A].yahoo)}?interval=1m&range=5d`);
+  const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [];
+  const novas = new Map();
+  for (let i = 0; i < ts.length; i++) {
+    const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
+    if (![o, h, l, c].every((v) => typeof v === 'number' && isFinite(v))) continue;
+    novas.set(ts[i] - (ts[i] % 60), [o, h, l, c, q.volume[i] || 0]);
+  }
+  // junta com o que ja estava no arquivo (o Yahoo so da 5 dias de 1 minuto) e guarda 30 dias
+  const arq = path.join(IMPORTS, `${A}.csv`), todas = new Map();
+  try { for (const l of fs.readFileSync(arq, 'utf8').trim().split('\n').slice(1)) { const p = l.split(','); const t = Date.parse(p[0]) / 1000; if (t > 0) todas.set(t, p.slice(1, 6).map(Number)); } } catch { /* primeira vez */ }
+  for (const [t, v] of novas) todas.set(t, v);
+  const corte = Date.now() / 1000 - 30 * 86400, f = (v) => Math.round(v * 100) / 100;
+  const linhas = [...todas].filter(([t]) => t >= corte).sort((a, b) => a[0] - b[0])
+    .map(([t, v]) => `${new Date(t * 1000).toISOString().replace('.000Z', 'Z')},${f(v[0])},${f(v[1])},${f(v[2])},${f(v[3])},${Math.round(v[4])}`);
+  gravarSeguro(arq, 'time,open,high,low,close,volume\n' + linhas.join('\n') + '\n');
+  return { preco: r.meta.regularMarketPrice, n: linhas.length, ult: ts.length ? new Date(ts[ts.length - 1] * 1000) : null };
+}
+
+// ---------------- Black-Scholes e niveis (o mesmo motor do gex-sync) ----------------
+// ---------------- Black-Scholes ----------------
+const nd = (x) => Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI);
+function ncdf(x) { const k = 1 / (1 + 0.2316419 * Math.abs(x)); const p = k * (0.319381530 + k * (-0.356563782 + k * (1.781477937 + k * (-1.821255978 + k * 1.330274429)))); const v = 1 - nd(x) * p; return x >= 0 ? v : 1 - v; }
+// fut=true: Black-76 (opção sobre futuro); fut=false: Black-Scholes sem dividendos
+function bsPrice(S, K, T, r, v, call, fut) {
+  const F = fut ? S : S * Math.exp(r * T), df = Math.exp(-r * T);
+  const d1 = (Math.log(F / K) + 0.5 * v * v * T) / (v * Math.sqrt(T)), d2 = d1 - v * Math.sqrt(T);
+  return call ? df * (F * ncdf(d1) - K * ncdf(d2)) : df * (K * ncdf(-d2) - F * ncdf(-d1));
+}
+function bsGamma(S, K, T, r, v, fut) {
+  const F = fut ? S : S * Math.exp(r * T);
+  const d1 = (Math.log(F / K) + 0.5 * v * v * T) / (v * Math.sqrt(T));
+  return (fut ? Math.exp(-r * T) : 1) * nd(d1) / (S * v * Math.sqrt(T));
+}
+function impliedVol(P, S, K, T, r, call, fut) {
+  if (!(P > 0) || !(T > 0)) return NaN;
+  const intr = Math.max(0, call ? (fut ? S - K : S - K * Math.exp(-r * T)) : (fut ? K - S : K * Math.exp(-r * T) - S)) * (fut ? Math.exp(-r * T) : 1);
+  if (P <= intr + 1e-9) return NaN;
+  let lo = 0.005, hi = 4;
+  if (bsPrice(S, K, T, r, hi, call, fut) < P) return NaN;
+  for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (bsPrice(S, K, T, r, mid, call, fut) > P) hi = mid; else lo = mid; }
+  return (lo + hi) / 2;
+}
+
+
+function niveis(opts, S0, r, fut, dataRef) {
+  // opts: [{K, T, call, oi, mult, iv}]
+  const validas = opts.filter(o => isFinite(o.iv) && o.oi > 0 && o.T > 0);
+  if (validas.length < 6) return null;
+  const gex = (S, o) => (o.call ? 1 : -1) * bsGamma(S, o.K, o.T, r, o.iv, fut) * o.oi * o.mult * S * S * 0.01;
+  // GEX por strike no preço atual
+  const porK = new Map();
+  validas.forEach(o => { const e = porK.get(o.K) || { k: o.K, call: 0, put: 0 }; const g = gex(S0, o); if (o.call) e.call += g; else e.put += g; porK.set(o.K, e); });
+  const strikes = [...porK.values()].sort((a, b) => a.k - b.k);
+  // Call Wall = strike de maior GEX de calls ACIMA do preco; Put Wall = maior GEX de puts ABAIXO do preco
+  // (se nao houver strike daquele lado, usa todos)
+  const acima = strikes.filter((e) => e.k >= S0), abaixo = strikes.filter((e) => e.k <= S0);
+  const cw = (acima.length ? acima : strikes).reduce((m, e) => e.call > (m ? m.call : -Infinity) ? e : m, null);
+  const pw = (abaixo.length ? abaixo : strikes).reduce((m, e) => e.put < (m ? m.put : Infinity) ? e : m, null);
+  const bl = strikes.reduce((m, e) => Math.abs(e.call + e.put) > (m ? Math.abs(m.call + m.put) : -1) ? e : m, null);
+  // Perfil de gamma: GEX total recalculado em cada preço
+  const perfil = [];
+  for (let p = -0.12; p <= 0.12001; p += 0.0025) { const S = S0 * (1 + p); perfil.push({ s: S, g: validas.reduce((t, o) => t + gex(S, o), 0) }); }
+  let flip = NaN, melhor = Infinity;
+  for (let i = 1; i < perfil.length; i++) {
+    const a = perfil[i - 1], b = perfil[i];
+    if ((a.g <= 0 && b.g > 0) || (a.g >= 0 && b.g < 0)) {
+      const s = a.s + (b.s - a.s) * (-a.g) / (b.g - a.g);
+      if (Math.abs(s - S0) < melhor) { melhor = Math.abs(s - S0); flip = s; }
+    }
+  }
+  const netGex = validas.reduce((t, o) => t + gex(S0, o), 0);
+  // Expected move até o vencimento mais próximo (com pelo menos 2 dias úteis) pela IV ATM
+  const Ts = [...new Set(validas.map(o => o.T))].sort((a, b) => a - b);
+  const Tf = Ts.find(t => t >= 2 / 252) || Ts[0];
+  const atm = validas.filter(o => o.T === Tf).sort((a, b) => Math.abs(a.K - S0) - Math.abs(b.K - S0)).slice(0, 4);
+  const ivAtm = atm.length ? atm.reduce((t, o) => t + o.iv, 0) / atm.length : NaN;
+  const em = S0 * ivAtm * Math.sqrt(Tf);
+  const perto = strikes.filter(e => Math.abs(e.k / S0 - 1) <= 0.12);
+  return {
+    regime: isFinite(flip) ? (S0 >= flip ? 'AMO' : 'AMP') : (netGex >= 0 ? 'AMO' : 'AMP'),
+    flip, emMin: S0 - em, emMax: S0 + em, pw1: pw && pw.k, cw1: cw && cw.k, block: bl && bl.k,
+    sig1: S0 * (1 - ivAtm * Math.sqrt(1 / 252)), spotRef: S0, netGex, ivAtm, diasVenc: Math.round(Tf * 252),
+    nOpcoes: validas.length,
+    strikes: perto.map(e => ({ k: e.k, call: Math.round(e.call), put: Math.round(e.put) })),
+    perfil: perfil.map(p => ({ s: Math.round(p.s * 100) / 100, g: Math.round(p.g) })),
+    // opcoes perto do preco, para o mapa de calor recalcular o gamma de cada strike a cada preco: [K, T, call, oi*mult, iv, codigo, mult]
+    mapa: { r, fut, opcoes: validas.filter(o => Math.abs(o.K / S0 - 1) <= 0.1).map(o => [o.K, Math.round(o.T * 1e5) / 1e5, o.call ? 1 : 0, Math.round(o.oi * o.mult), Math.round(o.iv * 1e4) / 1e4, o.sym || '', o.mult || 1]) }
+  };
+}
+
+
+// ---------------- opcoes ----------------
+async function opcoesCboe(A) {
+  const c = ATIVOS[A], j = await json(`https://cdn.cboe.com/api/global/delayed_quotes/options/${c.cboe}.json`, 90000);
+  const d = j.data || {}, S0 = +d.current_price || +d.close; if (!(S0 > 0)) throw new Error('sem preco');
+  const agora = Date.now(), opts = [];
+  for (const o of d.options || []) {
+    const m = c.reCboe.exec(o.option || ''); if (!m) continue;
+    const T = (Date.UTC(2000 + +m[1], +m[2] - 1, +m[3], 21) - agora) / (365 * 864e5), K = +m[5] / 1000, oi = +o.open_interest, iv = +o.iv;
+    if (!(T > 0) || T > 75 / 365 || !(oi > 0) || !(iv > 0) || Math.abs(K / S0 - 1) > 0.15) continue;
+    opts.push({ K, T, call: m[4] === 'C', oi, mult: 100, iv });
+  }
+  return { S0, opts, fonte: `Cboe ${c.cboe.slice(1)} (${opts.length} series, atraso de 15 min)` };
+}
+const MES = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+async function opcoesNasdaq(A) {
+  const [sym, classe] = ATIVOS[A].nasdaq, hoje = new Date(), ate = new Date(Date.now() + 75 * 864e5);
+  const j = await json(`https://api.nasdaq.com/api/quote/${sym}/option-chain?assetclass=${classe}&limit=10000&money=all&fromdate=${hoje.toISOString().slice(0, 10)}&todate=${ate.toISOString().slice(0, 10)}`, 90000);
+  const d = j.data || {}, S0 = +String(d.lastTrade || '').replace(/[^0-9.]/g, '').replace(/^\./, ''); if (!(S0 > 0)) throw new Error('sem preco');
+  const agora = Date.now(), opts = []; let ano = hoje.getUTCFullYear(), grupo = '';
+  const n = (v) => { const x = parseFloat(String(v || '').replace(/,/g, '')); return isFinite(x) ? x : NaN; };
+  for (const r of d.table?.rows || []) {
+    if (r.expirygroup) { grupo = r.expirygroup; const y = /(\d{4})/.exec(grupo); if (y) ano = +y[1]; continue; }
+    const m = /^([A-Z][a-z]{2}) (\d{1,2})$/.exec(r.expiryDate || ''); if (!m) continue;
+    const T = (Date.UTC(ano, MES[m[1]], +m[2], 21) - agora) / (365 * 864e5), K = n(r.strike);
+    if (!(T > 0) || !(K > 0) || Math.abs(K / S0 - 1) > 0.15) continue;
+    for (const [call, p] of [[true, 'c_'], [false, 'p_']]) {
+      const oi = n(r[p + 'Openinterest']), bid = n(r[p + 'Bid']), ask = n(r[p + 'Ask']), last = n(r[p + 'Last']);
+      if (!(oi > 0)) continue;
+      const preco = bid > 0 && ask > 0 ? (bid + ask) / 2 : last;
+      opts.push({ K, T, call, oi, mult: 100, iv: impliedVol(preco, S0, K, T, 0.04, call, false) });
+    }
+  }
+  preencherIv(opts);
+  return { S0, opts, fonte: `Nasdaq ${sym} (${opts.length} series)` };
+}
+function preencherIv(opts) { // opcao sem preco valido: IV mediana do mesmo vencimento
+  const porT = new Map(), med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+  for (const o of opts) if (o.iv > 0.02 && o.iv < 2.5) (porT.get(o.T) || porT.set(o.T, []).get(o.T)).push(o.iv); else o.iv = NaN;
+  for (const o of opts) if (!isFinite(o.iv)) { const a = porT.get(o.T); if (a && a.length) o.iv = med(a); }
+}
+
+// ---------------- indicador de niveis ----------------
+const LINHAS = [
+  { key: 'flip', label: 'Gamma Flip', tag: 'GAMMA FLIP', color: '#fdd835', w: 2 },
+  { key: 'cw1', label: 'Call Wall', tag: 'CALL WALL', color: '#26a69a', w: 2 },
+  { key: 'pw1', label: 'Put Wall', tag: 'PUT WALL', color: '#ef5350', w: 2 },
+  { key: 'block', label: 'Key Level', tag: 'KEY LEVEL', color: '#ab47bc', w: 2 },
+  { key: 'emMax', label: 'EM max', tag: 'EM MAX', color: '#90a4ae', w: 1 },
+  { key: 'emMin', label: 'EM min', tag: 'EM MIN', color: '#90a4ae', w: 1 },
+  { key: 'sig1', label: 'Sigma 1', tag: 'SIGMA 1', color: '#ff9800', w: 1 },
+];
+const fmt = (v, dec) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+function indicador(A, n, razao, fonte) {
+  const c = ATIVOS[A], outputs = [], valores = {}, tags = [];
+  for (const L of LINHAS) {
+    const v = n[L.key]; if (!(typeof v === 'number' && isFinite(v))) continue;
+    const y = Math.round(v * razao / c.tick) * c.tick;
+    outputs.push({ key: L.key, label: `${L.label} ${fmt(y, c.dec)}${L.key === 'flip' ? ' [' + n.regime + ']' : ''}`, kind: 'line', color: L.color, lineWidth: L.w });
+    valores[L.key] = y;
+    tags.push({ price: y, color: L.color, label: `${L.tag} ${fmt(y, c.dec)}${L.key === 'flip' ? ' · ' + n.regime : ''}`, text: L.key === 'pw1' || L.key === 'block' ? '#ffffff' : '#0b0e14' });
+  }
+  return `// Gerado por us-sync.mjs em ${new Date().toISOString()}. Fonte: ${fonte}. Regime ${n.regime}.
+// Niveis do ${c.indice} convertidos para pontos do ${A} pela razao futuro/indice ${razao.toFixed(5)}.
+export default {
+  name: ${JSON.stringify(`GEX ${A} niveis - use no grafico CSV:${A}`)},
+  overlay: true,
+  noAutoscale: true,
+  inputs: [
+    { key: 'nomes', label: 'Nomes nos niveis', type: 'select', default: 'Principais', options: ['Principais', 'Todos', 'Nenhum'] },
+  ],
+  outputs: ${JSON.stringify(outputs, null, 2).replace(/\n/g, '\n  ')},
+  calc(bars, p) {
+    const v = ${JSON.stringify(valores)};
+    const tags = ${JSON.stringify(tags)};
+    const principais = /^(GAMMA FLIP|CALL WALL|PUT WALL|KEY LEVEL)/;
+    const out = {};
+    for (const k of Object.keys(v)) out[k] = bars.map(() => v[k]);
+    out.levelLines = p.nomes === 'Nenhum' ? [] : tags.filter((t) => p.nomes === 'Todos' || principais.test(t.label));
+    return out;
+  },
+};
+`;
+}
+async function gex(A, precoFut) {
+  let o = null, erroCboe = '';
+  try { o = await opcoesCboe(A); if (o.opts.length < 50) throw new Error('poucas opcoes'); } catch (e) { erroCboe = e.message; o = null; }
+  if (!o) o = await opcoesNasdaq(A);
+  const n = niveis(o.opts, o.S0, 0.04, false, null); if (!n) throw new Error('sem opcoes suficientes');
+  // razao futuro/subjacente: o futuro tem o premio dos juros; o SPY vale ~1/10 do S&P
+  const razao = precoFut > 0 ? precoFut / o.S0 : 1;
+  gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}.js`), indicador(A, n, razao, o.fonte));
+  const r = (v) => (isFinite(v) ? Math.round(v * razao / ATIVOS[A].tick) * ATIVOS[A].tick : undefined);
+  const nv = { flip: r(n.flip), cw1: r(n.cw1), pw1: r(n.pw1), block: r(n.block), emMin: r(n.emMin), emMax: r(n.emMax), regime: n.regime, fonte: o.fonte, razao: +razao.toFixed(5) };
+  // historico (mesmo arquivo do gex-sync), pela data de Nova York
+  const arqH = path.join(DADOS, 'gex-historico.json'); let h = {}; try { h = JSON.parse(fs.readFileSync(arqH, 'utf8')); } catch { /* primeiro dia */ }
+  const dia = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+  (h[dia] ||= {})[A] = nv; gravarSeguro(arqH, JSON.stringify(h, null, 1));
+  return { ...nv, erroCboe };
+}
+
+// ---------------- principal ----------------
+const marca = path.join(DADOS, 'us-sync-gex.txt');
+let ultimoGex = 0; try { ultimoGex = +fs.readFileSync(marca, 'utf8') || 0; } catch { /* nunca rodou */ }
+const fazerGex = FORCAR_GEX || Date.now() - ultimoGex > 15 * 60e3 || !fs.existsSync(path.join(CUSTOM, 'gex-es.js'));
+let algumGex = false;
+for (const A of Object.keys(ATIVOS)) {
+  let preco = NaN;
+  try { const v = await velas(A); preco = v.preco; console.log(`${A}: ${v.n} velas de 1 min (ultima ${v.ult ? v.ult.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '-'}, preco ${preco})`); }
+  catch (e) { console.log(`${A}: sem velas do Yahoo (${e.message})`); }
+  if (!fazerGex) continue;
+  try { const g = await gex(A, preco); algumGex = true; console.log(`GEX ${A} (${g.fonte}): flip ${g.flip} [${g.regime}] call wall ${g.cw1} put wall ${g.pw1} key ${g.block}${g.erroCboe ? ' | Cboe: ' + g.erroCboe : ''}`); }
+  catch (e) { console.log(`GEX ${A}: nao calculado (${e.message})`); }
+}
+if (algumGex) gravarSeguro(marca, String(Date.now()));

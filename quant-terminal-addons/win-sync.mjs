@@ -1033,6 +1033,21 @@ await (async () => {
       if (novo && versao(novo) > versao(atual)) { fs.mkdirSync(CUSTOM, { recursive: true }); fs.writeFileSync(destino, novo); console.log(`Indicador atualizado: ${arq} (versao ${versao(novo)})`); }
     } catch (e) { console.log(`Aviso: nao consegui atualizar ${arq}: ${e.message}`); }
   }
+  // ES e NQ (CME): o us-sync.mjs fica na pasta scripts (versao mais nova do GitHub) e roda em paralelo
+  try {
+    const arq = path.join(path.dirname(fileURLToPath(import.meta.url)), 'us-sync.mjs');
+    const atual = fs.existsSync(arq) ? fs.readFileSync(arq, 'utf8') : null;
+    try {
+      const r = await fetch('https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/confident-planck-9arqa1/quant-terminal-addons/us-sync.mjs?t=' + Date.now(), { signal: AbortSignal.timeout(20000) });
+      const novo = r.ok ? await r.text() : null;
+      if (novo && novo.includes('us-sync.mjs') && versao(novo) > versao(atual)) { fs.writeFileSync(arq, novo); console.log(`Script atualizado: us-sync.mjs (versao ${versao(novo)})`); }
+    } catch (e) { /* sem internet: fica o que ja tem */ }
+    if (fs.existsSync(arq) && !process.env.QT_SEM_US) {
+      const { spawn } = await import('node:child_process');
+      const p = spawn(process.execPath, [arq], { cwd: RAIZ, env: { ...process.env, QT_ROOT: RAIZ, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, detached: true, stdio: 'ignore' });
+      p.unref(); console.log('ES e NQ: atualizando em paralelo (us-sync.mjs)');
+    }
+  } catch (e) { console.log(`Aviso: ES e NQ nao atualizados: ${e.message}`); }
 })();
 for (const d = new Date(hojeD); dias.length < DIAS && hojeD - d < 60 * 864e5; d.setUTCDate(d.getUTCDate() - 1)) if (util(d)) dias.push(new Date(d));
 dias.reverse();
