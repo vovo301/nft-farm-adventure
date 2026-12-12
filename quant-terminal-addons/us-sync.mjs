@@ -1,4 +1,4 @@
-// versao: 6
+// versao: 7
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -304,8 +304,10 @@ if (iVivo >= 0) {
       const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
       if ([o, h, l, c].every((v) => typeof v === 'number' && isFinite(v))) out.push({ time: ts[i] - (ts[i] % 60), open: o, high: h, low: l, close: c, volume: q.volume[i] || 0 });
     }
-    const p = r.meta.regularMarketPrice, u = out[out.length - 1]; // preco mais novo no fechamento da ultima vela
-    if (u && p > 0) { u.close = p; u.high = Math.max(u.high, p); u.low = Math.min(u.low, p); }
+    // preco mais novo do Yahoo no fechamento da ultima vela: so se for do mesmo minuto e perto dela (nos futuros o
+    // regularMarketPrice as vezes e o ajuste/outro vencimento e esticava a vela, ex.: MYM 49.032 com o ultimo em 49.101)
+    const p = r.meta.regularMarketPrice, pt = r.meta.regularMarketTime || 0, u = out[out.length - 1];
+    if (u && p > 0 && pt >= u.time && pt < u.time + 120 && Math.abs(p / u.close - 1) < 0.002) { u.close = p; u.high = Math.max(u.high, p); u.low = Math.min(u.low, p); }
     return { velas: out, atualizado: (r.meta.regularMarketTime || 0) * 1000 };
   };
   // TEMPO REAL: o profit-ponte.ps1 le a planilha RTD (BlackArrow ou Profit) e grava data/profit/cotacoes.json a cada 0,5 s
@@ -330,8 +332,11 @@ if (iVivo >= 0) {
       let v = NaN, nome = '';
       for (const re of NOMES[A]) { const k = nomes.find((n) => re.test(n)); if (k && c.ativos[k][0] > 0) { v = +c.ativos[k][0]; nome = k; break; } }
       if (!(v > 0)) continue;
-      const R = rt[A] || (rt[A] = { velas: [], nome, em: 0 }), t = Math.floor(c.em / 60000) * 60;
+      const R = rt[A] || (rt[A] = { velas: [], nome, em: 0, ultV: v }), t = Math.floor(c.em / 60000) * 60;
       const u = R.velas[R.velas.length - 1];
+      // vela nova so quando o preco mexe (houve negocio): com o mercado fechado nao cria velas paradas
+      if (v === R.ultV && (!u || u.time !== t)) { R.em = c.em; R.nome = nome; continue; }
+      R.ultV = v;
       // preco fora de 15% da ultima vela: linha errada na planilha (outro ativo/vencimento), ignora
       if (u && Math.abs(v / u.close - 1) > 0.15) continue;
       if (u && u.time === t) { u.high = Math.max(u.high, v); u.low = Math.min(u.low, v); u.close = v; }
