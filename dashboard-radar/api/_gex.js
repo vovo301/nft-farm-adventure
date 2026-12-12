@@ -128,6 +128,11 @@ function niveis(opts, S0, r, fut, dataRef) {
     sig1: S0 * (1 - ivAtm * Math.sqrt(1 / 252)), spotRef: S0, netGex, ivAtm, diasVenc: Math.round(Tf * 252),
     nOpcoes: validas.length,
     strikes: perto.map(e => ({ k: e.k, call: Math.round(e.call), put: Math.round(e.put) })),
+    // Entradas por opção (±15% do preço): o navegador recalcula o GEX de cada strike, as walls e o regime
+    // no preço ao vivo. [strike, T em anos, IV, posição x multiplicador, 1 = call / 0 = put]
+    calc: { r, fut },
+    opc: validas.filter(o => Math.abs(o.K / S0 - 1) <= 0.15)
+      .map(o => [o.K, Math.round(o.T * 1e5) / 1e5, Math.round(o.iv * 1e4) / 1e4, o.oi * o.mult, o.call ? 1 : 0]),
     perfil: perfil.map(p => ({ s: Math.round(p.s * 100) / 100, g: Math.round(p.g) }))
   };
 }
@@ -172,6 +177,31 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
       } catch (e) { log(`sem preços em ${iso(d)}`); }
     }
     return _ant;
+  }
+  // Mesma ideia para opções de IBOV e de ações: a B3 às vezes publica o arquivo do dia sem os preços delas.
+  // Volta até 10 dias úteis e usa o primeiro dia que tem preço para essas séries (arquivos guardados por data).
+  const _arqs = new Map();
+  async function precosAnterioresDe(re) {
+    for (let k = 1, uteis = 0; k <= 16 && uteis < 10; k++) {
+      const d = new Date(ref.getTime() - k * 864e5); if (!util(d)) continue;
+      uteis++;
+      if (!_arqs.has(iso(d))) {
+        let m = null;
+        try { m = new Map(); csv(await arquivoB3('TradeInformationConsolidatedFile', iso(d))).forEach(n => { const p = num(n.RefPric), l = num(n.LastPric); m.set(n.TckrSymb, isFinite(p) ? p : l); }); }
+        catch (e) { m = null; }
+        _arqs.set(iso(d), m);
+      }
+      const m = _arqs.get(iso(d));
+      if (m && [...m.entries()].some(([sym, v]) => re.test(sym) && v > 0)) return { ref: m, data: iso(d) };
+    }
+    return { ref: new Map(), data: null };
+  }
+  // IV das séries sem preço no dia: preço da opção e do ativo do dia anterior com preço (1 dia útil a mais de prazo)
+  async function ivAnterior(opts, re, ativoAnt, fut, nome) {
+    if (opts.filter(o => o.P > 0).length >= opts.length * 0.3) return;
+    const ant = await precosAnterioresDe(re), Sa = ativoAnt(ant.ref); let n = 0;
+    if (Sa > 0) opts.forEach(o => { if (o.P > 0) return; const P = ant.ref.get(o.sym); if (P > 0) { o.iv = impliedVol(P, Sa, o.K, o.T + 1 / 252, r, o.call, fut); n++; } });
+    if (n) out.avisos.push(`${nome}: a B3 não publicou os preços das opções em ${iso(ref)}; volatilidade implícita de ${n} séries com os preços de ${ant.data} (posições em aberto de ${iso(ref)})`);
   }
   const out = { geradoEm: new Date().toISOString(), dataArquivos: iso(ref), taxaDi: taxa, ativos: {}, avisos: [] };
 
@@ -237,6 +267,7 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
     for (let k = opts.length - 1; k >= 0; k--) if (!isFinite(opts[k].K)) opts.splice(k, 1);
     log(`IBOV: ${corrigidas} strikes corrigidos pela descricao da B3, ${descartadas} sem descricao descartados`);
     opts.forEach(o => { o.iv = impliedVol(o.P, S0, o.K, o.T, r, o.call, false); });
+    await ivAnterior(opts, /^IBOV[A-X]\d/, (m) => m.get('IBOV11'), false, 'IBOV/WIN');
     preencherIv(opts);
     const n = isFinite(S0) ? niveis(opts, S0, r, false, ref) : null;
     if (n) out.ativos.WIN = { ...n, unidade: 'pontos do IBOV (projetar para o WIN)', fonte: 'Opções de IBOV (B3)' };
@@ -268,6 +299,7 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
       });
       const opts = top.filter(o => isFinite(o.K));
       opts.forEach(o => { o.iv = impliedVol(o.P, S0, o.K, o.T, r, o.call, false); });
+      await ivAnterior(opts, new RegExp(`^${raiz}[A-X]\\d`), (m) => m.get(tk), false, tk);
       preencherIv(opts);
       const n = niveis(opts, S0, r, false, ref);
       if (n) out.ativos[tk] = { ...n, unidade: 'R$', fonte: `Opções de ${tk} (B3, ${opts.length} séries de maior posição)` };
@@ -281,7 +313,7 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
     const bit = await gexBitcoin(posicoes, refPric, log);
     if (bit) out.ativos.BIT = bit; else out.avisos.push('BIT: sem dados de opcoes da Deribit');
   } catch (e) { out.avisos.push('BIT: Deribit indisponivel (' + e.message + ')'); }
-  for (const tk of ['ES', 'NQ']) {
+  for (const tk of ['ES', 'NQ', 'MYM', 'QQQ']) {
     try { const u = await gexUsNasdaq(tk); if (u) out.ativos[tk] = u; else out.avisos.push(tk + ': sem opcoes da Nasdaq'); }
     catch (e) { out.avisos.push(tk + ': Nasdaq indisponivel (' + e.message + ')'); }
   }
@@ -313,6 +345,10 @@ export async function gexEwzCboe() {
 const US_CBOE = {
   ES: { arq: '_SPX', re: /^SPXW?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'S&P 500 (SPX)' },
   NQ: { arq: '_NDX', re: /^NDXP?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'Nasdaq 100 (NDX)' },
+  // MYM (micro Dow, CME): opções do DIA (ETF = Dow / 100), convertidas para o futuro pela razão futuro/DIA (~100)
+  MYM: { arq: 'DIA', re: /^DIA(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'DIA (Dow Jones)', razao: 100, passo: 1 },
+  // QQQ (ETF do Nasdaq 100): níveis no próprio QQQ, em US$
+  QQQ: { arq: 'QQQ', re: /^QQQ(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'QQQ (Nasdaq 100)', passo: 0.01 },
 };
 export async function gexUsCboe(tk, precoFut) {
   const c = US_CBOE[tk]; if (!c) return null;
@@ -329,7 +365,8 @@ export async function gexUsCboe(tk, precoFut) {
   }
   if (opts.length < 6) return null;
   const n = niveis(opts, S0, 0.04, false, null); if (!n) return null;
-  const e = precoFut > 0 && Math.abs(precoFut / S0 - 1) < 0.05 ? precoFut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e * 4) / 4 : v);
+  const k0 = c.razao || 1, passo = c.passo || 0.25;
+  const e = precoFut > 0 && Math.abs(precoFut / (S0 * k0) - 1) < 0.05 ? precoFut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e / passo) * passo : v);
   return {
     ...n, flip: x(n.flip), emMin: x(n.emMin), emMax: x(n.emMax), pw1: x(n.pw1), cw1: x(n.cw1), block: x(n.block), sig1: x(n.sig1), spotRef: x(n.spotRef),
     strikes: n.strikes.map((k) => ({ ...k, k: x(k.k) })), perfil: n.perfil.map((p) => ({ ...p, s: x(p.s) })),
@@ -341,7 +378,11 @@ export async function gexUsCboe(tk, precoFut) {
 
 // ES e NQ no servidor (GitHub/Vercel), onde a Cboe nao responde: cadeia da Nasdaq (SPY para o ES, NDX para o NQ),
 // IV pelo preco medio de cada opcao; niveis convertidos para o futuro pela razao futuro/subjacente (Yahoo)
-const US_NASDAQ = { ES: { sym: 'SPY', classe: 'etf', fut: 'ES=F', nome: 'SPY (S&P 500)' }, NQ: { sym: 'NDX', classe: 'index', fut: 'NQ=F', nome: 'Nasdaq 100 (NDX)' } };
+const US_NASDAQ = {
+  ES: { sym: 'SPY', classe: 'etf', fut: 'ES=F', nome: 'SPY (S&P 500)' }, NQ: { sym: 'NDX', classe: 'index', fut: 'NQ=F', nome: 'Nasdaq 100 (NDX)' },
+  MYM: { sym: 'DIA', classe: 'etf', fut: 'MYM=F', nome: 'DIA (Dow Jones)', passo: 1 },
+  QQQ: { sym: 'QQQ', classe: 'etf', fut: null, nome: 'QQQ (Nasdaq 100)', passo: 0.01 },
+};
 const MES_US = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 export async function gexUsNasdaq(tk) {
   const c = US_NASDAQ[tk], hoje = new Date(), ate = new Date(Date.now() + 75 * 864e5);
@@ -363,8 +404,8 @@ export async function gexUsNasdaq(tk) {
   preencherIv(opts);
   const nv = niveis(opts, S0, 0.04, false, null); if (!nv) return null;
   let fut = NaN;
-  try { const y = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(c.fut)}?interval=1d&range=1d`, 15000)); fut = y.chart.result[0].meta.regularMarketPrice; } catch (e) { /* sem futuro: fica no indice */ }
-  const e = fut > 0 ? fut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e * 4) / 4 : v);
+  if (c.fut) try { const y = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(c.fut)}?interval=1d&range=1d`, 15000)); fut = y.chart.result[0].meta.regularMarketPrice; } catch (e) { /* sem futuro: fica no indice */ }
+  const passo = c.passo || 0.25, e = fut > 0 ? fut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e / passo) * passo : v);
   return {
     ...nv, flip: x(nv.flip), emMin: x(nv.emMin), emMax: x(nv.emMax), pw1: x(nv.pw1), cw1: x(nv.cw1), block: x(nv.block), sig1: x(nv.sig1), spotRef: x(nv.spotRef),
     strikes: nv.strikes.map((k) => ({ ...k, k: x(k.k) })), perfil: nv.perfil.map((p) => ({ ...p, s: x(p.s) })),

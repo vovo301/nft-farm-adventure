@@ -382,7 +382,7 @@ function fmtN(v, dec) {
   if (v === null || v === undefined || !isFinite(v)) return '—';
   return Number(v).toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
-const decOf = (tk) => (tk === 'WIN' || tk === 'BIT' || tk === 'IBOV' || tk === 'SPX') ? 0 : tk === 'WDO' ? 1 : (tk === '6L' ? 5 : (tk === 'USDBRL' ? 4 : 2));
+const decOf = (tk) => (tk === 'WIN' || tk === 'BIT' || tk === 'IBOV' || tk === 'SPX' || tk === 'MYM') ? 0 : tk === 'WDO' ? 1 : (tk === '6L' ? 5 : (tk === 'USDBRL' ? 4 : 2));
 const pct = (a, b) => (isFinite(a) && isFinite(b) && b) ? (a / b - 1) * 100 : NaN;
 
 function brt(date = new Date()) {
@@ -494,7 +494,8 @@ function vencIbov(y, m) {
 function vencEwz(y, m) { const d = terceiraSexta(y, m); while (feriadoEUA(d) || d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1); return d; }
 // Opções de dólar (DOL/WDO): vencem junto com o futuro, no 1º dia útil do mês
 function vencDolar(y, m) { const d = D(y, m, 1); while (!util(d)) d.setUTCDate(d.getUTCDate() + 1); return d; }
-function tipoVenc(tk) { return (tk === 'EWZ' || tk === 'ES' || tk === 'NQ') ? 'ewz' : tk === 'WIN' ? 'ibov' : tk === 'WDO' ? 'wdo' : 'b3'; }
+const EUA = ['ES', 'NQ', 'MYM', 'QQQ'];   // ativos americanos com GEX (opções nos EUA)
+function tipoVenc(tk) { return (tk === 'EWZ' || EUA.includes(tk)) ? 'ewz' : tk === 'WIN' ? 'ibov' : tk === 'WDO' ? 'wdo' : 'b3'; }
 const REGRA = { b3: vencAcoesB3, ibov: vencIbov, ewz: vencEwz, wdo: vencDolar };
 const HORA_VENC = { b3: '18:00:00-03:00', ibov: '18:00:00-03:00', ewz: '17:00:00-05:00', wdo: '18:00:00-03:00' };
 function proximoVenc(tipo, desde) {
@@ -894,7 +895,7 @@ function renderAssets(list) {
       <div class="ln"><span>${reg}</span><span>Flip ${fmtN(L.flip, d)} <b class="${isFinite(a.distFlip) ? (a.distFlip >= 0 ? 'down' : 'up') : 'mut'}">${isFinite(a.distFlip) ? '(' + sign(a.distFlip) + a.distFlip.toFixed(2) + '%)' : ''}</b></span></div>
       ${mapaEspacial(a, false)}
       <div class="ln"><span>PW ${fmtN(L.pw1, d)}</span><span>EM ${fmtN(L.emMin, d)}–${fmtN(L.emMax, d)}</span><span>CW ${fmtN(L.cw1, d)}</span></div>
-      <div class="ln"><span class="src ${a.q ? (a.q.src === 'CALC' || a.q.src === 'MANUAL' ? 'derived' : 'live') : 'none'}">${a.q ? esc(a.q.src) : 'SEM COTAÇÃO'}</span><span>${L0auto(a) ? '<span class="src live">' + ((a.L.tk === 'EWZ' || a.L.tk === 'ES' || a.L.tk === 'NQ') ? (/Nasdaq/.test((a.L.g && a.L.g.fonte) || '') ? 'GEX NASDAQ' : 'GEX CBOE') : a.L.tk === 'BIT' ? 'GEX DERIBIT' : 'GEX B3') + '</span> ' : '<span class="src derived">GEX COLADO</span> '}${a.q ? ago(a.q.time) : ''}</span></div>
+      <div class="ln"><span class="src ${a.q ? (a.q.src === 'CALC' || a.q.src === 'MANUAL' ? 'derived' : 'live') : 'none'}">${a.q ? esc(a.q.src) : 'SEM COTAÇÃO'}</span><span>${L0auto(a) ? '<span class="src live">' + ((a.L.tk === 'EWZ' || EUA.includes(a.L.tk)) ? (/Nasdaq/.test((a.L.g && a.L.g.fonte) || '') ? 'GEX NASDAQ' : 'GEX CBOE') : a.L.tk === 'BIT' ? 'GEX DERIBIT' : 'GEX B3') + '</span> ' : '<span class="src derived">GEX COLADO</span> '}${a.q ? ago(a.q.time) : ''}</span></div>
       <div class="ln"><span></span><span class="open">⤢ abrir painel com strikes</span></div>
       ${a.warns.length || extras.length ? `<div class="warnline">⚠ ${esc([...extras, ...a.warns].join(' · '))}</div>` : ''}
     </div>`;
@@ -986,7 +987,7 @@ function gexWidgetHTML(p) {
     <div class="sub" style="margin-top:4px">Barras: GEX por strike (verde = calls, vermelho = puts) · linha azul: GEX total se o preço fosse até ali · tracejados: preço atual (azul) e Gamma Flip (amarelo)</div>`;
 }
 let MOEDA = 'R$'; // US$ nos ativos com opcoes nos EUA (EWZ, ES, NQ)
-const moedaDe = (tk) => (tk === 'EWZ' || tk === 'ES' || tk === 'NQ') ? 'US$' : 'R$';
+const moedaDe = (tk) => (tk === 'EWZ' || EUA.includes(tk)) ? 'US$' : 'R$';
 const miBi = (v) => { const a = Math.abs(v); return `${v >= 0 ? '+' : '−'}${MOEDA} ${a >= 1e9 ? fmtN(a / 1e9, 2) + ' bi' : fmtN(a / 1e6, 1) + ' mi'}`; };
 function perfilAt(prof, S) {
   if (!prof.length || !isFinite(S)) return NaN;
@@ -994,12 +995,48 @@ function perfilAt(prof, S) {
   for (let i = 1; i < prof.length; i++) if (S <= prof[i].s) { const t = (S - prof[i - 1].s) / (prof[i].s - prof[i - 1].s); return prof[i - 1].g + t * (prof[i].g - prof[i - 1].g); }
   return NaN;
 }
+// GEX por strike recalculado no preço ao vivo (a posição em aberto é a do último arquivo da B3;
+// o gamma de cada opção muda com o preço e com o tempo até o vencimento). Atualiza também Call Wall,
+// Put Wall, bloco e regime do nível. Sem as entradas por opção (gex.json antigo): fica o cálculo do fechamento.
+const _nd = (x) => Math.exp(-x * x / 2) / 2.5066282746310002;
+function gammaBS(S, K, T, r, v, fut) {
+  const F = fut ? S : S * Math.exp(r * T), sq = v * Math.sqrt(T);
+  const d1 = (Math.log(F / K) + 0.5 * v * v * T) / sq;
+  return (fut ? Math.exp(-r * T) : 1) * _nd(d1) / (S * sq);
+}
+function strikesAoVivo(L, g, P, r) {
+  if (!g.opc || !g.calc || !isFinite(P)) return null;
+  const esc = g.escala || 1, Sx = P / r / esc;                        // preço na unidade do cálculo (IBOV para o WIN, US$ para o BIT)
+  if (!(Sx > 0)) return null;
+  const chave = Sx.toFixed(2) + '|' + Math.floor(Date.now() / 60e3);
+  if (g._vivo && g._vivo.chave === chave) return g._vivo.ks;
+  const passou = Math.max(0, (Date.now() - Date.parse(g.geradoEm || S.gex && S.gex.geradoEm || Date.now())) / (365 * 864e5));
+  const porK = new Map();
+  for (const [K, T0, iv, w, c] of g.opc) {
+    const T = Math.max(0.5 / 252, T0 - passou);
+    const v = (c ? 1 : -1) * gammaBS(Sx, K, T, g.calc.r, iv, g.calc.fut) * w * Sx * Sx * 0.01;
+    const e = porK.get(K) || { k: K, call: 0, put: 0 }; if (c) e.call += v; else e.put += v; porK.set(K, e);
+  }
+  const todos = [...porK.values()].sort((a, b) => a.k - b.k);
+  const acima = todos.filter(e => e.k >= Sx), abaixo = todos.filter(e => e.k <= Sx);
+  const cw = (acima.length ? acima : todos).reduce((m, e) => e.call > (m ? m.call : -Infinity) ? e : m, null);
+  const pw = (abaixo.length ? abaixo : todos).reduce((m, e) => e.put < (m ? m.put : Infinity) ? e : m, null);
+  const bl = todos.reduce((m, e) => Math.abs(e.call + e.put) > (m ? Math.abs(m.call + m.put) : -1) ? e : m, null);
+  // grava no nível original (na unidade do cálculo; o WIN converte para pontos ao desenhar)
+  const L0 = (S.levels || []).find(l => l.tk === L.tk && l.auto) || L;
+  if (cw) L0.cw1 = cw.k * esc; if (pw) L0.pw1 = pw.k * esc; if (bl) L0.block = bl.k * esc;
+  if (isFinite(L0.flip)) L0.regime = Sx * esc >= L0.flip ? 'AMO' : 'AMP';
+  const ks = todos.filter(e => Math.abs(e.k / Sx - 1) <= 0.12).map(e => ({ k: e.k * esc, call: Math.round(e.call), put: Math.round(e.put) }));
+  g._vivo = { chave, ks };
+  return ks;
+}
 function gexDados(a) {
   const L = a.L, g = L.g; if (!g) return null;
   const r = L.tk === 'WIN' ? ((winInfo() || {}).ratio || 1) : 1;      // WIN: perfil do IBOV projetado
   const P = isFinite(a.price) ? a.price : g.spotRef * r; // sem cotação: preço de referência do cálculo
   const prof = g.perfil.map(p => ({ s: p.s * r, g: p.g }));
-  const ks = g.strikes.map(e => ({ k: e.k * r, call: e.call, put: e.put }));
+  const vivo = strikesAoVivo(L, g, P, r);
+  const ks = vivo ? vivo.map(e => ({ k: e.k * r, call: e.call, put: e.put })) : g.strikes.map(e => ({ k: e.k * r, call: e.call, put: e.put }));
   const net = isFinite(P) ? perfilAt(prof, P) : g.netGex;
   // Escala da agulha: maior |GEX| perto do preço (±Expected Move, mínimo 3%), com raiz para não "achatar" valores médios
   const faixa = Math.max(isFinite(L.emMax) && isFinite(P) ? Math.abs(L.emMax - P) : 0, 0.03 * (P || prof[Math.floor(prof.length / 2)].s));
@@ -1026,11 +1063,11 @@ function renderGamma(a, p) {
   $(p + 'Gauge')._ref = ref;
   $(p + 'SMin').textContent = miBi(-ref); $(p + 'SMax').textContent = miBi(ref);
   $(p + 'Reg').textContent = `${net >= 0 ? 'LONG' : 'SHORT'} GAMMA ${intensidade(net, ref)}`; $(p + 'Reg').className = 'greg ' + (net >= 0 ? 'up' : 'down');
-  $(p + 'Src').textContent = (L.tk === 'EWZ' || L.tk === 'ES' || L.tk === 'NQ') ? `${/Nasdaq/.test(g.fonte || '') ? 'NASDAQ' : 'CBOE'} ${new Date(g.geradoEm || Date.now()).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 5)} · ${g.nOpcoes} opções` : L.tk === 'BIT' ? `DERIBIT ${new Date(S.gex.geradoEm).toLocaleDateString('pt-BR').slice(0, 5)} · ${g.nOpcoes} opções` : `B3 ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} · ${g.nOpcoes} opções`; $(p + 'Src').className = 'src live';
+  $(p + 'Src').textContent = (L.tk === 'EWZ' || EUA.includes(L.tk)) ? `${/Nasdaq/.test(g.fonte || '') ? 'NASDAQ' : 'CBOE'} ${new Date(g.geradoEm || Date.now()).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 5)} · ${g.nOpcoes} opções` : L.tk === 'BIT' ? `DERIBIT ${new Date(S.gex.geradoEm).toLocaleDateString('pt-BR').slice(0, 5)} · ${g.nOpcoes} opções` : `B3 ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} · ${g.nOpcoes} opções`; $(p + 'Src').className = 'src live';
   $(p + 'Net').textContent = `${miBi(net)} / 1%`; $(p + 'Net').className = net >= 0 ? 'up' : 'down';
   $(p + 'Flip').textContent = isFinite(L.flip) ? `${fmtN(L.flip, d)} (${sign(pct(L.flip, P))}${pct(L.flip, P).toFixed(2)}%)` : 'fora da faixa ±12%';
   $(p + 'Iv').textContent = isFinite(g.ivAtm) ? (g.ivAtm * 100).toFixed(1) + '% a.a.' : '--';
-  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : L.tk === 'ES' ? 'opções do S&P 500 → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 → NQ' : 'opções da B3';
+  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : L.tk === 'ES' ? 'opções do S&P 500 → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 → NQ' : L.tk === 'MYM' ? 'opções do Dow (DIA) → MYM' : L.tk === 'QQQ' ? 'opções do QQQ (EUA)' : 'opções da B3';
   drawGex($(p + 'Cv'), D, L, d);
 }
 function drawGex(cv, D, L, dec) {
@@ -1133,7 +1170,7 @@ function tese(a) {
   if (isFinite(L.emMin) && isFinite(L.emMax)) partes.push(P > L.emMax ? 'O preço está <b>acima do Expected Move</b>: movimento esticado.' : P < L.emMin ? 'O preço está <b>abaixo do Expected Move</b>: movimento esticado.' : `Dentro do Expected Move (${fmtN(L.emMin, d)}–${fmtN(L.emMax, d)}).`);
   if (a.divergente) partes.push('⚠ O regime mudou desde o relatório (o preço cruzou o Flip).');
   if (L.auto && L.g && L.tk === 'EWZ') partes.push(`Níveis calculados no seu navegador com ${L.g.nOpcoes} opções de EWZ da Cboe (EUA, atraso de 15 min), em US$.`);
-  else if (L.auto && L.g && (L.tk === 'ES' || L.tk === 'NQ')) partes.push(`${esc(L.g.fonte)}. Níveis em ${esc(L.g.unidade)}.`);
+  else if (L.auto && L.g && EUA.includes(L.tk)) partes.push(`${esc(L.g.fonte)}. Níveis em ${esc(L.g.unidade)}.`);
   else if (L.auto && L.g && L.tk === 'BIT') partes.push(`Níveis calculados com ${L.g.nOpcoes} opções de BTC da Deribit (${new Date(S.gex.geradoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }).slice(0, 17)}), em dólar, convertidos para o BIT pelo dólar da B3 (${(L.g.escala || 0).toFixed(4)}). A B3 não tem opções de Bitcoin em aberto.`);
   else if (L.auto && L.g) partes.push(`Níveis calculados com ${L.g.nOpcoes} opções da B3 (fechamento de ${(L.g.herdadoDe || S.gex.dataArquivos).split('-').reverse().slice(0, 2).join('/')}${L.g.herdadoDe ? ', mantido porque a B3 veio incompleta no dia seguinte' : ''}${L.g.ivDe ? `; volatilidade com preços de ${L.g.ivDe.split('-').reverse().slice(0, 2).join('/')}, pois a B3 não publicou os do dia` : ''}).`);
   if (a.vencido) partes.push(`⚠ <b>Os níveis são do vencimento de ${ddmm(a.venc.ref)}, que já passou</b>. O próximo é ${ddmm(a.venc.prox)}: atualize os níveis.`);
@@ -1435,10 +1472,10 @@ async function carregarEwz() {
   } catch (err) { S.diag.ewz = '⚠ a Cboe não permitiu a leitura pelo navegador (' + err.message + ')'; render(); }
   await carregarUsa();
 }
-// GEX do ES e do NQ (opcoes do SPX e do NDX na Cboe), calculado aqui no navegador
+// GEX do ES, NQ, MYM e QQQ (opcoes do SPX, NDX, DIA e QQQ na Cboe), calculado aqui no navegador
 async function carregarUsa() {
   const m = await import('./api/_gex.js?v=' + Math.floor(Date.now() / 3600e3)), ok = [], falha = [];
-  for (const tk of ['ES', 'NQ']) {
+  for (const tk of EUA) {
     try {
       const fut = S.quotes[tk] && S.quotes[tk].price, e = await m.gexUsCboe(tk, fut);
       if (!e) { falha.push(tk + ' sem opções'); continue; }
@@ -1448,8 +1485,8 @@ async function carregarUsa() {
     } catch (err) { falha.push(tk + ': ' + err.message); }
   }
   // sem cotacao do futuro (link estatico): usa o preco de referencia dos niveis
-  for (const tk of ['ES', 'NQ']) { const g = S.gex && S.gex.ativos[tk]; if (g && !S.quotes[tk] && isFinite(g.spotRef)) S.quotes[tk] = { price: g.spotRef, prev: null, time: Date.parse(g.geradoEm) || Date.now(), src: 'REF. GEX' }; }
-  const doArquivo = ['ES', 'NQ'].filter((tk) => !ok.some((x) => x.startsWith(tk)) && S.gex && S.gex.ativos[tk]);
+  for (const tk of EUA) { const g = S.gex && S.gex.ativos[tk]; if (g && !S.quotes[tk] && isFinite(g.spotRef)) S.quotes[tk] = { price: g.spotRef, prev: null, time: Date.parse(g.geradoEm) || Date.now(), src: 'REF. GEX' }; }
+  const doArquivo = EUA.filter((tk) => !ok.some((x) => x.startsWith(tk)) && S.gex && S.gex.ativos[tk]);
   S.diag.usa = (ok.length ? '✔ ' + ok.join(' · ') + ' (Cboe, atraso de 15 min)' : '') + (doArquivo.length ? ' ✔ ' + doArquivo.join(' e ') + ' pelos níveis do servidor (Nasdaq)' : '') + (falha.length ? ' · Cboe: ' + falha.join(' · ') : '');
   S.levels = montarNiveis(); render();
 }
@@ -1540,7 +1577,7 @@ function montarNiveis() {
     const nv = (v) => (typeof v === 'number' && isFinite(v)) ? v : NaN;
     const auto = Object.entries(g).map(([tk, a]) => ({ tk, regime: a.regime, flip: nv(a.flip), emMin: nv(a.emMin), emMax: nv(a.emMax), pw1: nv(a.pw1), cw1: nv(a.cw1), block: nv(a.block), sig1: nv(a.sig1), auto: true, unit: tk === 'WIN' ? 'ibov' : 'nat', g: a }));
     base = base.filter(l => !g[l.tk] && !(l.placeholder && g[l.tk]));
-    const ordem = ['WIN', 'WDO', 'BIT', 'ES', 'NQ', 'BOVA11', 'EWZ', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
+    const ordem = ['WIN', 'WDO', 'BIT', 'ES', 'NQ', 'MYM', 'QQQ', 'BOVA11', 'EWZ', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
     base = auto.concat(base).sort((a, b) => (ordem.indexOf(a.tk) + 1 || 99) - (ordem.indexOf(b.tk) + 1 || 99));
   }
   return base;
@@ -1639,6 +1676,7 @@ window.addEventListener('DOMContentLoaded', () => {
   S.levels = montarNiveis();
   $('lvlMode').addEventListener('change', () => { S.levels = montarNiveis(); render(); });
   carregarGex().then(carregarEwz);
+  setInterval(() => { if (!document.hidden) carregarGex(); }, 30 * 60e3);   // arquivo novo da B3 sai 1x por dia
   carregarFluxo(); setInterval(carregarFluxo, 2 * 60e3);
   carregarTerminal(); setInterval(() => { if (S.terminal.ok || Date.now() - (S.terminal.tentou || 0) > 30e3) { S.terminal.tentou = Date.now(); carregarTerminal(); } }, 2000);
   setInterval(carregarEwz, 15 * 60e3);
