@@ -158,6 +158,10 @@
   .qp:hover { color: #fff; border-color: var(--accent); }
   .chat-in { display: flex; gap: 6px; } .chat-in input { flex: 1; min-width: 0; background: var(--line); border: 1px solid #475569; color: #fff; padding: 8px 10px; border-radius: 6px; }
   .foot { font-size: .68rem; color: #64748b; text-align: center; line-height: 1.5; }
+  .xh { pointer-events: none; }
+  .zoomBt { position: absolute; top: 4px; right: 6px; display: flex; gap: 3px; opacity: .55; transition: opacity .15s; z-index: 2; }
+  .zoomBt:hover { opacity: 1; }
+  .zoomBt button { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 5px; width: 22px; height: 20px; padding: 0; font-size: 12px; line-height: 1; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -984,7 +988,7 @@ function gexWidgetHTML(p) {
       <div>Base do cálculo<b id="${p}Base">--</b></div>
     </div>
     <div class="chartwrap"><canvas id="${p}Cv"></canvas><div class="xh" id="${p}Xh"></div></div>
-    <div class="sub" style="margin-top:4px">Barras: GEX por strike (verde = calls, vermelho = puts) · linha azul: GEX total se o preço fosse até ali · tracejados: preço atual (azul) e Gamma Flip (amarelo)</div>`;
+    <div class="sub" style="margin-top:4px">Barras: GEX por strike (verde = calls, vermelho = puts) · linha azul: GEX total se o preço fosse até ali · tracejados: preço atual (azul) e Gamma Flip (amarelo) · zoom: roda do mouse ou ＋ −, arraste para mover, duplo clique volta</div>`;
 }
 let MOEDA = 'R$'; // US$ nos ativos com opcoes nos EUA (EWZ, ES, NQ)
 const moedaDe = (tk) => (tk === 'EWZ' || EUA.includes(tk)) ? 'US$' : 'R$';
@@ -1070,21 +1074,46 @@ function renderGamma(a, p) {
   $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : L.tk === 'ES' ? 'opções do S&P 500 → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 → NQ' : L.tk === 'MYM' ? 'opções do Dow (DIA) → MYM' : L.tk === 'QQQ' ? 'opções do QQQ (EUA)' : 'opções da B3';
   drawGex($(p + 'Cv'), D, L, d);
 }
+// ZOOM no eixo horizontal, independente em cada gráfico: roda do mouse = zoom no ponto, arrastar = mover,
+// duplo clique ou ⟲ = voltar ao todo. Botões ＋ − ⟲ para celular. Guarda a janela como fração [a, b] do eixo inteiro.
+function ligarZoom(cv, redesenhar) {
+  if (cv._zoomOk) return; cv._zoomOk = true; cv._z = { a: 0, b: 1 };
+  const caixa = cv.parentElement; if (getComputedStyle(caixa).position === 'static') caixa.style.position = 'relative';
+  const bt = document.createElement('div'); bt.className = 'zoomBt';
+  bt.innerHTML = '<button type="button" title="Aproximar" data-z="in">＋</button><button type="button" title="Afastar" data-z="out">−</button><button type="button" title="Ver tudo (duplo clique)" data-z="reset">⟲</button>';
+  caixa.appendChild(bt);
+  const pl = () => (cv._eixo ? cv._eixo.pl : 8), pw = () => (cv._eixo ? cv._eixo.pw : cv.clientWidth - 16);
+  const aplicar = (a, b) => { const w = Math.min(1, Math.max(0.02, b - a)); a = Math.max(0, Math.min(1 - w, a)); cv._z = { a, b: a + w }; redesenhar(); };
+  const zoom = (f, centro) => { const z = cv._z, w = z.b - z.a, c = z.a + w * centro; aplicar(c - (c - z.a) * f, c + (z.b - c) * f); };
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); const fx = Math.min(1, Math.max(0, (e.clientX - r.left - pl()) / pw())); zoom(e.deltaY < 0 ? 0.8 : 1.25, fx); }, { passive: false });
+  let arr = null;
+  cv.addEventListener('mousedown', (e) => { arr = { x: e.clientX, z: { ...cv._z } }; cv.style.cursor = 'grabbing'; });
+  window.addEventListener('mousemove', (e) => { if (!arr) return; const d = (e.clientX - arr.x) / pw() * (arr.z.b - arr.z.a); aplicar(arr.z.a - d, arr.z.b - d); });
+  window.addEventListener('mouseup', () => { if (arr) { arr = null; cv.style.cursor = ''; } });
+  cv.addEventListener('dblclick', () => aplicar(0, 1));
+  bt.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.z === 'reset') aplicar(0, 1); else zoom(b.dataset.z === 'in' ? 0.7 : 1.4, 0.5); });
+}
 function drawGex(cv, D, L, dec) {
   const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 600, H = cv.clientHeight || 300;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
   const { ks, prof, P } = D;
-  const lo = Math.min(prof[0].s, ...ks.map(e => e.k)), hi = Math.max(prof[prof.length - 1].s, ...ks.map(e => e.k));
+  const lo0 = Math.min(prof[0].s, ...ks.map(e => e.k)), hi0 = Math.max(prof[prof.length - 1].s, ...ks.map(e => e.k));
+  ligarZoom(cv, () => drawGex(cv, cv._args.D, cv._args.L, cv._args.dec)); cv._args = { D, L, dec };
+  if (cv._zTk !== L.tk) { cv._zTk = L.tk; cv._z = { a: 0, b: 1 }; }          // outro ativo: volta ao todo
+  const lo = lo0 + (hi0 - lo0) * cv._z.a, hi = lo0 + (hi0 - lo0) * cv._z.b;
   const pl = 8, pr = 8, pt = 10, pb = 20, pw = W - pl - pr, ph = H - pt - pb, mid = pt + ph / 2;
+  cv._eixo = { pl, pw };
+  ctx.save(); ctx.beginPath(); ctx.rect(pl, 0, pw, H); ctx.clip();
   const x = (v) => pl + (v - lo) / (hi - lo) * pw;
   const maxB = Math.max(1, ...ks.map(e => Math.max(e.call, -e.put)));
   const maxP = Math.max(1, ...prof.map(p => Math.abs(p.g)));
   // fundo: zona short (abaixo do Flip) e long (acima)
   if (isFinite(L.flip)) { ctx.fillStyle = 'rgba(239,68,68,.06)'; ctx.fillRect(pl, pt, Math.max(0, x(L.flip) - pl), ph); ctx.fillStyle = 'rgba(16,185,129,.06)'; ctx.fillRect(x(L.flip), pt, Math.max(0, W - pr - x(L.flip)), ph); }
   ctx.strokeStyle = '#334155'; ctx.beginPath(); ctx.moveTo(pl, mid); ctx.lineTo(W - pr, mid); ctx.stroke();
-  const bw = Math.max(2, Math.min(14, pw / Math.max(ks.length, 1) * 0.6));
-  ks.forEach(e => {
+  const vis = ks.filter(e => e.k >= lo && e.k <= hi);
+  const bw = Math.max(2, Math.min(14, pw / Math.max(vis.length, 1) * 0.6));
+  vis.forEach(e => {
     const xx = x(e.k);
     ctx.fillStyle = 'rgba(16,185,129,.85)'; const hc = e.call / maxB * (ph / 2 - 4); ctx.fillRect(xx - bw / 2, mid - hc, bw, hc);
     ctx.fillStyle = 'rgba(239,68,68,.85)'; const hp = -e.put / maxB * (ph / 2 - 4); ctx.fillRect(xx - bw / 2, mid, bw, hp);
@@ -1093,6 +1122,8 @@ function drawGex(cv, D, L, dec) {
   prof.forEach((p, i) => { const yy = mid - p.g / maxP * (ph / 2 - 4); if (i) ctx.lineTo(x(p.s), yy); else ctx.moveTo(x(p.s), yy); }); ctx.stroke(); ctx.lineWidth = 1;
   const vline = (v, col, lab, dy) => { if (!isFinite(v) || v < lo || v > hi) return; ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x(v), pt); ctx.lineTo(x(v), H - pb); ctx.stroke(); ctx.restore(); ctx.fillStyle = col; ctx.font = 'bold 10px system-ui'; ctx.fillText(lab, Math.min(W - 60, x(v) + 3), pt + 10 + dy); };
   vline(L.flip, '#facc15', 'FLIP', 14); vline(P, '#38bdf8', 'PREÇO', 0);
+  ctx.restore();
+  if (cv._z.a > 0 || cv._z.b < 1) { ctx.fillStyle = '#94a3b8'; ctx.font = '10px system-ui'; ctx.fillText('zoom ' + (1 / (cv._z.b - cv._z.a)).toFixed(1) + 'x · duplo clique volta', pl + 4, pt + 10); }
   ctx.fillStyle = '#64748b'; ctx.font = '10px system-ui';
   for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; const tx = fmtN(v, dec); ctx.fillText(tx, Math.max(pl, Math.min(W - pr - ctx.measureText(tx).width, x(v) - ctx.measureText(tx).width / 2)), H - 5); }
   cv._geo = { lo, hi, pl, pw, D, L, dec };
@@ -1201,21 +1232,29 @@ function draw6L() {
   const nomeFonte = usaCme ? 'CME 6L=F (YAHOO)' : `1 ÷ ${S.quotes.WDO ? S.quotes.WDO.sym : 'WDO'} (B3)`;
   if (day === hojeK) { srcEl.textContent = nomeFonte + ' · AO VIVO'; srcEl.className = 'src live'; }
   else { srcEl.textContent = `${nomeFonte} · ÚLTIMO PREGÃO ${day.slice(8, 10)}/${day.slice(5, 7)}`; srcEl.className = 'src derived'; }
-  const open = cs[0].o; let lo = Math.min(open, ...cs.map(c => c.l)), hi = Math.max(open, ...cs.map(c => c.h));
+  const open = cs[0].o, zz = cv._z || { a: 0, b: 1 }, visiveis = cs.filter(c => c.slot + 1 >= 108 * zz.a && c.slot <= 108 * zz.b), vv = visiveis.length ? visiveis : cs;
+  let lo = Math.min(...(zz.a === 0 && zz.b === 1 ? [open] : []), ...vv.map(c => c.l)), hi = Math.max(...(zz.a === 0 && zz.b === 1 ? [open] : []), ...vv.map(c => c.h));
   const pad = (hi - lo) * 0.12 || 0.0005; lo -= pad; hi += pad;
   const pl = 10, pr = 64, pt = 14, pb = 22, pw = W - pl - pr, ph = H - pt - pb;
   const y = (v) => pt + (hi - v) / (hi - lo) * ph;
   ctx.strokeStyle = '#1e293b'; ctx.font = '10px ui-monospace, monospace';
   for (let i = 0; i <= 4; i++) { const yy = pt + ph / 4 * i; ctx.beginPath(); ctx.moveTo(pl, yy); ctx.lineTo(W - pr, yy); ctx.stroke(); ctx.fillText((hi - (hi - lo) / 4 * i).toFixed(5), W - pr + 5, yy + 3); }
-  ctx.save(); ctx.strokeStyle = '#facc15'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(pl, y(open)); ctx.lineTo(W - pr, y(open)); ctx.stroke(); ctx.restore();
-  const step = pw / 108, bw = Math.max(1.5, step * 0.68);
-  cs.forEach(c => {
-    const x = pl + c.slot * step + step / 2, col = c.c >= c.o ? '#10b981' : '#ef4444';
+  if (open >= lo && open <= hi) { ctx.save(); ctx.strokeStyle = '#facc15'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(pl, y(open)); ctx.lineTo(W - pr, y(open)); ctx.stroke(); ctx.restore(); }
+  ligarZoom(cv, draw6L); cv._eixo = { pl, pw };
+  const s0 = 108 * cv._z.a, s1 = 108 * cv._z.b, step = pw / (s1 - s0), bw = Math.max(1.5, Math.min(18, step * 0.68));
+  const xs = (slot) => pl + (slot - s0) * step;
+  ctx.save(); ctx.beginPath(); ctx.rect(pl, 0, pw, H); ctx.clip();
+  cs.filter(c => c.slot + 1 >= s0 && c.slot <= s1).forEach(c => {
+    const x = xs(c.slot) + step / 2, col = c.c >= c.o ? '#10b981' : '#ef4444';
     ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l)); ctx.stroke();
     ctx.fillStyle = col; const t = y(Math.max(c.o, c.c)), b = y(Math.min(c.o, c.c)); ctx.fillRect(x - bw / 2, t, bw, Math.max(1.5, b - t));
   });
+  ctx.restore();
   ctx.fillStyle = '#64748b'; ctx.font = '10px system-ui';
-  [9, 11, 13, 15, 17].forEach(h => ctx.fillText(String(h).padStart(2, '0') + ':00', Math.min(W - pr - 28, pl + (h - 9) * 12 * step), H - 6));
+  // marcas de hora: mais finas quanto maior o zoom (2 h, 1 h, 30 min, 15 min, 5 min)
+  const passo = [24, 12, 6, 3, 1].find((p) => (s1 - s0) / p <= 9) || 1;
+  for (let sl = Math.ceil(s0 / passo) * passo; sl <= s1; sl += passo) { const m = 540 + sl * 5, tx = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); ctx.fillText(tx, Math.max(pl, Math.min(W - pr - 28, xs(sl) - 14)), H - 6); }
+  if (cv._z.a > 0 || cv._z.b < 1) ctx.fillText('zoom ' + (1 / (cv._z.b - cv._z.a)).toFixed(1) + 'x · duplo clique volta', pl + 4, pt + 2);
   const last = cs[cs.length - 1];
   $('c6o').textContent = 'Abert: ' + open.toFixed(5);
   $('c6h').textContent = 'Máx: ' + Math.max(...cs.map(c => c.h)).toFixed(5);
