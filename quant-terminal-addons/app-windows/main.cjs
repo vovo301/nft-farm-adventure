@@ -197,7 +197,7 @@ function montarMenu() {
         if (item.checked) { if (!ligarProfit()) { item.checked = false; salvarProfit(false); } } else pararProfit();
       } },
       { label: 'Atualizar niveis de GEX do dia', click: () => rodarScript('Atualizando o GEX', 'gex-sync.mjs', []) },
-      { label: 'Atualizar ES e NQ (CME) e o GEX deles', click: () => rodarScript('Atualizando ES e NQ', 'us-sync.mjs', ['--gex']) },
+      { label: 'Atualizar ES, NQ, MYM e QQQ e o GEX deles', click: () => rodarScript('Atualizando ES, NQ, MYM e QQQ', 'us-sync.mjs', ['--gex']) },
       { label: 'Atualizar GEX com o historico dos ultimos 5 dias', click: () => rodarScript('Atualizando o GEX e o historico', 'gex-sync.mjs', ['--historico', '5']) },
       { type: 'separator' },
       { label: 'Atualizar extras pela internet (scripts e desenhos)', click: () => atualizarExtras() },

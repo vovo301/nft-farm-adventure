@@ -1,8 +1,8 @@
-// versao: 4
+// versao: 5
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json a cada 5 s (o grafico do ES e do NQ anda sozinho)
-//  - Velas: Yahoo Finance (ES=F, NQ=F), sem chave, ~10 min de atraso -> data/imports/ES.csv e NQ.csv (graficos CSV:ES, CSV:NQ)
+//  - Velas: Yahoo Finance (ES=F, NQ=F, MYM=F, QQQ), sem chave, ~10 min de atraso -> data/imports/<ATIVO>.csv (graficos CSV:ES, CSV:NQ, CSV:MYM, CSV:QQQ)
 //  - GEX:   opcoes do S&P 500 (SPX) e do Nasdaq 100 (NDX) pela Cboe (atraso de 15 min); se a Cboe recusar,
 //           opcoes do SPY (para o ES) e do NDX (para o NQ) pela Nasdaq. Os niveis sao convertidos para pontos
 //           do futuro pela razao futuro/indice de agora -> custom/gex-es.js, gex-nq.js e data/gex-historico.json
@@ -18,6 +18,10 @@ const FORCAR_GEX = process.argv.includes('--gex');
 const ATIVOS = {
   ES: { yahoo: 'ES=F', tick: 0.25, dec: 2, cboe: '_SPX', reCboe: /^SPXW?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['SPY', 'etf'], indice: 'S&P 500', yIndice: '^GSPC' },
   NQ: { yahoo: 'NQ=F', tick: 0.25, dec: 2, cboe: '_NDX', reCboe: /^NDXP?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['NDX', 'index'], indice: 'Nasdaq 100', yIndice: '^NDX' },
+  // MYM (micro Dow): opcoes do DIA (ETF do Dow, ~1/100 do indice), convertidas pela razao MYM/DIA
+  MYM: { yahoo: 'MYM=F', tick: 1, dec: 0, cboe: 'DIA', reCboe: /^DIA(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['DIA', 'etf'], indice: 'Dow Jones (DIA)', yIndice: '^DJI' },
+  // QQQ (ETF do Nasdaq 100): niveis nas proprias opcoes do QQQ, sem conversao
+  QQQ: { yahoo: 'QQQ', tick: 0.01, dec: 2, cboe: 'QQQ', reCboe: /^QQQ(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['QQQ', 'etf'], indice: 'QQQ', yIndice: 'QQQ', semConversao: true },
 };
 async function json(url, ms = 60000) {
   const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
@@ -182,7 +186,7 @@ function indicador(A, n, razao, fonte) {
   const c = ATIVOS[A], outputs = [], valores = {}, tags = [];
   for (const L of LINHAS) {
     const v = n[L.key]; if (!(typeof v === 'number' && isFinite(v))) continue;
-    const y = Math.round(v * razao / c.tick) * c.tick;
+    const y = Math.round(Math.round(v * razao / c.tick) * c.tick * 100) / 100;
     outputs.push({ key: L.key, label: `${L.label} ${fmt(y, c.dec)}${L.key === 'flip' ? ' [' + n.regime + ']' : ''}`, kind: 'line', color: L.color, lineWidth: L.w });
     valores[L.key] = y;
     tags.push({ price: y, color: L.color, label: `${L.tag} ${fmt(y, c.dec)}${L.key === 'flip' ? ' · ' + n.regime : ''}`, text: L.key === 'pw1' || L.key === 'block' ? '#ffffff' : '#0b0e14' });
@@ -213,7 +217,7 @@ const bi = (v) => { const a = Math.abs(v), s = v < 0 ? '-' : '+'; return a >= 1e
 function indicadorStrikes(A, n, razao, fonte) {
   const c = ATIVOS[A], S0 = n.spotRef;
   const lista = (n.strikes || []).filter((e) => e.call || e.put).sort((x, y) => y.k - x.k).map((e) => {
-    const y = Math.round(e.k * razao / c.tick) * c.tick;
+    const y = Math.round(Math.round(e.k * razao / c.tick) * c.tick * 100) / 100;
     return { price: y, call: Math.round(e.call), put: Math.round(e.put), dist: Math.round(Math.abs(e.k / S0 - 1) * 10000) / 100, nome: fmt(y, c.dec) };
   });
   if (!lista.length) return null;
@@ -258,10 +262,10 @@ async function gex(A, precoFut) {
   if (!o) o = await opcoesNasdaq(A);
   const n = niveis(o.opts, o.S0, 0.04, false, null); if (!n) throw new Error('sem opcoes suficientes');
   // razao futuro/subjacente: o futuro tem o premio dos juros; o SPY vale ~1/10 do S&P
-  const razao = precoFut > 0 ? precoFut / o.S0 : 1;
+  const razao = !ATIVOS[A].semConversao && precoFut > 0 ? precoFut / o.S0 : 1;
   gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}.js`), indicador(A, n, razao, o.fonte));
   const st = indicadorStrikes(A, n, razao, o.fonte); if (st) gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}-strikes.js`), st);
-  const r = (v) => (isFinite(v) ? Math.round(v * razao / ATIVOS[A].tick) * ATIVOS[A].tick : undefined);
+  const r = (v) => (isFinite(v) ? Math.round(Math.round(v * razao / ATIVOS[A].tick) * ATIVOS[A].tick * 100) / 100 : undefined);
   const nv = { flip: r(n.flip), cw1: r(n.cw1), pw1: r(n.pw1), block: r(n.block), emMin: r(n.emMin), emMax: r(n.emMax), regime: n.regime, fonte: o.fonte, razao: +razao.toFixed(5) };
   // historico (mesmo arquivo do gex-sync), pela data de Nova York
   const arqH = path.join(DADOS, 'gex-historico.json'); let h = {}; try { h = JSON.parse(fs.readFileSync(arqH, 'utf8')); } catch { /* primeiro dia */ }
@@ -273,7 +277,7 @@ async function gex(A, precoFut) {
 // ---------------- principal ----------------
 const marca = path.join(DADOS, 'us-sync-gex.txt');
 let ultimoGex = 0; try { ultimoGex = +fs.readFileSync(marca, 'utf8') || 0; } catch { /* nunca rodou */ }
-const fazerGex = FORCAR_GEX || Date.now() - ultimoGex > 15 * 60e3 || !fs.existsSync(path.join(CUSTOM, 'gex-es.js'));
+const fazerGex = FORCAR_GEX || Date.now() - ultimoGex > 15 * 60e3 || Object.keys(ATIVOS).some((A) => !fs.existsSync(path.join(CUSTOM, `gex-${A.toLowerCase()}.js`)));
 let algumGex = false;
 for (const A of Object.keys(ATIVOS)) {
   let preco = NaN;

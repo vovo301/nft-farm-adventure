@@ -572,8 +572,8 @@ const VIVO_APP = `    // >>> gex-sync vivo
           }
         }
       } catch { /* sem dados ao vivo */ }
-      // ES e NQ (CME): ultimas velas de 1 min do us-sync (custom/qt-vivo-us.json), a cada 3 s
-      if (Date.now() - (globalThis.QT_US_EM || 0) > 3000 && this.panes.some((p) => /^CSV:(ES|NQ)(?![A-Z])/.test(p.cfg.symbol || ""))) {
+      // ES, NQ, MYM e QQQ (EUA): ultimas velas de 1 min do us-sync (custom/qt-vivo-us.json), a cada 3 s
+      if (Date.now() - (globalThis.QT_US_EM || 0) > 3000 && this.panes.some((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || ""))) {
         globalThis.QT_US_EM = Date.now();
         try {
           const ru = await fetch("/custom/qt-vivo-us.json?t=" + Date.now(), { cache: "no-store" });
@@ -581,7 +581,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
           if (ju && ju.versao !== globalThis.QT_VIVO_US?.versao && Date.now() - ju.versao < 60000) {
             globalThis.QT_VIVO_US = ju;
             for (const p of this.panes) {
-              const m = /^CSV:(ES|NQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m || p.replay) continue;
+              const m = /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m || p.replay) continue;
               const vs = ju.velas && ju.velas[m[1]];
               if (vs && vs.length && p.cfg.tf === "1m") { try { p.merge(vs); } catch { /* ok */ } }
               redesenhar(p);
