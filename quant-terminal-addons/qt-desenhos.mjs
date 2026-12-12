@@ -78,7 +78,7 @@ const TIPO = [
   ['    const simple = [\n      "candles",', '    const simple = [\n      "footprint", // gex-sync\n      "candles",', 'troca'],
   ["    // candle colours from indicators (Pine's barcolor), only on charts drawn from the real bars\n", `    // >>> gex-sync footprint
     if (this.cfg.type === "footprint" && n && !this.cfg.indicators.some((x) => x.id === "custom:footprint-win" && !x.hidden)) {
-      let fp = { barras: [], aviso: "Footprint: rode node scripts/win-sync.mjs e abra o CSV:WIN ou o CSV:WDO." };
+      let fp = { barras: [], aviso: "Footprint: sem negocios ainda. WIN/WDO: Atualizar WIN e WDO; ES, NQ, MYM e QQQ: tempo real do BlackArrow com o mercado aberto." };
       if (BY_ID["custom:footprint-win"] && /^CSV:(WIN|WDO|BIT|ES|NQ|MYM|QQQ)(?![A-Z])/.test(this.cfg.symbol || "")) {
         try { fp = compute("custom:footprint-win", bars, {}).footprint || fp; } catch { /* sem dados */ }
       } else if (BY_ID["custom:footprint-win"]) fp.aviso = "Footprint so tem dados no CSV:WIN, WDO, BIT, ES, NQ, MYM e QQQ. Aqui: candles.";

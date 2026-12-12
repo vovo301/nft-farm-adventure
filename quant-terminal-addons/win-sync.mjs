@@ -644,7 +644,7 @@ export default {
   calc(bars, p) {
     const n = bars.length, delta = new Array(n).fill(NaN), barras = [];
     const D = _escolher(bars);
-    if (!D) return { delta, footprint: { barras, passo: 5, modo: p.modo, deseq: p.deseq, aviso: 'Footprint so no CSV:WIN e no CSV:WDO (negocios da B3).' } };
+    if (!D) return { delta, footprint: { barras, passo: 5, modo: p.modo, deseq: p.deseq, aviso: 'Footprint: sem negocios para este grafico ainda. WIN e WDO: B3 ou ponte do Profit. ES, NQ, MYM e QQQ: so com o tempo real do BlackArrow ligado e o mercado aberto (a partir de quando a ponte foi ligada).' } };
     let passo = Math.max(D.tick, Math.round(p.linha / D.tick) * D.tick);
     if (!p.linha) { // automatico: cerca de 10 linhas na vela tipica
       const am = bars.slice(-Math.min(n, p.velas)).map((b) => b.high - b.low).sort((a, b) => a - b);
