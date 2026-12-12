@@ -113,7 +113,10 @@ function FontesDaPasta($wb) {
         $nome = ("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper().Trim()
         if (-not $nome) { continue }
         $extra = $false
-        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*' -and -not $temWdo) { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' } else { $null }
+        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*' -and -not $temWdo) { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' }
+          # EUA (BlackArrow): negocios com agressao -> footprint e big trades do CSV:ES, NQ, MYM e QQQ (o micro MES/MNQ fica so no preco)
+          elseif ($nome -match '^ES(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'ES' } elseif ($nome -match '^NQ(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'NQ' }
+          elseif ($nome -match '^MYM(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'MYM' } elseif ($nome -eq 'QQQ') { 'QQQ' } else { $null }
         # as outras linhas (DI1F29, INDZ26, DOLF27, VALE3...): so o ultimo preco, para o termometro do Radar
         if ($a -and $soPreco) { $a = $null }
         # as linhas dos EUA do BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...) tambem: o us-sync le o preco e o grafico anda ao vivo
@@ -156,7 +159,8 @@ if ($arqBA) {
   if ($fBA) {
     $fontes = @($fontes)
     foreach ($x in $fBA) {
-      if (-not $x.extra) { $x.ativo = 'X:' + $x.nome; $x.extra = $true }
+      # o mesmo ativo nas duas planilhas: a 1a grava os negocios, a 2a fica so no preco
+      if (-not $x.extra -and ($fontes | Where-Object { $_.ativo -eq $x.ativo })) { $x.ativo = 'X:' + $x.nome; $x.extra = $true }
       if (-not ($fontes | Where-Object { $_.ativo -eq $x.ativo })) { $fontes += $x }
     }
   } else { Write-Host 'Aviso: na planilha do BlackArrow nao achei a coluna Ultimo com as linhas dos ativos.' }
