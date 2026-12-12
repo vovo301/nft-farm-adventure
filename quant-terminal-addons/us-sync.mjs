@@ -141,7 +141,7 @@ async function opcoesCboe(A) {
     if (!(T > 0) || T > 75 / 365 || !(oi > 0) || !(iv > 0) || Math.abs(K / S0 - 1) > 0.15) continue;
     opts.push({ K, T, call: m[4] === 'C', oi, mult: 100, iv });
   }
-  return { S0, opts, fonte: `Cboe ${c.cboe.slice(1)} (${opts.length} series, atraso de 15 min)` };
+  return { S0, opts, fonte: `Cboe ${c.cboe.replace(/^_/, "")} (${opts.length} series, atraso de 15 min)` };
 }
 const MES = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 async function opcoesNasdaq(A) {
