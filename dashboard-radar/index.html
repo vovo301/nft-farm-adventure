@@ -1085,7 +1085,16 @@ function ligarZoom(cv, redesenhar) {
   const pl = () => (cv._eixo ? cv._eixo.pl : 8), pw = () => (cv._eixo ? cv._eixo.pw : cv.clientWidth - 16);
   const aplicar = (a, b) => { const w = Math.min(1, Math.max(0.02, b - a)); a = Math.max(0, Math.min(1 - w, a)); cv._z = { a, b: a + w }; redesenhar(); };
   const zoom = (f, centro) => { const z = cv._z, w = z.b - z.a, c = z.a + w * centro; aplicar(c - (c - z.a) * f, c + (z.b - c) * f); };
-  cv.addEventListener('wheel', (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); const fx = Math.min(1, Math.max(0, (e.clientX - r.left - pl()) / pw())); zoom(e.deltaY < 0 ? 0.8 : 1.25, fx); }, { passive: false });
+  // roda do mouse em qualquer ponto do quadro do grafico (inclusive sobre a caixa de valores); touchpad: deslizar de lado move
+  caixa.addEventListener('wheel', (e) => {
+    if (e.target.closest && e.target.closest('.zoomBt')) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = cv.getBoundingClientRect(), fx = Math.min(1, Math.max(0, (e.clientX - r.left - pl()) / pw()));
+    const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY, dx = e.deltaMode === 1 ? e.deltaX * 40 : e.deltaX;
+    if (Math.abs(dx) > Math.abs(dy)) { const z = cv._z, d = dx / pw() * (z.b - z.a); aplicar(z.a + d, z.b + d); return; }
+    if (!dy) return;
+    zoom(Math.pow(dy < 0 ? 0.72 : 1.39, Math.min(3, Math.max(0.3, Math.abs(dy) / 100))), fx);
+  }, { passive: false });
   let arr = null;
   cv.addEventListener('mousedown', (e) => { arr = { x: e.clientX, z: { ...cv._z } }; cv.style.cursor = 'grabbing'; });
   window.addEventListener('mousemove', (e) => { if (!arr) return; const d = (e.clientX - arr.x) / pw() * (arr.z.b - arr.z.a); aplicar(arr.z.a - d, arr.z.b - d); });
