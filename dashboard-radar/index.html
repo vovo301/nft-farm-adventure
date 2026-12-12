@@ -5,8 +5,10 @@
 // Sempre a versao mais nova do Radar: num link do raw.githack fixo num commit, pergunta ao GitHub qual e o commit
 // mais recente do ramo e, se for outro, abre esse. Assim basta recarregar (Ctrl+F5) para pegar os niveis do dia.
 (function () {
-  var m = location.href.match(/^https:\/\/raw\.githack\.com\/vovo301\/nft-farm-adventure\/([0-9a-f]{7,40})\/(.*)$/);
+  // link com o commit (.../<sha>/dashboard-radar/...) ou com o nome do ramo (.../claude/wonderful-curie-2umq45/dashboard-radar/...)
+  var m = location.href.match(/^https:\/\/raw\.githack\.com\/vovo301\/nft-farm-adventure\/(.+?)\/(dashboard-radar\/.*)$/);
   if (!m) return;
+  window.RADAR_VERSAO = /^[0-9a-f]{7,40}$/.test(m[1]) ? m[1].slice(0, 7) : 'ramo';
   fetch('https://api.github.com/repos/vovo301/nft-farm-adventure/commits/claude/wonderful-curie-2umq45?t=' + Date.now(),
     { cache: 'no-store', headers: { Accept: 'application/vnd.github.sha' } })
     .then(function (r) { return r.ok ? r.text() : ''; })
@@ -71,6 +73,8 @@
   .sp .lb { position: absolute; transform: translateX(-50%); font-size: .6rem; font-weight: 800; white-space: nowrap; }
   .sp .pin { position: absolute; top: -9px; bottom: -9px; width: 4px; background: var(--accent); box-shadow: 0 0 10px var(--accent); transform: translateX(-50%); z-index: 3; }
   .sp .pin span { position: absolute; top: -17px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #06101d; font-size: .62rem; font-weight: 900; padding: 1px 5px; border-radius: 3px; white-space: nowrap; }
+  .sp { cursor: ew-resize; touch-action: pan-y; } .sp .spz { position: absolute; left: 0; right: 0; bottom: -13px; display: flex; justify-content: space-between; font-size: .55rem; color: var(--muted, #94a3b8); pointer-events: none; }
+  .sp .spr { position: absolute; right: -2px; top: -20px; z-index: 4; font-size: .7rem; line-height: 1; padding: 2px 5px; border-radius: 4px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; cursor: pointer; }
   .sp.big { height: 44px; margin: 34px 4px 44px; } .sp.big .lb { font-size: .72rem; } .sp.big .pin span { font-size: .74rem; top: -21px; }
   .asset .open { font-size: .64rem; color: var(--accent); font-weight: 800; }
   /* Painel ampliado */
@@ -170,7 +174,7 @@
   <!-- CABEÇALHO -->
   <div class="card row between">
     <div>
-      <h1>RADAR GEX MULTI-ATIVOS — B3 + EUA (EWZ, ES, NQ)</h1>
+      <h1>RADAR GEX MULTI-ATIVOS — B3 + EUA (EWZ, ES, NQ, MYM, QQQ) <span id="versaoRadar" style="font-size:.55em;opacity:.5;font-weight:600"></span></h1>
       <div class="sub">Cotações ao vivo (B3 · Yahoo · Finnhub · Brapi) • Níveis GEX Investorama / B3Lab • 6L1 CME • S&amp;P 500 • Analista IA Groq</div>
     </div>
     <div class="row">
@@ -842,16 +846,22 @@ function fmtCurto(v, tk) {
   return fmtN(v, 2);
 }
 // Mapa espacial GEX (zona short à esquerda do Flip, long à direita), com os níveis e o preço
+const ZMAPA = {}, MAPA_A = {};
 function mapaEspacial(a, grande) {
   const L = a.L, P = a.price, tk = L.tk;
   const vals = [L.pw1, L.flip, L.cw1, L.emMin, L.emMax, L.block, grande ? L.sig1 : NaN, P].filter(isFinite);
   if (vals.length < 2) return `<div class="sp${grande ? ' big' : ''}"></div>`;
   let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  // zoom da régua (roda do mouse, arrastar, ⟲): janela [a, b] da faixa inteira, por ativo e por tamanho
+  const zk = tk + (grande ? '|G' : '|P'); MAPA_A[zk] = a;
+  const z = ZMAPA[zk] || { a: 0, b: 1 }, zoomado = z.b - z.a < 0.999;
+  { const w = hi - lo; hi = lo + w * z.b; lo = lo + w * z.a; }
+  const dentro = (v) => v >= lo && v <= hi;
   const x = (v) => Math.max(1, Math.min(99, (v - lo) / (hi - lo) * 100));
   const fx = isFinite(L.flip) ? x(L.flip) : (L.regime === 'AMO' ? 0 : 100);
   const marcas = [
     [L.pw1, 'var(--red2)', 'PW'], [L.flip, 'var(--yellow)', 'FLIP'], [L.cw1, 'var(--green2)', 'CW'], [L.block, 'var(--purple)', 'BLOCO']
-  ].concat(grande ? [[L.sig1, 'var(--orange)', '1σ-']] : []).filter(m => isFinite(m[0]) && !(m[2] === 'BLOCO' && (m[0] === L.cw1 || m[0] === L.pw1)));
+  ].concat(grande ? [[L.sig1, 'var(--orange)', '1σ-']] : []).filter(m => isFinite(m[0]) && dentro(m[0]) && !(m[2] === 'BLOCO' && (m[0] === L.cw1 || m[0] === L.pw1)));
   marcas.sort((m1, m2) => m1[0] - m2[0]);
   // Níveis no mesmo preço viram um rótulo só; os demais vão para a primeira linha livre (até 3 linhas)
   const grupos = [];
@@ -872,10 +882,12 @@ function mapaEspacial(a, grande) {
       `<div class="lb" style="left:${xx}%;top:${top}px;color:${col};transform:translateX(${tr})">${txt}</div>`;
   }).join('');
   const linhasUsadas = fimLinha.filter(f => f > -1e9).length;
-  const em = isFinite(L.emMin) && isFinite(L.emMax) ? `<div class="em" style="left:${x(L.emMin)}%;width:${x(L.emMax) - x(L.emMin)}%" title="Expected Move ${fmtN(L.emMin, decOf(tk))} – ${fmtN(L.emMax, decOf(tk))}"></div>` : '';
-  const pin = isFinite(P) ? `<div class="pin" style="left:${x(P)}%"><span>${tk} ${fmtN(P, decOf(tk))}</span></div>` : '';
+  const em = isFinite(L.emMin) && isFinite(L.emMax) && L.emMax > lo && L.emMin < hi ? `<div class="em" style="left:${x(L.emMin)}%;width:${x(L.emMax) - x(L.emMin)}%" title="Expected Move ${fmtN(L.emMin, decOf(tk))} – ${fmtN(L.emMax, decOf(tk))}"></div>` : '';
+  const pin = isFinite(P) ? (dentro(P) ? `<div class="pin" style="left:${x(P)}%"><span>${tk} ${fmtN(P, decOf(tk))}</span></div>` : `<div class="lb" style="${P < lo ? 'left:0' : 'right:0'};top:-16px;transform:none;color:var(--accent)">${P < lo ? '◀' : ''} ${tk} ${fmtN(P, decOf(tk))} ${P > hi ? '▶' : ''}</div>`) : '';
+  const zinfo = zoomado ? `<div class="spz"><span>${fmtCurto(lo, tk)}</span><span>zoom ${(1 / (z.b - z.a)).toFixed(1)}x</span><span>${fmtCurto(hi, tk)}</span></div><button type="button" class="spr" title="Ver tudo">⟲</button>` : '';
   const mb = (grande ? 44 : 30) + Math.max(0, linhasUsadas - 2) * (grande ? 15 : 12);
-  return `<div class="sp${grande ? ' big' : ''}" style="margin-bottom:${mb}px"><div class="zs" style="width:${fx}%"></div><div class="zl" style="width:${100 - fx}%"></div>${em}${htmlMarcas}${pin}</div>`;
+  const fxz = isFinite(L.flip) ? (L.flip < lo ? 0 : L.flip > hi ? 100 : x(L.flip)) : fx;
+  return `<div class="sp${grande ? ' big' : ''}" data-zk="${esc(zk)}" title="Roda do mouse: zoom · arraste: mover · ⟲ ou duplo clique: ver tudo" style="margin-bottom:${mb}px"><div class="zs" style="width:${fxz}%"></div><div class="zl" style="width:${100 - fxz}%"></div>${em}${htmlMarcas}${pin}${zinfo}</div>`;
 }
 const L0auto = (a) => !!(a.L && a.L.auto);
 function renderAssets(list) {
@@ -1711,6 +1723,40 @@ window.addEventListener('DOMContentLoaded', () => {
     render();
   };
   $('btnWinAuto').onclick = () => { save('winRatio', ''); save('winManual', ''); $('winSync').value = ''; render(); };
+  if (window.RADAR_VERSAO && $('versaoRadar')) $('versaoRadar').textContent = 'v ' + window.RADAR_VERSAO;
+  // zoom da régua de níveis (cards e painel ampliado)
+  {
+    const redes = (el) => { const k = el.dataset.zk, a = MAPA_A[k]; if (!a) return; const t = document.createElement('div'); t.innerHTML = mapaEspacial(a, k.endsWith('|G')); el.replaceWith(t.firstElementChild); };
+    const janela = (k, a, b) => { const w = Math.min(1, Math.max(0.01, b - a)); a = Math.max(0, Math.min(1 - w, a)); if (w > 0.999) delete ZMAPA[k]; else ZMAPA[k] = { a, b: a + w }; };
+    document.addEventListener('wheel', (e) => {
+      const el = e.target.closest && e.target.closest('.sp[data-zk]'); if (!el) return;
+      e.preventDefault();
+      const k = el.dataset.zk, z = ZMAPA[k] || { a: 0, b: 1 }, r = el.getBoundingClientRect();
+      const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY, dx = e.deltaMode === 1 ? e.deltaX * 40 : e.deltaX;
+      if (Math.abs(dx) > Math.abs(dy)) { const d = dx / r.width * (z.b - z.a); janela(k, z.a + d, z.b + d); }
+      else if (dy) {
+        const fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), c = z.a + (z.b - z.a) * fx;
+        const f = Math.pow(dy < 0 ? 0.72 : 1.39, Math.min(3, Math.max(0.3, Math.abs(dy) / 100)));
+        janela(k, c - (c - z.a) * f, c + (z.b - c) * f);
+      }
+      redes(el);
+    }, { passive: false });
+    let arr = null, arrastou = false;
+    document.addEventListener('mousedown', (e) => { const el = e.target.closest && e.target.closest('.sp[data-zk]'); if (!el || e.target.closest('.spr')) return; arr = { k: el.dataset.zk, x: e.clientX, w: el.getBoundingClientRect().width, z: { ...(ZMAPA[el.dataset.zk] || { a: 0, b: 1 }) } }; arrastou = false; });
+    window.addEventListener('mousemove', (e) => {
+      if (!arr || Math.abs(e.clientX - arr.x) < 3) return; arrastou = true;
+      const d = (e.clientX - arr.x) / arr.w * (arr.z.b - arr.z.a); janela(arr.k, arr.z.a - d, arr.z.b - d);
+      const el = document.querySelector(`.sp[data-zk="${CSS.escape(arr.k)}"]`); if (el) redes(el);
+    });
+    window.addEventListener('mouseup', () => { arr = null; });
+    // depois de arrastar ou no ⟲, o clique não abre o painel
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest && e.target.closest('.sp[data-zk]'); if (!el) return;
+      if (e.target.closest('.spr')) { e.stopPropagation(); delete ZMAPA[el.dataset.zk]; redes(el); return; }
+      if (arrastou) { e.stopPropagation(); arrastou = false; }
+    }, true);
+    document.addEventListener('dblclick', (e) => { const el = e.target.closest && e.target.closest('.sp[data-zk]'); if (el) { delete ZMAPA[el.dataset.zk]; redes(el); } });
+  }
   $('assets').addEventListener('click', e => { const c = e.target.closest('.asset'); if (c) abrirPainel(c.dataset.tk); });
   $('assets').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('asset')) { e.preventDefault(); abrirPainel(e.target.dataset.tk); } });
   $('mClose').onclick = fecharPainel;
