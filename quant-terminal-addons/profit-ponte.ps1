@@ -7,6 +7,9 @@
 # Usa a SUA planilha (profit-rtd.xlsx, em Documentos ou subpastas): no Profit, Exportar em Tempo Real > RTD > Copiar,
 # colado no Excel. Abre essa planilha no EXCEL da Microsoft (EXCEL.EXE, nao o WPS) e acha as linhas WINFUT / WDOFUT
 # (ou DOLFUT) e as colunas Ultimo, Quantidade, Agr. Compra e Agr. Venda.
+# EUA ao vivo (BlackArrow): no BlackArrow, Exportar em Tempo Real > RTD > Copiar com ESFUT, NQFUT, MYMZ6 (ou MYMFUT) e QQQ,
+# colado em OUTRA aba da mesma planilha (celula A1). O ultimo preco vai para data\profit\cotacoes.json e o us-sync.mjs
+# faz as velas de 1 min do ES, NQ, MYM e QQQ andarem em tempo real (o Yahoo, com atraso, fica so para o historico).
 # Book (mapa de calor): no Profit, Livro de Ofertas do WINFUT > Exportar para o Excel (RTD), colado numa aba chamada
 # "livro WIN" (e outra "livro WDO"), celula A1. A ponte acha as colunas de preco e quantidade de compra e de venda
 # e grava uma foto a cada 2 s em data\profit\qt_book_WIN_AAAAMMDD.csv (tempo;preco:qtd:lado|...).
@@ -56,6 +59,7 @@ function AcharExcel() {
   return $null
 }
 function FontesDaPasta($wb) {
+  $todas = @() # todas as abas: Profit (WIN, WDO...) e BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...) podem estar em abas diferentes
   foreach ($sh in $wb.Worksheets) {
     $uso = $sh.UsedRange
     $nl = [Math]::Min($uso.Rows.Count + $uso.Row, 60); $nc = [Math]::Min($uso.Columns.Count + $uso.Column, 40)
@@ -69,7 +73,8 @@ function FontesDaPasta($wb) {
         elseif ($h -eq 'negocios') { $col.neg = $c }
         elseif ($h -eq 'variacao') { $col.var = $c }
       }
-      if (-not ($col.ult -and $col.qtt)) { continue }
+      if (-not $col.ult) { continue }
+      $soPreco = -not $col.qtt # sem a coluna Quantidade: so o ultimo preco de cada linha
       if (-not $col.ativo) { $col.ativo = 1 }
       $fontes = @(); $temWdo = $false
       for ($k = $l + 1; $k -le $nl; $k++) { if (("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper().Trim() -like 'WDO*') { $temWdo = $true } }
@@ -79,12 +84,16 @@ function FontesDaPasta($wb) {
         $extra = $false
         $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*' -and -not $temWdo) { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' } else { $null }
         # as outras linhas (DI1F29, INDZ26, DOLF27, VALE3...): so o ultimo preco, para o termometro do Radar
-        if (-not $a) { if ($nome -match '^[A-Z0-9_]{4,24}$') { $a = 'X:' + $nome; $extra = $true } else { continue } }
-        if (-not ($fontes | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col; extra = $extra } }
+        if ($a -and $soPreco) { $a = $null }
+        # as linhas dos EUA do BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...) tambem: o us-sync le o preco e o grafico anda ao vivo
+        if (-not $a) { if ($nome -match '^[A-Z0-9_]{3,24}$') { $a = 'X:' + $nome; $extra = $true } else { continue } }
+        if (-not (($todas + $fontes) | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col; extra = $extra } }
       }
-      if ($fontes | Where-Object { -not $_.extra }) { return $fontes }
+      $todas += $fontes
+      break # cabecalho achado nesta aba: as linhas de baixo ja foram lidas
     }
   }
+  if ($todas.Count) { return $todas }
   return $null
 }
 
@@ -115,7 +124,7 @@ if (-not $wb) { Write-Host 'O Excel nao abriu a planilha a tempo. Abra o profit-
 try { $wb.Application.RTD.ThrottleInterval = 0 } catch { }
 $fontes = $null
 for ($i = 0; $i -lt 30 -and -not $fontes; $i++) { try { $fontes = FontesDaPasta $wb } catch { }; if (-not $fontes) { Start-Sleep -Seconds 1 } }
-if (-not $fontes) { Write-Host 'Na planilha nao achei as linhas WINFUT/WDOFUT com as colunas Ultimo e Quantidade (cole o RTD do Profit na celula A1).'; exit 1 }
+if (-not $fontes) { Write-Host 'Na planilha nao achei a coluna Ultimo com as linhas dos ativos (cole o RTD do Profit ou do BlackArrow na celula A1 de uma aba).'; exit 1 }
 Write-Host ("Lendo: " + (($fontes | ForEach-Object { $_.nome }) -join ', '))
 if ($fontes | Where-Object { $_.nome -like 'DOL*' -and -not $_.extra }) { Write-Host 'Aviso: DOLFUT e o dolar cheio (contratos 5x maiores que o WDO). Para o mini dolar use WDOFUT no Profit.' }
 if ($fontes | Where-Object { -not $_.extra -and -not $_.col.agc }) { Write-Host 'Aviso: sem as colunas Agr. Compra / Agr. Venda o lado do agressor sera estimado pelo preco.' }
@@ -246,8 +255,8 @@ while ($true) {
     $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; neg = $neg; ult = $ult; dia = $dia }
   }
   if ($livros.Count -and ([DateTime]::UtcNow - $ultimoBook).TotalMilliseconds -ge 2000) { $ultimoBook = [DateTime]::UtcNow; GravarBook $dia }
-  # ultimo preco de todas as linhas (WIN, WDO, DI1F29, INDZ26...) a cada 1 s: o Radar e o semaforo leem pelo terminal
-  if (([DateTime]::UtcNow - $ultimaCot).TotalMilliseconds -ge 1000) {
+  # ultimo preco de todas as linhas (WIN, WDO, DI1F29, ESFUT, NQFUT, QQQ...) a cada 0,5 s: o Radar, o semaforo e os graficos dos EUA leem
+  if (([DateTime]::UtcNow - $ultimaCot).TotalMilliseconds -ge 500) {
     $ultimaCot = [DateTime]::UtcNow
     $partes = @()
     foreach ($f in $fontes) {

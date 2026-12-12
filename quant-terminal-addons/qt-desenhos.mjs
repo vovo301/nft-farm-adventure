@@ -572,8 +572,8 @@ const VIVO_APP = `    // >>> gex-sync vivo
           }
         }
       } catch { /* sem dados ao vivo */ }
-      // ES, NQ, MYM e QQQ (EUA): ultimas velas de 1 min do us-sync (custom/qt-vivo-us.json), a cada 3 s
-      if (Date.now() - (globalThis.QT_US_EM || 0) > 3000 && this.panes.some((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || ""))) {
+      // ES, NQ, MYM e QQQ (EUA): ultimas velas de 1 min do us-sync (custom/qt-vivo-us.json), a cada 1 s (tempo real do BlackArrow pelo profit-ponte, ou Yahoo com atraso)
+      if (Date.now() - (globalThis.QT_US_EM || 0) > 1000 && this.panes.some((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || ""))) {
         globalThis.QT_US_EM = Date.now();
         try {
           const ru = await fetch("/custom/qt-vivo-us.json?t=" + Date.now(), { cache: "no-store" });

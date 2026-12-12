@@ -1,7 +1,8 @@
-// versao: 5
+// versao: 6
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
-//  --vivo: fica rodando e grava custom/qt-vivo-us.json a cada 5 s (o grafico do ES e do NQ anda sozinho)
+//  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
+//          lendo ESFUT/NQFUT/MYMZ6/QQQ do BlackArrow (data/profit/cotacoes.json); senao Yahoo a cada 5 s
 //  - Velas: Yahoo Finance (ES=F, NQ=F, MYM=F, QQQ), sem chave, ~10 min de atraso -> data/imports/<ATIVO>.csv (graficos CSV:ES, CSV:NQ, CSV:MYM, CSV:QQQ)
 //  - GEX:   opcoes do S&P 500 (SPX) e do Nasdaq 100 (NDX) pela Cboe (atraso de 15 min); se a Cboe recusar,
 //           opcoes do SPY (para o ES) e do NDX (para o NQ) pela Nasdaq. Os niveis sao convertidos para pontos
@@ -307,13 +308,70 @@ if (iVivo >= 0) {
     if (u && p > 0) { u.close = p; u.high = Math.max(u.high, p); u.low = Math.min(u.low, p); }
     return { velas: out, atualizado: (r.meta.regularMarketTime || 0) * 1000 };
   };
+  // TEMPO REAL: o profit-ponte.ps1 le a planilha RTD (BlackArrow ou Profit) e grava data/profit/cotacoes.json a cada 0,5 s
+  // com o ultimo preco de cada linha (ESFUT, NQFUT, MYMZ6, QQQ...). Daqui saem as velas de 1 min de agora;
+  // o Yahoo (atraso de ~10 min) fica para as velas ja fechadas (com volume).
+  const arqCot = path.join(DADOS, 'profit', 'cotacoes.json');
+  const V = '(FUT|[FGHJKMNQUVXZ]\\d{1,2})';
+  const NOMES = {
+    ES: [new RegExp('^ES' + V + '$'), new RegExp('^MES' + V + '$')],
+    NQ: [new RegExp('^NQ' + V + '$'), new RegExp('^MNQ' + V + '$')],
+    MYM: [new RegExp('^MYM' + V + '$'), new RegExp('^YM' + V + '$')],
+    QQQ: [/^QQQ$/],
+  };
+  const rt = {}; let emRT = 0;
+  const lerRT = () => {
+    let c; try { c = JSON.parse(fs.readFileSync(arqCot, 'utf8')); } catch { return false; }
+    if (!c || !(Date.now() - c.em < 10000) || c.em === emRT) return false;
+    emRT = c.em; let mudou = false;
+    const nomes = Object.keys(c.ativos || {});
+    for (const A of Object.keys(NOMES)) {
+      if (!ATIVOS[A]) continue;
+      let v = NaN, nome = '';
+      for (const re of NOMES[A]) { const k = nomes.find((n) => re.test(n)); if (k && c.ativos[k][0] > 0) { v = +c.ativos[k][0]; nome = k; break; } }
+      if (!(v > 0)) continue;
+      const R = rt[A] || (rt[A] = { velas: [], nome, em: 0 }), t = Math.floor(c.em / 60000) * 60;
+      const u = R.velas[R.velas.length - 1];
+      // preco fora de 15% da ultima vela: linha errada na planilha (outro ativo/vencimento), ignora
+      if (u && Math.abs(v / u.close - 1) > 0.15) continue;
+      if (u && u.time === t) { u.high = Math.max(u.high, v); u.low = Math.min(u.low, v); u.close = v; }
+      else { R.velas.push({ time: t, open: v, high: v, low: v, close: v, volume: 0 }); if (R.velas.length > 120) R.velas.shift(); }
+      R.nome = nome; R.em = c.em; mudou = true;
+    }
+    return mudou;
+  };
+  const yahoo = { velas: {}, atualizado: {} }; let emYahoo = 0;
   while (Date.now() < ate) {
     if (outro()) { console.log('Ao vivo: outro us-sync ja esta rodando'); break; }
     gravarSeguro(trava, JSON.stringify({ pid: eu, em: Date.now() }));
-    const vivo = { versao: Date.now(), fonte: 'yahoo', velas: {}, atualizado: {} };
-    for (const A of Object.keys(ATIVOS)) { try { const u = await ultimas(A); vivo.velas[A] = u.velas; vivo.atualizado[A] = u.atualizado; } catch { /* tenta no proximo ciclo */ } }
-    if (Object.keys(vivo.velas).length) gravarSeguro(path.join(CUSTOM, 'qt-vivo-us.json'), JSON.stringify(vivo));
-    await new Promise((r) => setTimeout(r, 5000));
+    let mudou = lerRT();
+    const aoVivo = Object.keys(rt).filter((A) => Date.now() - rt[A].em < 10000);
+    // Yahoo: a cada 5 s sem tempo real; a cada 20 s com (so completa as velas fechadas)
+    if (Date.now() - emYahoo > (aoVivo.length ? 20000 : 5000)) {
+      emYahoo = Date.now();
+      for (const A of Object.keys(ATIVOS)) { try { const u = await ultimas(A); yahoo.velas[A] = u.velas; yahoo.atualizado[A] = u.atualizado; } catch { /* tenta no proximo ciclo */ } }
+      mudou = true;
+    }
+    if (mudou) {
+      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, tempoReal: {} };
+      for (const A of Object.keys(ATIVOS)) {
+        const y = yahoo.velas[A] || [], R = aoVivo.includes(A) ? rt[A] : null;
+        if (!R) { if (y.length) vivo.velas[A] = y; continue; }
+        // velas fechadas do Yahoo (com volume) + a ultima do Yahoo e as mais novas do tempo real
+        const ultY = y.length ? y[y.length - 1].time : 0;
+        const fech = y.filter((v) => v.time < ultY), m = new Map();
+        for (const v of R.velas) if (v.time >= ultY) m.set(v.time, { ...v });
+        if (y.length) {
+          const uy = y[y.length - 1], r0 = m.get(ultY);
+          if (r0) m.set(ultY, { ...uy, high: Math.max(uy.high, r0.high), low: Math.min(uy.low, r0.low), close: r0.close });
+          else if (!R.velas.length || R.velas[0].time > ultY) m.set(ultY, uy);
+        }
+        vivo.velas[A] = [...fech, ...[...m.values()].sort((a, b) => a.time - b.time)].slice(-60);
+        vivo.atualizado[A] = R.em; vivo.tempoReal[A] = R.nome;
+      }
+      if (Object.keys(vivo.velas).length) gravarSeguro(path.join(CUSTOM, 'qt-vivo-us.json'), JSON.stringify(vivo));
+    }
+    await new Promise((r) => setTimeout(r, aoVivo.length ? 500 : 1000));
   }
   try { if (JSON.parse(fs.readFileSync(trava, 'utf8')).pid === eu) fs.unlinkSync(trava); } catch { /* ok */ }
 }
