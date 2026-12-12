@@ -1,4 +1,4 @@
-// versao: 7
+// versao: 8
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -38,6 +38,23 @@ function gravarSeguro(dest, conteudo) {
 }
 
 // ---------------- velas (Yahoo) ----------------
+// O Yahoo poe o preco de AJUSTE (liquidacao) na ultima vela de 1 min da sessao dos futuros (ex.: MYM 11/12 18:59:
+// fechamento 49.032 com o ultimo negocio em 49.101). Vela de fim de sessao (depois dela, 30 min sem velas) com
+// fechamento muito fora das anteriores: o fechamento volta para perto da abertura e o pavio falso sai.
+// v: [[t, o, h, l, c, vol], ...] em ordem de tempo; muda no lugar.
+function limparAjuste(v, agora = Date.now() / 1000) {
+  for (let i = 1; i < v.length; i++) {
+    const x = v[i], prox = v[i + 1];
+    if (prox ? prox[0] - x[0] < 1800 : agora - x[0] < 1800) continue; // so a ultima vela da sessao
+    const ant = v.slice(Math.max(0, i - 20), i), rs = ant.map((y) => y[2] - y[3]).sort((a, b) => a - b), cs = ant.slice(-10).map((y) => y[4]).sort((a, b) => a - b);
+    const mr = Math.max(rs[Math.floor(rs.length / 2)] || 0, 1e-9), ref = cs[Math.floor(cs.length / 2)];
+    if (!(Math.abs(x[4] - ref) > 5 * mr && Math.abs(x[4] - x[1]) > 4 * mr)) continue;
+    const c = v[i - 1][4]; // fechamento = o da vela anterior (o ajuste nao foi negocio)
+    if (x[4] < x[1]) x[3] = Math.max(x[3], Math.min(x[1], c) - mr); else x[2] = Math.min(x[2], Math.max(x[1], c) + mr);
+    x[4] = c; x[3] = Math.min(x[3], x[1], c); x[2] = Math.max(x[2], x[1], c);
+  }
+  return v;
+}
 async function velas(A) {
   const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ATIVOS[A].yahoo)}?interval=1m&range=5d`);
   const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [];
@@ -52,8 +69,8 @@ async function velas(A) {
   try { for (const l of fs.readFileSync(arq, 'utf8').trim().split('\n').slice(1)) { const p = l.split(','); const t = Date.parse(p[0]) / 1000; if (t > 0) todas.set(t, p.slice(1, 6).map(Number)); } } catch { /* primeira vez */ }
   for (const [t, v] of novas) todas.set(t, v);
   const corte = Date.now() / 1000 - 30 * 86400, f = (v) => Math.round(v * 100) / 100;
-  const linhas = [...todas].filter(([t]) => t >= corte).sort((a, b) => a[0] - b[0])
-    .map(([t, v]) => `${new Date(t * 1000).toISOString().replace('.000Z', 'Z')},${f(v[0])},${f(v[1])},${f(v[2])},${f(v[3])},${Math.round(v[4])}`);
+  const lista = limparAjuste([...todas].filter(([t]) => t >= corte).sort((a, b) => a[0] - b[0]).map(([t, v]) => [t, ...v]));
+  const linhas = lista.map(([t, ...v]) => `${new Date(t * 1000).toISOString().replace('.000Z', 'Z')},${f(v[0])},${f(v[1])},${f(v[2])},${f(v[3])},${Math.round(v[4])}`);
   gravarSeguro(arq, 'time,open,high,low,close,volume\n' + linhas.join('\n') + '\n');
   return { preco: r.meta.regularMarketPrice, n: linhas.length, ult: ts.length ? new Date(ts[ts.length - 1] * 1000) : null };
 }
@@ -300,14 +317,13 @@ if (iVivo >= 0) {
   const ultimas = async (A) => {
     const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ATIVOS[A].yahoo)}?interval=1m&range=1d`, 15000);
     const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [], out = [];
-    for (let i = Math.max(0, ts.length - 30); i < ts.length; i++) {
+    const brutas = [];
+    for (let i = ts.length - 1; i >= 0 && brutas.length < 60; i--) { // as 60 ultimas velas com preco (no fim de semana o fim vem vazio)
       const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
-      if ([o, h, l, c].every((v) => typeof v === 'number' && isFinite(v))) out.push({ time: ts[i] - (ts[i] % 60), open: o, high: h, low: l, close: c, volume: q.volume[i] || 0 });
+      if ([o, h, l, c].every((v) => typeof v === 'number' && isFinite(v))) brutas.unshift([ts[i] - (ts[i] % 60), o, h, l, c, q.volume[i] || 0]);
     }
-    // preco mais novo do Yahoo no fechamento da ultima vela: so se for do mesmo minuto e perto dela (nos futuros o
-    // regularMarketPrice as vezes e o ajuste/outro vencimento e esticava a vela, ex.: MYM 49.032 com o ultimo em 49.101)
-    const p = r.meta.regularMarketPrice, pt = r.meta.regularMarketTime || 0, u = out[out.length - 1];
-    if (u && p > 0 && pt >= u.time && pt < u.time + 120 && Math.abs(p / u.close - 1) < 0.002) { u.close = p; u.high = Math.max(u.high, p); u.low = Math.min(u.low, p); }
+    for (const [t, o, h, l, c, vol] of limparAjuste(brutas).slice(-30)) out.push({ time: t, open: o, high: h, low: l, close: c, volume: vol });
+    // (sem o regularMarketPrice do Yahoo: nos futuros ele e o preco de ajuste; o preco ao vivo vem do BlackArrow)
     return { velas: out, atualizado: (r.meta.regularMarketTime || 0) * 1000 };
   };
   // TEMPO REAL: o profit-ponte.ps1 le a planilha RTD (BlackArrow ou Profit) e grava data/profit/cotacoes.json a cada 0,5 s
@@ -361,6 +377,13 @@ if (iVivo >= 0) {
       const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, tempoReal: {} };
       for (const A of Object.keys(ATIVOS)) {
         const y = yahoo.velas[A] || [], R = aoVivo.includes(A) ? rt[A] : null;
+        // mercado fechado (ultima vela do Yahoo ha mais de 30 min, sem negocios novos): o fechamento da sessao e o
+        // ultimo preco do BlackArrow (o do Yahoo pode ser o ajuste)
+        const RF = rt[A];
+        if (A !== 'QQQ' && RF && !RF.velas.length && RF.ultV > 0 && y.length && Date.now() / 1000 - y[y.length - 1].time > 1800) {
+          const u = { ...y[y.length - 1] };
+          if (Math.abs(RF.ultV / u.close - 1) < 0.01) { u.close = RF.ultV; u.low = Math.min(u.low, RF.ultV); u.high = Math.max(u.high, RF.ultV); vivo.velas[A] = [...y.slice(0, -1), u]; continue; }
+        }
         if (!R) { if (y.length) vivo.velas[A] = y; continue; }
         // velas fechadas do Yahoo (com volume) + a ultima do Yahoo e as mais novas do tempo real
         const ultY = y.length ? y[y.length - 1].time : 0;
