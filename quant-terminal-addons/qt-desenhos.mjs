@@ -465,7 +465,7 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/af6d1b5668fc4ac17704cb9fac578ca72c8bd84c/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/225ecb2f507a4942a773a5b0f58a1047dbdfdf66/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
           <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" scrolling="no" style="width:100%;height:260px;border:0;display:block;background:transparent;overflow:hidden"></iframe>
@@ -528,6 +528,27 @@ const VIVO_APP = `    // >>> gex-sync vivo
       }
     }
     };
+    // velas de 1 min ao vivo -> tempo do grafico (2m, 5m, 15m, 1h, 4h...): a vela atual anda em qualquer tempo grafico
+    const QT_SEG = (tf) => { const m = /^([0-9]+)(m|h)$/.exec(tf || ""); return m ? +m[1] * (m[2] === "h" ? 3600 : 60) : 0; };
+    const juntarVivo = (p, vs) => {
+      if (!vs || !vs.length || p.replay) return;
+      if (p.cfg.tf === "1m" || p.cfg.tf === "30s") { p.merge(vs); return; }
+      const seg = QT_SEG(p.cfg.tf); if (!seg || seg > 4 * 3600 || !p.bars || !p.bars.length) return;
+      const grupos = new Map();
+      for (const v of vs) {
+        const t = v.time - (v.time % seg), g = grupos.get(t);
+        if (!g) grupos.set(t, { time: t, open: v.open, high: v.high, low: v.low, close: v.close, volume: v.volume || 0, inicio: v.time === t });
+        else { g.high = Math.max(g.high, v.high); g.low = Math.min(g.low, v.low); g.close = v.close; g.volume += v.volume || 0; }
+      }
+      const ult = p.bars[p.bars.length - 1], novas = [];
+      for (const g of [...grupos.values()].sort((a, b) => a.time - b.time)) {
+        if (g.time < ult.time) continue;
+        if (g.time === ult.time && !g.inicio) { // a janela de 1 min nao pega o comeco da vela: junta com a que o grafico ja tem
+          novas.push({ time: g.time, open: ult.open, high: Math.max(ult.high, g.high), low: Math.min(ult.low, g.low), close: g.close, volume: Math.max(ult.volume || 0, g.volume) });
+        } else novas.push({ time: g.time, open: g.open, high: g.high, low: g.low, close: g.close, volume: g.volume });
+      }
+      if (novas.length) p.merge(novas);
+    };
     const vivo = async () => { // dados ao vivo do MT5 (mt5-sync): redesenha o WIN e o WDO quando mudam
       protegerZoom();
       temaSemaforo();
@@ -566,7 +587,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
               const m = /^CSV:(WIN|WDO|BIT|ES|NQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m) continue;
               // candle atual ao vivo (grafico de 1 minuto): anda como na corretora
               const vs = p.cfg.tf === "30s" ? j.velas30 && j.velas30[m[1]] : j.velas && j.velas[m[1]];
-              if (vs && vs.length && (p.cfg.tf === "1m" || p.cfg.tf === "30s") && !p.replay) { try { p.merge(vs); } catch { /* ok */ } }
+              if (vs && vs.length && (p.cfg.tf === "30s" || QT_SEG(p.cfg.tf)) && !p.replay) { try { juntarVivo(p, vs); } catch { /* ok */ } }
               if (cheio) redesenhar(p); // footprint, bolhas e indicadores: a cada 2 s
             }
           }
@@ -592,7 +613,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
               const vs = ju.velas && ju.velas[m[1]];
               // com os negocios do BlackArrow (profit-ponte -> qt-vivo.json) a vela atual vem de la (com volume): aqui so o resto
               const V = globalThis.QT_VIVO, temNeg = V && V.fonte === "ao-vivo" && Date.now() - V.versao < 15000 && V.velas && V.velas[m[1]] && V.velas[m[1]].length;
-              if (vs && vs.length && p.cfg.tf === "1m") { try { p.merge(temNeg ? vs.filter((x) => x.time < V.velas[m[1]][0].time) : vs); } catch { /* ok */ } }
+              if (vs && vs.length && QT_SEG(p.cfg.tf)) { try { juntarVivo(p, temNeg ? vs.filter((x) => x.time < V.velas[m[1]][0].time) : vs); } catch { /* ok */ } }
               redesenhar(p);
             }
           }
