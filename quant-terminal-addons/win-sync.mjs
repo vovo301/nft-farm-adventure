@@ -644,7 +644,7 @@ export default {
   calc(bars, p) {
     const n = bars.length, delta = new Array(n).fill(NaN), barras = [];
     const D = _escolher(bars);
-    if (!D) return { delta, footprint: { barras, passo: 5, modo: p.modo, deseq: p.deseq, aviso: 'Footprint so no CSV:WIN e no CSV:WDO (negocios da B3).' } };
+    if (!D) return { delta, footprint: { barras, passo: 5, modo: p.modo, deseq: p.deseq, aviso: 'Footprint: sem negocios para este grafico ainda. WIN e WDO: B3 ou ponte do Profit. ES, NQ, MYM e QQQ: so com o tempo real do BlackArrow ligado e o mercado aberto (a partir de quando a ponte foi ligada).' } };
     let passo = Math.max(D.tick, Math.round(p.linha / D.tick) * D.tick);
     if (!p.linha) { // automatico: cerca de 10 linhas na vela tipica
       const am = bars.slice(-Math.min(n, p.velas)).map((b) => b.high - b.low).sort((a, b) => a - b);
@@ -1020,7 +1020,7 @@ const dias = [];
 // pega a versao mais nova entre a pasta scripts e o GitHub; se voce mexeu num deles, salve com outro nome no Indicator editor
 await (async () => {
   const versao = (t) => +((/\/\/ versao: (\d+)/.exec(t || '') || [])[1] || 0);
-  for (const arq of ['big-trades.js', 'hvn-nos.js', 'ut-bot.js', 'ut-bot-1m.js', 'perfil-diario.js', 'mapa-book.js']) {
+  for (const arq of ['big-trades.js', 'big-trades-eua.js', 'hvn-nos.js', 'ut-bot.js', 'ut-bot-1m.js', 'perfil-diario.js', 'mapa-book.js']) {
     try {
       const destino = path.join(CUSTOM, arq), modelo = path.join(path.dirname(fileURLToPath(import.meta.url)), arq);
       const cand = [fs.existsSync(modelo) ? fs.readFileSync(modelo, 'utf8') : null];

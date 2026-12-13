@@ -7,6 +7,9 @@
 # Usa a SUA planilha (profit-rtd.xlsx, em Documentos ou subpastas): no Profit, Exportar em Tempo Real > RTD > Copiar,
 # colado no Excel. Abre essa planilha no EXCEL da Microsoft (EXCEL.EXE, nao o WPS) e acha as linhas WINFUT / WDOFUT
 # (ou DOLFUT) e as colunas Ultimo, Quantidade, Agr. Compra e Agr. Venda.
+# EUA ao vivo (BlackArrow): no BlackArrow, Exportar em Tempo Real > RTD > Copiar com ESFUT, NQFUT, MYMZ6 (ou MYMFUT) e QQQ,
+# colado em OUTRA aba da mesma planilha (celula A1). O ultimo preco vai para data\profit\cotacoes.json e o us-sync.mjs
+# faz as velas de 1 min do ES, NQ, MYM e QQQ andarem em tempo real (o Yahoo, com atraso, fica so para o historico).
 # Book (mapa de calor): no Profit, Livro de Ofertas do WINFUT > Exportar para o Excel (RTD), colado numa aba chamada
 # "livro WIN" (e outra "livro WDO"), celula A1. A ponte acha as colunas de preco e quantidade de compra e de venda
 # e grava uma foto a cada 2 s em data\profit\qt_book_WIN_AAAAMMDD.csv (tempo;preco:qtd:lado|...).
@@ -40,11 +43,42 @@ function AcharArquivo() {
   foreach ($base in @([Environment]::GetFolderPath('MyDocuments'), (Join-Path $env:USERPROFILE 'Documents'), (Join-Path $env:USERPROFILE 'OneDrive'), (Join-Path $env:USERPROFILE 'Desktop'))) {
     if (-not $base -or -not (Test-Path -LiteralPath $base)) { continue }
     $f = Get-ChildItem -LiteralPath $base -Recurse -Depth 4 -File -ErrorAction SilentlyContinue |
-      Where-Object { $_.Name -like 'profit-rtd*.xls*' -or $_.Name -like 'profit rtd*.xls*' -or $_.Name -like 'profit_rtd*.xls*' } |
+      Where-Object { $_.Name -notlike '~$*' } | Where-Object { $_.Name -like 'profit-rtd*.xls*' -or $_.Name -like 'profit rtd*.xls*' -or $_.Name -like 'profit_rtd*.xls*' } |
       Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($f) { return $f.FullName }
   }
   return $null
+}
+# planilha do BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...): qualquer .xlsx com "blackarrow" no nome ou numa pasta "blackarrow"
+# (ex.: Documentos\cotacoes b3\blackarrow\Pasta1.xlsx), ou o caminho escrito em data\blackarrow-arquivo.txt
+function AcharBlackArrow() {
+  $cfg = Join-Path $raiz 'data\blackarrow-arquivo.txt'
+  if (Test-Path $cfg) { $c = (Get-Content -LiteralPath $cfg -Encoding UTF8 -TotalCount 1).Trim(); if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
+  foreach ($base in @([Environment]::GetFolderPath('MyDocuments'), (Join-Path $env:USERPROFILE 'Documents'), (Join-Path $env:USERPROFILE 'OneDrive'), (Join-Path $env:USERPROFILE 'Desktop'))) {
+    if (-not $base -or -not (Test-Path -LiteralPath $base)) { continue }
+    $f = Get-ChildItem -LiteralPath $base -Recurse -Depth 4 -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -like '*.xls*' -and $_.Name -notlike '~$*' -and ($_.FullName -replace '[\s_-]', '') -like '*blackarrow*' } |
+      Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($f) { return $f.FullName }
+  }
+  return $null
+}
+function AbrirNoExcel($excel, $arq) {
+  # abre a planilha no Excel da Microsoft (se ja estiver aberta, so traz para frente)
+  Start-Process -FilePath $excel -ArgumentList ('"' + $arq + '"')
+  # espera a janela do EXCEL mostrar a planilha (pegar o arquivo antes disso poderia abrir no WPS)
+  $nomeArq = [IO.Path]::GetFileNameWithoutExtension($arq)
+  $pronto = $false
+  for ($i = 0; $i -lt 90 -and -not $pronto; $i++) {
+    Start-Sleep -Seconds 1
+    $pronto = [bool](Get-Process -Name EXCEL -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$nomeArq*" })
+    if (-not $pronto) { try { $x = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application'); foreach ($w in $x.Workbooks) { if ($w.FullName -eq $arq) { $pronto = $true } } } catch { } }
+  }
+  $wb = $null
+  for ($i = 0; $i -lt 20 -and $pronto -and -not $wb; $i++) {
+    try { $wb = [Runtime.InteropServices.Marshal]::BindToMoniker($arq); $null = $wb.Name } catch { $wb = $null; Start-Sleep -Seconds 1 }
+  }
+  return $wb
 }
 function AcharExcel() {
   foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe')) {
@@ -56,6 +90,7 @@ function AcharExcel() {
   return $null
 }
 function FontesDaPasta($wb) {
+  $todas = @() # todas as abas: Profit (WIN, WDO...) e BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...) podem estar em abas diferentes
   foreach ($sh in $wb.Worksheets) {
     $uso = $sh.UsedRange
     $nl = [Math]::Min($uso.Rows.Count + $uso.Row, 60); $nc = [Math]::Min($uso.Columns.Count + $uso.Column, 40)
@@ -69,7 +104,8 @@ function FontesDaPasta($wb) {
         elseif ($h -eq 'negocios') { $col.neg = $c }
         elseif ($h -eq 'variacao') { $col.var = $c }
       }
-      if (-not ($col.ult -and $col.qtt)) { continue }
+      if (-not $col.ult) { continue }
+      $soPreco = -not $col.qtt # sem a coluna Quantidade: so o ultimo preco de cada linha
       if (-not $col.ativo) { $col.ativo = 1 }
       $fontes = @(); $temWdo = $false
       for ($k = $l + 1; $k -le $nl; $k++) { if (("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper().Trim() -like 'WDO*') { $temWdo = $true } }
@@ -77,18 +113,28 @@ function FontesDaPasta($wb) {
         $nome = ("" + $sh.Cells.Item($k, $col.ativo).Text).ToUpper().Trim()
         if (-not $nome) { continue }
         $extra = $false
-        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*' -and -not $temWdo) { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' } else { $null }
+        $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*' -and -not $temWdo) { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' }
+          # EUA (BlackArrow): negocios com agressao -> footprint e big trades do CSV:ES, NQ, MYM e QQQ (o micro MES/MNQ fica so no preco)
+          elseif ($nome -match '^ES(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'ES' } elseif ($nome -match '^NQ(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'NQ' }
+          elseif ($nome -match '^MYM(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'MYM' } elseif ($nome -eq 'QQQ') { 'QQQ' } else { $null }
         # as outras linhas (DI1F29, INDZ26, DOLF27, VALE3...): so o ultimo preco, para o termometro do Radar
-        if (-not $a) { if ($nome -match '^[A-Z0-9_]{4,24}$') { $a = 'X:' + $nome; $extra = $true } else { continue } }
-        if (-not ($fontes | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col; extra = $extra } }
+        if ($a -and $soPreco) { $a = $null }
+        # as linhas dos EUA do BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...) tambem: o us-sync le o preco e o grafico anda ao vivo
+        if (-not $a) { if ($nome -match '^[A-Z0-9_]{3,24}$') { $a = 'X:' + $nome; $extra = $true } else { continue } }
+        if (-not (($todas + $fontes) | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col; extra = $extra } }
       }
-      if ($fontes | Where-Object { -not $_.extra }) { return $fontes }
+      $todas += $fontes
+      break # cabecalho achado nesta aba: as linhas de baixo ja foram lidas
     }
   }
+  if ($todas.Count) { return $todas }
   return $null
 }
 
 $arq = AcharArquivo
+$arqBA = AcharBlackArrow
+if ($arqBA -and $arq -and ([IO.Path]::GetFullPath($arqBA) -eq [IO.Path]::GetFullPath($arq))) { $arqBA = $null }
+if (-not $arq -and $arqBA) { $arq = $arqBA; $arqBA = $null } # so a planilha do BlackArrow: ela e a principal
 if (-not $arq) {
   Write-Host 'Nao achei a planilha profit-rtd.xlsx em Documentos. Salve a planilha do Profit (RTD > Copiar > colar no Excel, celula A1)'
   Write-Host 'com o nome profit-rtd.xlsx em Documentos (pode ser numa subpasta) e ligue de novo.'
@@ -98,24 +144,27 @@ Write-Host "Planilha: $arq"
 $excel = AcharExcel
 if (-not $excel) { Write-Host 'Nao achei o Excel da Microsoft (EXCEL.EXE) neste computador. O RTD do Profit precisa do Excel.'; exit 1 }
 Write-Host "Excel: $excel"
-# abre a planilha no Excel da Microsoft (se ja estiver aberta, so traz para frente)
-Start-Process -FilePath $excel -ArgumentList ('"' + $arq + '"')
-# espera a janela do EXCEL mostrar a planilha (pegar o arquivo antes disso poderia abrir no WPS)
-$nomeArq = [IO.Path]::GetFileNameWithoutExtension($arq)
-$pronto = $false
-for ($i = 0; $i -lt 90 -and -not $pronto; $i++) {
-  Start-Sleep -Seconds 1
-  $pronto = [bool](Get-Process -Name EXCEL -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$nomeArq*" })
-}
-$wb = $null
-for ($i = 0; $i -lt 20 -and $pronto -and -not $wb; $i++) {
-  try { $wb = [Runtime.InteropServices.Marshal]::BindToMoniker($arq); $null = $wb.Name } catch { $wb = $null; Start-Sleep -Seconds 1 }
-}
+$wb = AbrirNoExcel $excel $arq
 if (-not $wb) { Write-Host 'O Excel nao abriu a planilha a tempo. Abra o profit-rtd.xlsx no Excel e ligue de novo.'; exit 1 }
 try { $wb.Application.RTD.ThrottleInterval = 0 } catch { }
 $fontes = $null
 for ($i = 0; $i -lt 30 -and -not $fontes; $i++) { try { $fontes = FontesDaPasta $wb } catch { }; if (-not $fontes) { Start-Sleep -Seconds 1 } }
-if (-not $fontes) { Write-Host 'Na planilha nao achei as linhas WINFUT/WDOFUT com as colunas Ultimo e Quantidade (cole o RTD do Profit na celula A1).'; exit 1 }
+if (-not $fontes) { Write-Host 'Na planilha nao achei a coluna Ultimo com as linhas dos ativos (cole o RTD do Profit ou do BlackArrow na celula A1 de uma aba).'; exit 1 }
+# segunda planilha (BlackArrow), se for outro arquivo: as linhas dela entram so com o ultimo preco
+if ($arqBA) {
+  Write-Host "Planilha do BlackArrow: $arqBA"
+  $wbBA = AbrirNoExcel $excel $arqBA
+  $fBA = $null
+  for ($i = 0; $i -lt 30 -and $wbBA -and -not $fBA; $i++) { try { $fBA = FontesDaPasta $wbBA } catch { }; if (-not $fBA) { Start-Sleep -Seconds 1 } }
+  if ($fBA) {
+    $fontes = @($fontes)
+    foreach ($x in $fBA) {
+      # o mesmo ativo nas duas planilhas: a 1a grava os negocios, a 2a fica so no preco
+      if (-not $x.extra -and ($fontes | Where-Object { $_.ativo -eq $x.ativo })) { $x.ativo = 'X:' + $x.nome; $x.extra = $true }
+      if (-not ($fontes | Where-Object { $_.ativo -eq $x.ativo })) { $fontes += $x }
+    }
+  } else { Write-Host 'Aviso: na planilha do BlackArrow nao achei a coluna Ultimo com as linhas dos ativos.' }
+}
 Write-Host ("Lendo: " + (($fontes | ForEach-Object { $_.nome }) -join ', '))
 if ($fontes | Where-Object { $_.nome -like 'DOL*' -and -not $_.extra }) { Write-Host 'Aviso: DOLFUT e o dolar cheio (contratos 5x maiores que o WDO). Para o mini dolar use WDOFUT no Profit.' }
 if ($fontes | Where-Object { -not $_.extra -and -not $_.col.agc }) { Write-Host 'Aviso: sem as colunas Agr. Compra / Agr. Venda o lado do agressor sera estimado pelo preco.' }
@@ -246,8 +295,8 @@ while ($true) {
     $est[$a] = @{ qtt = $qtt; agc = $agc; agv = $agv; neg = $neg; ult = $ult; dia = $dia }
   }
   if ($livros.Count -and ([DateTime]::UtcNow - $ultimoBook).TotalMilliseconds -ge 2000) { $ultimoBook = [DateTime]::UtcNow; GravarBook $dia }
-  # ultimo preco de todas as linhas (WIN, WDO, DI1F29, INDZ26...) a cada 1 s: o Radar e o semaforo leem pelo terminal
-  if (([DateTime]::UtcNow - $ultimaCot).TotalMilliseconds -ge 1000) {
+  # ultimo preco de todas as linhas (WIN, WDO, DI1F29, ESFUT, NQFUT, QQQ...) a cada 0,5 s: o Radar, o semaforo e os graficos dos EUA leem
+  if (([DateTime]::UtcNow - $ultimaCot).TotalMilliseconds -ge 500) {
     $ultimaCot = [DateTime]::UtcNow
     $partes = @()
     foreach ($f in $fontes) {

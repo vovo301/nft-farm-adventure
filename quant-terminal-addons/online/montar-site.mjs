@@ -71,4 +71,9 @@ fs.writeFileSync(path.join(custom, 'qt-vivo.json'), JSON.stringify({ versao: 0, 
 // tela pequena: esconde a faixa de propaganda do topo
 fs.appendFileSync(path.join(saida, 'css', 'app.css'), '\n/* versao online */\n#ribbon { display: none !important; }\n');
 fs.writeFileSync(path.join(saida, '.nojekyll'), '');
+// diretório: /inicio/ com os atalhos e /radar/ que abre sempre a versão mais nova do Radar GEX
+for (const [arq, pasta] of [['inicio.html', 'inicio'], ['radar.html', 'radar']]) {
+  fs.mkdirSync(path.join(saida, pasta), { recursive: true });
+  fs.copyFileSync(path.join(AQUI, arq), path.join(saida, pasta, 'index.html'));
+}
 console.log(`Site montado em ${saida}: ${lista.length} indicadores, velas ${JSON.stringify(atualizado)}`);

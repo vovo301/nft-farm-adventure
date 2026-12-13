@@ -17,7 +17,12 @@ const arg = (nome, padrao) => { const k = process.argv.indexOf(nome); return k >
 const PASTA = arg('--pasta', path.join(process.env.APPDATA || '', 'MetaQuotes', 'Terminal', 'Common', 'Files'));
 const FUSO_MS = -Number(arg('--fuso', '-3')) * 3600 * 1000; // soma ao horário do servidor para virar UTC
 // maxLote: um lote maior que isso de uma vez e defeito de leitura (ex.: o volume do dia inteiro numa linha so)
-const ATIVOS = { WIN: { tick: 5, maxLote: 30000 }, WDO: { tick: 0.5, maxLote: 10000 }, BIT: { tick: 20, maxLote: 1000 } };
+const ATIVOS = { WIN: { tick: 5, maxLote: 30000 }, WDO: { tick: 0.5, maxLote: 10000 }, BIT: { tick: 20, maxLote: 1000 },
+  // EUA pelo BlackArrow (profit-ponte -> qt_ES_<dia>.csv...): so footprint, bolhas e big trades; as velas (CSV) sao do us-sync
+  // piso = menor ordem guardada para o Big Trades (custom/bigtrades-vivo.json)
+  ES: { tick: 0.25, maxLote: 20000, eua: true, piso: 5 }, NQ: { tick: 0.25, maxLote: 10000, eua: true, piso: 3 },
+  MYM: { tick: 1, maxLote: 20000, eua: true, piso: 5 }, QQQ: { tick: 0.01, maxLote: 5000000, eua: true, piso: 500 } };
+const BT_VIVO = path.join(RAIZ, 'custom', 'bigtrades-vivo.json');
 const IMPORTS = path.join(RAIZ, 'data', 'imports');
 const VIVO = path.join(RAIZ, 'custom', 'qt-vivo.json');
 const BOOK = path.join(RAIZ, 'custom', 'qt-book.json');
@@ -73,14 +78,14 @@ const estado = {};
 const brt = () => new Date(Date.now() - 3 * 3600 * 1000);
 const hojeStr = () => brt().toISOString().slice(0, 10).replace(/-/g, '');
 let dia = hojeStr();
-function zerar() { for (const a of Object.keys(ATIVOS)) estado[a] = { pos: 0, resto: '', min: new Map(), v30: new Map(), mudou: true }; }
+function zerar() { for (const a of Object.keys(ATIVOS)) estado[a] = { pos: 0, resto: '', min: new Map(), v30: new Map(), mudou: true, ordens: [], total: 0 }; }
 zerar();
 
 // lê só o que foi acrescentado ao arquivo desde a última vez
 function ler(a) {
   const arq = path.join(PASTA, `qt_${a}_${dia}.csv`), E = estado[a];
   let st; try { st = fs.statSync(arq); } catch { return 0; }
-  if (st.size < E.pos) { E.pos = 0; E.resto = ''; E.min.clear(); E.v30.clear(); } // arquivo recriado
+  if (st.size < E.pos) { E.pos = 0; E.resto = ''; E.min.clear(); E.v30.clear(); E.ordens = []; E.total = 0; } // arquivo recriado
   if (st.size === E.pos) return 0;
   const fd = fs.openSync(arq, 'r');
   const buf = Buffer.alloc(Math.min(st.size - E.pos, 32 * 1024 * 1024)); // no maximo 32 MB por vez (arquivo grande no 1o ciclo)
@@ -110,6 +115,8 @@ function ler(a) {
     m.c = preco; m.v += qtd;
     let x = m.pv.get(preco); if (!x) m.pv.set(preco, (x = [0, 0, 0]));
     if (lado > 0) x[0] += qtd; else if (lado < 0) x[1] += qtd; x[2]++;
+    // ordem a mercado (cada leitura da ponte, por lado) para o Big Trades dos EUA
+    if (ATIVOS[a].eua && lado) { E.total++; if (qtd >= ATIVOS[a].piso) E.ordens.push([Math.round(ms) / 1000, preco, qtd, lado]); E.btMudou = true; }
     n++;
   }
   if (n) E.mudou = true;
@@ -120,7 +127,7 @@ function ler(a) {
 function velas30De(a) { // 30 s, com o leilao de fechamento na ultima vela
   const v = [...estado[a].v30.values()].sort((x, y) => x[0] - y[0]).map((x) => x.slice());
   const L = v[v.length - 1], A = v[v.length - 2];
-  if (L && A && ((L[0] - 3 * 3600) % 86400) / 60 >= 18 * 60 + 25 && L[0] - A[0] >= 120) { A[2] = Math.max(A[2], L[2]); A[3] = Math.min(A[3], L[3]); A[4] = L[4]; A[5] += L[5]; v.pop(); }
+  if (!ATIVOS[a].eua && L && A && ((L[0] - 3 * 3600) % 86400) / 60 >= 18 * 60 + 25 && L[0] - A[0] >= 120) { A[2] = Math.max(A[2], L[2]); A[3] = Math.min(A[3], L[3]); A[4] = L[4]; A[5] += L[5]; v.pop(); }
   return v;
 }
 function compacto(a) {
@@ -128,7 +135,7 @@ function compacto(a) {
   // leilao de fechamento (18:25 em diante, minutos depois do ultimo negocio normal) entra na ultima vela, como no Profit
   {
     const L = mins[mins.length - 1], A = mins[mins.length - 2], hora = L ? ((L.t - 3 * 3600) % 86400) / 60 : 0;
-    if (L && A && hora >= 18 * 60 + 25 && L.t - A.t >= 120) {
+    if (!ATIVOS[a].eua && L && A && hora >= 18 * 60 + 25 && L.t - A.t >= 120) { // leilao so na B3
       const B = { ...A, h: Math.max(A.h, L.h), l: Math.min(A.l, L.l), c: L.c, v: A.v + L.v, pv: new Map([...A.pv].map(([k, x]) => [k, x.slice()])) };
       for (const [pr, x] of L.pv) { let y = B.pv.get(pr); if (!y) B.pv.set(pr, (y = [0, 0, 0])); y[0] += x[0]; y[1] += x[1]; y[2] += x[2]; }
       mins.splice(mins.length - 2, 2, B);
@@ -157,12 +164,13 @@ function gravarSeguro(arq, conteudo) {
 // (o win-sync grava o historico da B3 tambem em <ATIVO>.b3.csv; quando ele muda, recarrega)
 const historico = {}, histMtime = {};
 function carregarHistorico(a) {
+  if (ATIVOS[a].eua) { historico[a] = []; return; } // EUA: as velas sao do us-sync
   const b3 = path.join(IMPORTS, `${a}.b3.csv`), arq = fs.existsSync(b3) ? b3 : path.join(IMPORTS, `${a}.csv`);
   let linhas = [];
   try { linhas = fs.readFileSync(arq, 'utf8').trim().split('\n').slice(1); histMtime[a] = fs.statSync(arq).mtimeMs; } catch { /* sem historico */ }
   historico[a] = linhas;
 }
-function historicoMudou(a) { try { return fs.statSync(path.join(IMPORTS, `${a}.b3.csv`)).mtimeMs !== histMtime[a]; } catch { return false; } }
+function historicoMudou(a) { if (ATIVOS[a].eua) return false; try { return fs.statSync(path.join(IMPORTS, `${a}.b3.csv`)).mtimeMs !== histMtime[a]; } catch { return false; } }
 // footprint de hoje da B3 (o win-sync grava custom/fp/<ATIVO>-<dia>.json): cobre os minutos antes da ponte ligar
 const fpMtime = {}, fpHoje = {};
 function lerFpHoje(a) {
@@ -176,7 +184,7 @@ function lerFpHoje(a) {
 // aviso para o win-sync: ha dados ao vivo, nao sobrescrever o grafico de hoje
 const BATIMENTO = path.join(RAIZ, 'data', 'vivo-ativo.json');
 function gravarVelas(a, lista) {
-  if (!lista.length) return;
+  if (!lista.length || ATIVOS[a].eua) return; // EUA: o CSV e do us-sync (Yahoo + tempo real); aqui so footprint e big trades
   const ini = lista[0].m.t, fim = lista[lista.length - 1].m.t, vivos = new Set(lista.map((x) => x.m.t));
   // B3: tudo antes da ponte ligar e os minutos em que ela ficou desligada (buracos), quando a B3 ja tiver
   const linhas = [];
@@ -189,6 +197,36 @@ function gravarVelas(a, lista) {
   return gravarSeguro(path.join(IMPORTS, `${a}.csv`), ['time,open,high,low,close,volume', ...antes, ...hoje].join('\n') + '\n');
 }
 
+// Big Trades dos EUA: custom/bigtrades-vivo.json no formato do bigtrades.json do win-sync (o indicador junta os dois)
+// dias: { 'AAAA-MM-DD': { total, lista: [[t, preco, qtd, lado]], delta: [[t, compra - venda]], pavios: [...] } }, ultimos 6 dias
+let btDias = {};
+try { const j = JSON.parse(fs.readFileSync(BT_VIVO, 'utf8')); for (const [a, x] of Object.entries(j.ativos || {})) btDias[a] = x.dias || {}; } catch { /* primeiro uso */ }
+function gravarBigTrades() {
+  const eua = Object.keys(ATIVOS).filter((a) => ATIVOS[a].eua && estado[a].btMudou);
+  if (!eua.length || Date.now() - (gravarBigTrades.em || 0) < 3000) return;
+  gravarBigTrades.em = Date.now();
+  const d = `${dia.slice(0, 4)}-${dia.slice(4, 6)}-${dia.slice(6)}`;
+  for (const a of eua) {
+    const E = estado[a], tk = ATIVOS[a].tick, delta = [], pavios = [];
+    for (const m of [...E.min.values()].sort((x, y) => x.t - y.t)) {
+      let c = 0, v = 0, uB = 0, uS = 0, uP = 0, uM = -1, dS = 0, dB = 0, dP = 0, dM = -1;
+      const topo = Math.max(m.o, m.c), fundo = Math.min(m.o, m.c);
+      for (const [q, x] of m.pv) {
+        c += x[0]; v += x[1];
+        if (q > topo) { uB += x[0]; uS += x[1]; if (x[0] > uM) { uM = x[0]; uP = q; } }
+        if (q < fundo) { dS += x[1]; dB += x[0]; if (x[1] > dM) { dM = x[1]; dP = q; } }
+      }
+      delta.push([m.t, c - v]);
+      if (uB || dS) pavios.push([m.t, uB, uS, Math.round(uP / tk) * tk, dS, dB, Math.round(dP / tk) * tk]);
+    }
+    (btDias[a] ||= {})[d] = { total: E.total, lista: E.ordens, delta, pavios };
+    for (const k of Object.keys(btDias[a]).sort().slice(0, -6)) delete btDias[a][k];
+    E.btMudou = false;
+  }
+  const out = { gerado: new Date().toISOString(), agregacaoMs: 250, ativos: {} };
+  for (const [a, dias] of Object.entries(btDias)) if (ATIVOS[a]) out.ativos[a] = { tick: ATIVOS[a].tick, piso: ATIVOS[a].piso, gexHist: {}, dias };
+  gravarSeguro(BT_VIVO, JSON.stringify(out));
+}
 for (const a of Object.keys(ATIVOS)) carregarHistorico(a);
 console.log(`Lendo os negocios do MT5 em ${PASTA}`);
 console.log('Deixe esta janela aberta durante o pregao. No terminal: abra CSV:WIN ou CSV:WDO (o grafico atualiza sozinho).');
@@ -204,6 +242,7 @@ async function cicloCorpo() {
   }
   for (const a of Object.keys(ATIVOS)) { try { lerBook(a); } catch { /* sem book */ } }
   gravarBook();
+  try { gravarBigTrades(); } catch { /* proxima vez */ }
   try { fs.writeFileSync(BATIMENTO, JSON.stringify({ em: Date.now(), pasta: PASTA })); } catch { /* ok */ }
   if (Object.values(estado).some((E) => E.mudou)) {
     const vivo = { versao: Date.now(), fonte: 'ao-vivo', ativos: {}, velas: {}, velas30: {} };

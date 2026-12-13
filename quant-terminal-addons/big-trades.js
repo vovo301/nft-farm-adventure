@@ -1,4 +1,4 @@
-// versao: 17
+// versao: 18
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -38,19 +38,27 @@
 // PADRAO (v11): ABSORCAO NO TOPO/FUNDO - so a ordem grande que NAO moveu o preco, e so no extremo:
 // comprador agredindo no TOPO das ultimas velas e o preco nao sobe; vendedor agredindo no FUNDO e o preco nao cai.
 // Minimo manual: WIN 1.000 contratos, WDO 300 (estudo 24/11 a 01/12 no WIN: ~1 a 20 por dia).
-const ATIVOS_PADRAO = { WIN: 1000, WDO: 600, BIT: 10 };
-const deAtivo = (p, base, nome) => p[base + nome] ?? p[base + 'WIN']; // parametro do ativo (WIN, WDO ou BIT)
+const ATIVOS_PADRAO = { WIN: 1000, WDO: 600, BIT: 10, ES: 40, NQ: 20, MYM: 30, QQQ: 8000 };
+// EUA (BlackArrow, ordens = cada leitura de 0,25 s da ponte RTD): minimos iniciais; ajuste em "Manual: minimo" de cada ativo
+const PADRAO_EUA = { p: { ES: 400, NQ: 200, MYM: 300, QQQ: 80000 } };
+const deAtivo = (p, base, nome) => p[base + nome] ?? (base === 'min' ? ATIVOS_PADRAO[nome] : PADRAO_EUA[base] && PADRAO_EUA[base][nome]) ?? p[base + 'WIN']; // parametro do ativo
 let DADOS = null;
 let _fpVer = null, _ativos = null;
 async function carregar() {
   try {
     const r = await fetch(new URL('bigtrades.json', import.meta.url).href + '?t=' + Date.now(), { cache: 'no-store' });
-    if (r.ok) { DADOS = await r.json(); _cache.clear(); _ativos = null; }
+    let D = r.ok ? await r.json() : null;
+    // ES, NQ, MYM e QQQ ao vivo (BlackArrow -> profit-ponte -> mt5-sync): custom/bigtrades-vivo.json
+    try {
+      const rv = await fetch(new URL('bigtrades-vivo.json', import.meta.url).href + '?t=' + Date.now(), { cache: 'no-store' });
+      if (rv.ok) { const V = await rv.json(); D = D || { ativos: {} }; D.ativos = { ...(D.ativos || {}) }; for (const [k, x] of Object.entries(V.ativos || {})) if (!D.ativos[k]) D.ativos[k] = x; }
+    } catch (e) { /* sem os EUA */ }
+    if (D) { DADOS = D; _cache.clear(); _ativos = null; }
   } catch (e) { /* sem dados (ou rodando no servidor) */ }
 }
 const _cache = new Map();
 await carregar();
-if (typeof window !== 'undefined') setInterval(carregar, 60000);
+if (typeof window !== 'undefined') setInterval(carregar, 15000); // EUA ao vivo: a cada 15 s
 
 const pct = (lista, p) => lista.length ? lista[Math.min(lista.length - 1, Math.floor(lista.length * p))] : 0;
 const fmt = (q) => q >= 10000 ? Math.round(q / 1000) + 'k' : q >= 1000 ? (q / 1000).toFixed(1).replace('.0', '') + 'k' : String(q);
@@ -235,6 +243,10 @@ export default {
     { key: 'minWIN', label: 'Manual: minimo de contratos no WIN', type: 'int', default: ATIVOS_PADRAO.WIN, min: 1 },
     { key: 'minWDO', label: 'Manual: minimo de contratos no WDO', type: 'int', default: ATIVOS_PADRAO.WDO, min: 1 },
     { key: 'minBIT', label: 'Manual: minimo de contratos no BIT (bitcoin)', type: 'int', default: ATIVOS_PADRAO.BIT, min: 1 },
+    { key: 'minES', label: 'Manual: minimo de contratos no ES (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.ES, min: 1 },
+    { key: 'minNQ', label: 'Manual: minimo de contratos no NQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.NQ, min: 1 },
+    { key: 'minMYM', label: 'Manual: minimo de contratos no MYM (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MYM, min: 1 },
+    { key: 'minQQQ', label: 'Manual: minimo de acoes no QQQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.QQQ, min: 1 },
     { key: 'leitura', label: 'Leitura', type: 'select', default: 'Bolhas das ordens grandes', options: ['Automatico: preso no pavio/topo (nao passou do ultimo topo)', 'Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
     { key: 'prPctWIN', label: 'Preso automatico WIN: maiores X% das ordens', type: 'float', default: 99.99, min: 95, max: 99.9999, step: 0.001 },
     { key: 'prPctWDO', label: 'Preso automatico WDO: maiores X% das ordens', type: 'float', default: 99.5, min: 90, max: 99.9999, step: 0.01 },

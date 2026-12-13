@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radar GEX</title>
+<style>body{background:#070b14;color:#f8fafc;font:15px 'Segoe UI',system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0}a{color:#38bdf8}</style></head>
+<body><p id="msg">Abrindo a versão mais nova do Radar GEX…</p>
+<script>
+// Abre sempre o commit mais novo do ramo do Radar (os níveis do dia e os mods publicados vêm junto).
+// O que vier depois do "?" (ex.: ?semaforo=1, ?semmods=1) é repassado ao Radar.
+(function () {
+  var RAMO = 'claude/wonderful-curie-2umq45', REPO = 'vovo301/nft-farm-adventure';
+  var pagina = /manual/.test(location.hash) ? 'manual.html' : 'index.html', extra = location.search || '';
+  var ir = function (ref) { location.replace('https://raw.githack.com/' + REPO + '/' + ref + '/dashboard-radar/' + pagina + extra); };
+  fetch('https://api.github.com/repos/' + REPO + '/commits/' + RAMO + '?t=' + Date.now(), { cache: 'no-store', headers: { Accept: 'application/vnd.github.sha' } })
+    .then(function (r) { return r.ok ? r.text() : ''; })
+    .then(function (sha) { sha = (sha || '').trim(); ir(/^[0-9a-f]{40}$/.test(sha) ? sha : RAMO); })
+    .catch(function () { ir(RAMO); });
+  setTimeout(function () { document.getElementById('msg').innerHTML = 'Demorando? <a href="https://raw.githack.com/' + REPO + '/' + RAMO + '/dashboard-radar/' + pagina + extra + '">Clique aqui</a>.'; }, 6000);
+})();
+</script></body></html>

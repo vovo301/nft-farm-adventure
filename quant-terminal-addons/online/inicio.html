@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Painel — Radar GEX e Quant Terminal</title>
+<style>
+  :root{--bg:#070b14;--panel:#111827;--border:#334155;--text:#f8fafc;--muted:#94a3b8;--accent:#38bdf8}
+  body{background:var(--bg);color:var(--text);font:15px 'Segoe UI',system-ui,sans-serif;margin:0;padding:28px 18px}
+  main{max-width:960px;margin:0 auto} h1{font-size:22px;margin:0 0 4px} p.sub{color:var(--muted);margin:0 0 22px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  a.card{display:block;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px;color:var(--text);text-decoration:none;transition:border-color .15s,transform .15s}
+  a.card:hover{border-color:var(--accent);transform:translateY(-2px)} a.card b{font-size:17px;display:block;margin-bottom:6px} a.card span{color:var(--muted);font-size:13px;line-height:1.45}
+  h2{font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:28px 0 10px}
+</style></head>
+<body><main>
+  <h1>📡 Radar GEX + 📈 Quant Terminal</h1>
+  <p class="sub">Tudo pelo navegador, de qualquer lugar. Salve esta página nos favoritos.</p>
+  <div class="grid">
+    <a class="card" href="../radar/"><b>📡 Radar GEX</b><span>Níveis de GEX de WIN, WDO, BIT, ES, NQ, MYM, QQQ e ações. Sempre a versão mais nova (níveis do dia e mudanças da IA).</span></a>
+    <a class="card" href="../"><b>📈 Quant Terminal online</b><span>Gráfico e leitura do WIN e do WDO com os indicadores. Dados da B3 com ~15 min de atraso, atualizado no pregão a cada 15 min.</span></a>
+    <a class="card" href="../radar/?semaforo=1"><b>🚦 Semáforo</b><span>Versão compacta do Radar (termômetro de direção).</span></a>
+    <a class="card" href="../radar/#manual"><b>📘 Manual do Radar</b><span>Como ler os níveis, o termômetro e o mapa.</span></a>
+  </div>
+  <h2>Manutenção</h2>
+  <div class="grid">
+    <a class="card" href="../radar/?semmods=1"><b>🛟 Radar sem mods</b><span>Abre o Radar sem as mudanças da IA (se alguma quebrar a tela).</span></a>
+    <a class="card" href="https://github.com/vovo301/nft-farm-adventure/actions/workflows/radar-gex-diario.yml" target="_blank" rel="noopener"><b>🔄 Atualizar níveis do Radar</b><span>No GitHub: "Run workflow" recalcula os níveis agora (roda sozinho todo dia).</span></a>
+    <a class="card" href="https://github.com/vovo301/nft-farm-adventure/actions/workflows/terminal-online.yml" target="_blank" rel="noopener"><b>🔄 Atualizar terminal online</b><span>No GitHub: "Run workflow" publica o terminal agora (roda sozinho no pregão).</span></a>
+    <a class="card" href="https://github.com/vovo301/nft-farm-adventure" target="_blank" rel="noopener"><b>🐙 Repositório</b><span>Código do Radar (ramo claude/wonderful-curie-2umq45) e do terminal (claude/confident-planck-9arqa1).</span></a>
+  </div>
+</main></body></html>
