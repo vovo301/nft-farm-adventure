@@ -289,10 +289,46 @@
     #miniManual { display: none; }
     body.mini #miniManual { display: block; text-align: right; font-size: .6rem; color: #94a3b8; text-decoration: none; margin: 2px 4px 0; }
     body.mini #miniChave.falta { display: flex; gap: 4px; }
+    .gz { max-width: 230px; margin: 2px auto 0; }
+    .gz .gsvg { width: 100%; display: block; }
+    .gz .ghum { text-align: center; font-size: .78rem; line-height: 1.2; margin-top: 0; }
+    .gz .gpul { display: block; font-size: .64rem; color: #94a3b8; }
+    #painelFluxo { margin-top: 8px; border: 1px solid rgba(148,163,184,.25); border-radius: 10px; padding: 6px 8px; }
+    #painelFluxo .abas { display: flex; gap: 3px; flex-wrap: wrap; margin-bottom: 5px; }
+    #painelFluxo button { font-size: .7rem; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(148,163,184,.3); background: transparent; color: inherit; cursor: pointer; }
+    #painelFluxo button.on { background: rgba(56,189,248,.18); border-color: #38bdf8; color: #38bdf8; font-weight: 700; }
+    #painelFluxo .tog { display: flex; align-items: center; gap: 4px; font-size: .72rem; font-weight: 700; margin: 4px 0 2px; }
+    #painelFluxo .tog span { flex: 1; }
+    #painelFluxo canvas.lin { width: 100%; height: 110px; display: block; }
+    #painelFluxo canvas.lin.alto { height: 150px; }
+    #painelFluxo .leg { display: flex; gap: 10px; font-size: .66rem; }
+    #painelFluxo .legc { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+    #painelFluxo .legc span { font-size: .62rem; border: 1px solid; border-radius: 5px; padding: 0 4px; white-space: nowrap; }
+    #painelFluxo .legc i { display: inline-block; width: 6px; height: 6px; border-radius: 3px; margin-right: 3px; vertical-align: 1px; }
+    #painelFluxo .rod { font-size: .6rem; opacity: .6; margin-top: 3px; }
+    #painelFluxo .txt { font-size: .7rem; opacity: .85; margin-top: 4px; }
+    #painelFluxo .fat { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+    #painelFluxo .fat span { font-size: .62rem; padding: 0 4px; border-radius: 5px; background: rgba(148,163,184,.12); }
+    #painelFluxo .eu { display: grid; grid-template-columns: 32px 1fr 46px 44px 50px; gap: 4px; align-items: center; font-size: .74rem; padding: 3px 0; border-bottom: 1px solid rgba(148,163,184,.12); }
+    #painelFluxo .eu .pr { text-align: right; font-weight: 700; }
+    #painelFluxo .eu .vr { text-align: right; }
+    #painelFluxo .eu .spark { width: 44px; height: 18px; }
+    #painelFluxo .eu .reg { font-size: .6rem; border: 1px solid; border-radius: 4px; padding: 0 3px; text-align: center; font-weight: 800; }
+    #painelFluxo .eu .ds { grid-column: 1 / -1; overflow: hidden; white-space: nowrap; font-size: .62rem; color: #94a3b8; text-align: right; margin-top: -3px; }
+    body.mini .termos { grid-template-columns: 1fr 1fr !important; gap: 4px !important; }
+    body.mini .termo { padding: 4px 4px !important; }
+    body.mini .termo .cab { font-size: .76rem !important; flex-wrap: wrap; justify-content: center; }
+    body.mini .termo .sinal { margin: 0 auto; font-size: .64rem !important; }
+    body.mini .termo .gz .ghum { font-size: .66rem; }
+    body.mini #painelFluxo { padding: 4px 5px; margin-top: 5px; background: var(--qt-bg, #1e222d); }
+    #painelFluxo .fluxo .fl { display: grid; grid-template-columns: 90px 80px 70px 1fr; gap: 4px; align-items: baseline; font-size: .78rem; }
+    #painelFluxo .fluxo .rod { text-align: left; }
+    body.mini #painelFluxo .fluxo .fl { grid-template-columns: 62px 56px 50px 1fr; }
   </style>
   <div class="card" id="termoCard">
     <div class="row between"><span class="title">Direção do fluxo <a href="manual.html" target="_blank" rel="noopener" style="font-size:.75rem;color:var(--accent);margin-left:8px;text-decoration:none">📖 Manual de leitura</a></span><span class="pill" id="termoHora">--</span></div>
     <div class="termos" style="margin-top:8px"><div class="termo" id="termo">carregando…</div><div class="termo" id="termoWdo">carregando…</div></div>
+    <div id="painelFluxo"></div>
     <div class="cena" id="cena"></div>
     <a id="miniManual" href="manual.html" target="_blank" rel="noopener">? manual de leitura</a>
     <div id="miniChave"><input id="miniFinn" placeholder="cole a chave da Finnhub" style="flex:1;font-size:.72rem"><button id="miniFinnOk" type="button">ok</button></div>
@@ -1431,23 +1467,165 @@ function fluxoMini(ativo) {
 function renderTermo(ativo = 'WIN') {
   const T = termometro(ativo), el = $(ativo === 'WDO' ? 'termoWdo' : 'termo'); if (!el) return;
   S.termo = S.termo || {}; S.termo[ativo] = { nota: T.nota, sinal: T.sinal, em: Date.now() };
+  S.ultTermo = S.ultTermo || {}; S.ultTermo[ativo] = T;
+  const PV = S.precoVivo; guardarPreco(ativo, PV && Date.now() - PV.recebido < 30e3 && PV[ativo] > 0 ? PV[ativo] : S.quotes[ativo] && S.quotes[ativo].price);
   $('termoHora').textContent = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-  const pos = isFinite(T.nota) ? 50 + T.nota / 2 : 50;
   const cor = T.cor === 'up' ? '#10b981' : T.cor === 'down' ? '#ef4444' : '#f59e0b';
-  const band = ativo === 'WDO' ? BANDEIRA_EUA : BANDEIRA_BR, nome = ativo === 'WDO' ? 'WDO · dólar' : 'WIN · índice';
-  el.innerHTML = `<div class="cab"><span class="band">${band}</span><span>${nome}</span>
-      <span class="sinal" style="background:${cor}22;color:${cor};border:1px solid ${cor}">${esc(T.sinal)} ${isFinite(T.nota) && T.sinal !== 'SEM DADOS' ? (T.nota > 0 ? '+' : '') + T.nota : ''}</span></div>
-    <div class="barra"><i style="left:calc(${pos}% - 2px)"></i></div>
-    ${MINI ? fluxoMini(ativo) : `<div class="txt">${esc(T.texto)}</div>`}
-    <div class="base" title="A nota so soma os fatores que tem dado agora. Radar e terminal podem dar notas diferentes quando um deles tem um fator que o outro nao tem (o terminal tem o fluxo de estrangeiros e bancos da B3 do dia).">${(() => {
+  const band = ativo === 'WDO' ? BANDEIRA_EUA : BANDEIRA_BR, nome = MINI ? ativo : ativo === 'WDO' ? 'WDO · dólar' : 'WIN · índice';
+  if (!el.querySelector('.gz')) el.innerHTML = `<div class="cab"></div><div class="gz" id="gz${ativo}"></div><div class="resto"></div>`;
+  el.querySelector('.cab').innerHTML = `<span class="band">${band}</span><span>${nome}</span><span class="sinal" title="${esc(T.texto)}" style="background:${cor}22;color:${cor};border:1px solid ${cor}">${esc(T.sinal)}</span>`;
+  atualizarGauge(ativo, T);
+  el.querySelector('.resto').innerHTML = MINI ? '' : `<div class="txt">${esc(T.texto)}</div>
+    <div class="base" title="A nota so soma os fatores que tem dado agora.">${(() => {
       const ok = T.itens.filter((i) => isFinite(i.s)), sem = T.itens.filter((i) => !isFinite(i.s)).map((i) => i.f.nome.replace(/ \(.*\)$/, ''));
-      return `nota com ${ok.length} de ${T.itens.length} fatores${sem.length ? (MINI ? ' (os apagados abaixo ficaram de fora)' : ' · fora: ' + esc(sem.join(', '))) : ' · completa'}`;
+      return `nota com ${ok.length} de ${T.itens.length} fatores${sem.length ? ' · fora: ' + esc(sem.join(', ')) : ' · completa'}`;
     })()}</div>
     <div class="fat">${T.itens.map((i) => {
       const c = !isFinite(i.s) ? '#94a3b8' : i.s > 0.15 ? '#10b981' : i.s < -0.15 ? '#ef4444' : '#94a3b8', seta = !isFinite(i.s) ? '·' : i.s > 0.15 ? '▲' : i.s < -0.15 ? '▼' : '▬';
       return `<span title="${esc(i.det)}" style="color:${c}">${seta} ${esc(i.f.nome.replace(/ \(.*\)$/, ''))}</span>`;
     }).join('')}</div>`;
 }
+// ---------- Termometro de humor (ponteiro com mola), fluxo em linha, corretoras e EUA ----------
+// Ponteiro: nota dos fatores + PULSO ao vivo (quanto o preco andou nos ultimos 3 min). A mola passa do ponto e volta,
+// e treme quando o preco acelera: o humor do mercado aparece no movimento. O SINAL (so compra / so venda) continua so da nota.
+S.hist = { WIN: [], WDO: [] };
+S.gz = {}; // estado da mola por ativo: { x, v, alvo, tremor }
+const ESCALA_PULSO = { WIN: 120, WDO: 5 };
+function guardarPreco(ativo, p) {
+  if (!(p > 0)) return; const H = S.hist[ativo], t = Date.now(), u = H[H.length - 1];
+  if (u && u[1] === p && t - u[0] < 5000) return;
+  H.push([t, p]); while (H.length && t - H[0][0] > 6 * 60e3) H.shift();
+}
+function precoEm(ativo, msAtras) { const H = S.hist[ativo], alvo = Date.now() - msAtras; let r = null; for (const x of H) { if (x[0] <= alvo) r = x; else break; } return r ? r[1] : (H.length && Date.now() - H[0][0] > msAtras * 0.5 ? H[0][1] : null); }
+function pulso(ativo) {
+  const H = S.hist[ativo]; if (!H.length) return { p: 0, vel: 0, ok: false };
+  const agora = H[H.length - 1][1], p3 = precoEm(ativo, 180e3), p15 = precoEm(ativo, 15e3), e = ESCALA_PULSO[ativo];
+  const p = p3 ? Math.round(Math.tanh((agora - p3) / e) * 20) : 0;
+  const vel = p15 ? Math.min(1, Math.abs(agora - p15) / (e / 5)) : 0;
+  return { p, vel, ok: !!p3, d3: p3 ? agora - p3 : 0 };
+}
+function humorTexto(x, ativo) {
+  const d = ativo === 'WDO' ? ' (dólar)' : '';
+  return x >= 55 ? 'Euforia compradora' + d : x >= 20 ? 'Compradores no controle' + d : x > -20 ? 'Indeciso' : x > -55 ? 'Vendedores no controle' + d : 'Pânico vendedor' + d;
+}
+function corHumor(x) { return x >= 20 ? '#10b981' : x <= -20 ? '#ef4444' : '#f59e0b'; }
+function montarGauge(el, ativo) {
+  const ticks = [-100, -50, -20, 0, 20, 50, 100].map((n) => { const a = (n * 0.9 - 90) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return `<line x1="${100 + 70 * c}" y1="${100 + 70 * s}" x2="${100 + 62 * c}" y2="${100 + 62 * s}" stroke="#94a3b8" stroke-width="${n % 50 === 0 ? 2 : 1}" opacity=".7"/>`; }).join('');
+  el.innerHTML = `<svg class="gsvg" viewBox="0 0 200 128" preserveAspectRatio="xMidYMid meet">
+    <defs><linearGradient id="gg${ativo}" x1="0" x2="1"><stop offset="0" stop-color="#ef4444"/><stop offset=".4" stop-color="#f59e0b"/><stop offset=".6" stop-color="#f59e0b"/><stop offset="1" stop-color="#10b981"/></linearGradient></defs>
+    <path d="M22 100 A78 78 0 0 1 178 100" stroke="url(#gg${ativo})" stroke-width="13" fill="none" stroke-linecap="round" opacity=".92"/>
+    ${ticks}
+    <path class="gnota" d="" stroke="#fff" stroke-width="3" fill="none" opacity=".0"/>
+    <g class="agulha"><line x1="100" y1="100" x2="100" y2="34" stroke="var(--qt-texto,#e5e7eb)" stroke-width="3.2" stroke-linecap="round"/><circle cx="100" cy="100" r="7" fill="var(--qt-texto,#e5e7eb)"/><circle cx="100" cy="100" r="3" fill="#0f172a"/></g>
+    <text class="gnum" x="100" y="126" text-anchor="middle" font-size="19" font-weight="800" fill="var(--qt-texto,#e5e7eb)">0</text>
+  </svg><div class="ghum">—</div>`;
+  el.dataset.ok = '1';
+}
+function animarGauges(t) {
+  const dt = Math.min(0.05, (t - (S.gzT || t)) / 1000); S.gzT = t;
+  for (const [ativo, G] of Object.entries(S.gz)) {
+    const el = document.getElementById('gz' + ativo); if (!el) continue;
+    // mola sub-amortecida (passa do ponto e volta) + tremor quando o preco acelera
+    const tremor = G.tremor * (2.2 * Math.sin(t / 1000 * 9.1) + 1.4 * Math.sin(t / 1000 * 14.7 + 1));
+    const a = 95 * (G.alvo + tremor - G.x) - 8.5 * G.v; G.v += a * dt; G.x += G.v * dt;
+    const x = Math.max(-104, Math.min(104, G.x));
+    const ag = el.querySelector('.agulha'); if (ag) ag.setAttribute('transform', `rotate(${(x * 0.9).toFixed(2)} 100 100)`);
+    const n = el.querySelector('.gnum'); if (n) { n.textContent = G.semNota ? '—' : (Math.round(x) > 0 ? '+' : '') + Math.round(x); n.setAttribute('fill', corHumor(x)); }
+  }
+  requestAnimationFrame(animarGauges);
+}
+requestAnimationFrame(animarGauges);
+function atualizarGauge(ativo, T) {
+  const el = document.getElementById('gz' + ativo); if (!el) return;
+  if (!el.dataset.ok) montarGauge(el, ativo);
+  const P = pulso(ativo), G = S.gz[ativo] || (S.gz[ativo] = { x: 0, v: 0, alvo: 0, tremor: 0 });
+  const base = isFinite(T.nota) ? T.nota : 0;
+  const novo = Math.max(-100, Math.min(100, base + P.p));
+  if (novo !== G.alvo) G.v += Math.sign(novo - G.alvo) * Math.min(160, 30 + Math.abs(novo - G.alvo) * 4); // tranco na mudanca: expressivo
+  G.alvo = novo; G.tremor = P.vel; G.semNota = !isFinite(T.nota) && !P.ok;
+  const h = el.querySelector('.ghum');
+  if (h) h.innerHTML = `<b style="color:${corHumor(novo)}">${esc(humorTexto(novo, ativo))}</b><span class="gpul" title="Nota dos fatores ${isFinite(T.nota) ? T.nota : '—'} + pulso do preço nos últimos 3 min (${P.ok ? (P.d3 >= 0 ? '+' : '') + fmtN(P.d3, ativo === 'WDO' ? 1 : 0) + ' pts' : 'sem histórico ainda'})">nota ${isFinite(T.nota) ? (T.nota > 0 ? '+' : '') + T.nota : '—'} · pulso ${P.ok ? (P.p > 0 ? '+' : '') + P.p : '…'}</span>`;
+}
+// grafico de linhas em canvas (fluxo e corretoras): series [{ nome, cor, pts: [[t, v]] }]
+function desenharLinhas(cv, series, fmt) {
+  if (!cv) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 280, H = cv.clientHeight || 90;
+  cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, W, H);
+  const todos = series.flatMap((s) => s.pts); if (todos.length < 2) { c.fillStyle = '#94a3b8'; c.font = '11px sans-serif'; c.fillText('sem dados do dia ainda', 8, H / 2); return; }
+  const t0 = Math.min(...todos.map((p) => p[0])), t1 = Math.max(...todos.map((p) => p[0]));
+  let lo = Math.min(0, ...todos.map((p) => p[1])), hi = Math.max(0, ...todos.map((p) => p[1])); const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+  const dir = 54, X = (t) => 4 + (W - dir - 8) * (t1 > t0 ? (t - t0) / (t1 - t0) : 1), Y = (v) => 4 + (H - 18) * (1 - (v - lo) / (hi - lo));
+  c.strokeStyle = 'rgba(148,163,184,.35)'; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(4, Y(0)); c.lineTo(W - dir - 4, Y(0)); c.stroke(); c.setLineDash([]);
+  c.fillStyle = '#94a3b8'; c.font = '9.5px sans-serif';
+  const hh = (t) => new Date((t - 3 * 3600) * 1000).toISOString().slice(11, 16);
+  c.fillText(hh(t0), 4, H - 3); c.textAlign = 'right'; c.fillText(hh(t1), W - dir - 4, H - 3); c.textAlign = 'left';
+  const rotulos = [];
+  for (const s of series) {
+    if (s.pts.length < 2) continue;
+    c.strokeStyle = s.cor; c.lineWidth = s.grossa ? 2.2 : 1.4; c.beginPath();
+    s.pts.forEach(([t, v], i) => (i ? c.lineTo(X(t), Y(v)) : c.moveTo(X(t), Y(v)))); c.stroke();
+    if (s.pontos) { c.fillStyle = s.cor; const passo = Math.max(1, Math.floor(s.pts.length / 14)); s.pts.forEach(([t, v], i) => { if (i % passo === 0) { c.beginPath(); c.arc(X(t), Y(v), 1.9, 0, 7); c.fill(); } }); }
+    const [tu, vu] = s.pts[s.pts.length - 1]; c.fillStyle = s.cor; c.beginPath(); c.arc(X(tu), Y(vu), 3.2, 0, 7); c.fill();
+    rotulos.push({ y: Y(vu), txt: fmt(vu), cor: s.cor });
+  }
+  rotulos.sort((a, b) => a.y - b.y); for (let i = 1; i < rotulos.length; i++) if (rotulos[i].y - rotulos[i - 1].y < 10) rotulos[i].y = rotulos[i - 1].y + 10;
+  c.font = 'bold 9.5px sans-serif'; for (const r of rotulos) { c.fillStyle = r.cor; c.fillText(r.txt, W - dir + 2, Math.min(H - 4, Math.max(9, r.y + 3))); }
+}
+const biCurto = (v) => { const a = Math.abs(v); return (v >= 0 ? '+' : '−') + (a >= 1e9 ? (a / 1e9).toFixed(2) + 'bi' : (a / 1e6).toFixed(0) + 'mi'); };
+const CORES_CORR = ['#facc15', '#10b981', '#38bdf8', '#f472b6', '#a78bfa', '#fb923c', '#ef4444', '#2dd4bf', '#e5e7eb', '#84cc16'];
+S.aba = load('termoAba', 'WIN'); S.modoFluxo = load('termoModo', 'pos'); S.corrAtivo = load('termoCorr', 'indice');
+S.eua = null;
+window.addEventListener('message', (ev) => { const d = ev.data; if (!d || d.tipo !== 'qt-eua' || !d.dados) return; S.eua = { ...d.dados }; S.euaEm = Date.now(); if (S.aba === 'EUA' && Date.now() - (S.euaRender || 0) > 2500) { S.euaRender = Date.now(); renderPainel(); } });
+function linhaEua(tk) {
+  const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = S.quotes[tk];
+  const preco = E ? E.preco : q && q.price, ant = E ? E.anterior : q && q.prev, dec = tk === 'MYM' ? 0 : 2;
+  const v = preco > 0 && ant > 0 ? (preco / ant - 1) * 100 : NaN, cor = !isFinite(v) ? '#94a3b8' : v >= 0 ? '#10b981' : '#ef4444';
+  const L = (S.levels || []).find((l) => l.tk === tk), flip = L && L.flip, acima = preco > 0 && flip > 0 ? preco >= flip : null;
+  const dist = acima === null ? '' : `${preco >= flip ? '+' : '−'}${fmtN(Math.abs(preco - flip), dec)} do flip`;
+  const cl = E && E.closes || [], mn = Math.min(...cl), mx = Math.max(...cl);
+  const spark = cl.length > 2 ? `<svg viewBox="0 0 60 18" preserveAspectRatio="none" class="spark"><polyline fill="none" stroke="${cor}" stroke-width="1.4" points="${cl.map((c, i) => `${(i / (cl.length - 1) * 60).toFixed(1)},${(17 - (mx > mn ? (c - mn) / (mx - mn) : 0.5) * 16).toFixed(1)}`).join(' ')}"/></svg>` : '<span class="spark"></span>';
+  const reg = acima === null ? '<span class="reg" style="opacity:.5">sem GEX</span>' : acima ? '<span class="reg" style="color:#10b981;border-color:#10b98166" title="Acima do Flip: long gamma, mercado tende a segurar (vai e volta)">LONG γ</span>' : '<span class="reg" style="color:#ef4444;border-color:#ef444466" title="Abaixo do Flip: short gamma, movimentos aceleram">SHORT γ</span>';
+  return `<div class="eu"><b>${tk}</b><span class="pr">${preco > 0 ? fmtN(preco, dec) : '—'}</span><span style="color:${cor}" class="vr">${isFinite(v) ? (v >= 0 ? '+' : '') + v.toFixed(2) + '%' : ''}</span>${spark}${reg}<span class="ds">${dist}${E && E.tempoReal ? ' · <b style="color:#10b981">●</b>' : ''}</span></div>`;
+}
+function renderPainel() {
+  const el = $('painelFluxo'); if (!el) return;
+  const abas = [['WIN', '🇧🇷 Fluxo WIN'], ['WDO', '💵 Fluxo WDO'], ['CORR', '🏦 Corretoras'], ['EUA', '🇺🇸 EUA']];
+  let html = `<div class="abas">${abas.map(([k, r]) => `<button type="button" data-aba="${k}" class="${S.aba === k ? 'on' : ''}">${r}</button>`).join('')}</div>`;
+  const F = S.fluxo;
+  if (S.aba === 'WIN' || S.aba === 'WDO') {
+    const n = S.aba === 'WDO' ? 'dolar' : 'indice', cv = F && F[n] && F[n].curva || [], agr = S.modoFluxo === 'agr';
+    const T = S.ultTermo && S.ultTermo[S.aba];
+    html += fluxoMini(S.aba) +
+      `<div class="tog"><span>Evolução ${agr ? 'das agressões' : 'do fluxo'}</span><button type="button" data-modo="pos" class="${agr ? '' : 'on'}">Posição</button><button type="button" data-modo="agr" class="${agr ? 'on' : ''}">Agressão</button></div>` +
+      `<canvas class="lin" id="cvFluxo"></canvas><div class="leg"><span style="color:#facc15">● Estrangeiros</span><span style="color:#10b981">● Bancos</span></div>` +
+      (T && MINI ? `<div class="txt">${esc(T.texto)}</div><div class="fat">${T.itens.map((i) => { const c = !isFinite(i.s) ? '#94a3b8' : i.s > 0.15 ? '#10b981' : i.s < -0.15 ? '#ef4444' : '#94a3b8', seta = !isFinite(i.s) ? '·' : i.s > 0.15 ? '▲' : i.s < -0.15 ? '▼' : '▬'; return `<span title="${esc(i.det)}" style="color:${c}">${seta} ${esc(i.f.nome.replace(/ \(.*\)$/, ''))}</span>`; }).join('')}</div>` : '');
+    el.innerHTML = html;
+    desenharLinhas($('cvFluxo'), [
+      { nome: 'Estrangeiros', cor: '#facc15', pts: cv.map((r) => [r[0], r[agr ? 3 : 1]]), pontos: true, grossa: true },
+      { nome: 'Bancos', cor: '#10b981', pts: cv.map((r) => [r[0], r[agr ? 4 : 2]]), pontos: true, grossa: true },
+    ], biCurto);
+  } else if (S.aba === 'CORR') {
+    const n = S.corrAtivo, C = F && F[n] && F[n].corretoras;
+    html += `<div class="tog"><span>Movimentação das corretoras</span><button type="button" data-corr="indice" class="${n === 'indice' ? 'on' : ''}">WIN</button><button type="button" data-corr="dolar" class="${n === 'dolar' ? 'on' : ''}">WDO</button></div>`;
+    if (!C) { el.innerHTML = html + `<div class="txt">Sem o saldo por corretora ainda. Rode Dados → Atualizar WIN e WDO (versão nova do win-sync).</div>`; return; }
+    const ult = C.curva[C.curva.length - 1] || [];
+    html += `<canvas class="lin alto" id="cvCorr"></canvas><div class="legc">${C.nomes.map((nm, i) => `<span style="border-color:${CORES_CORR[i]}"><i style="background:${CORES_CORR[i]}"></i>${C.grupo[i] === 'e' ? '🌎' : C.grupo[i] === 'b' ? '🏦' : ''}${esc(nm)} <b style="color:${(ult[i + 1] || 0) >= 0 ? '#10b981' : '#ef4444'}">${biCurto(ult[i + 1] || 0)}</b></span>`).join('')}</div><div class="rod">saldo acumulado no dia em R$ (${C.fonte}), 10 corretoras que mais se mexeram · B3 ~15 min</div>`;
+    el.innerHTML = html;
+    desenharLinhas($('cvCorr'), C.nomes.map((nm, i) => ({ nome: nm, cor: CORES_CORR[i], pts: C.curva.map((r) => [r[0], r[i + 1]]), grossa: C.grupo[i] === 'e' })), biCurto);
+  } else {
+    html += `<div class="eus">${EUA.map(linhaEua).join('')}</div><div class="rod">${S.eua && Date.now() - (S.euaEm || 0) < 120e3 ? 'preço do terminal (● = tempo real do BlackArrow)' : 'preço com atraso (abra pelo Quant Terminal para ao vivo)'} · regime pelo Flip do GEX</div>`;
+    el.innerHTML = html;
+  }
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest && ev.target.closest('#painelFluxo button'); if (!b) return;
+  if (b.dataset.aba) { S.aba = b.dataset.aba; save('termoAba', S.aba); }
+  if (b.dataset.modo) { S.modoFluxo = b.dataset.modo; save('termoModo', S.modoFluxo); }
+  if (b.dataset.corr) { S.corrAtivo = b.dataset.corr; save('termoCorr', S.corrAtivo); }
+  renderPainel(); render();
+});
+window.addEventListener('resize', () => renderPainel());
+
 function blocoFluxo() {
   const F = S.fluxo, bi = (v) => isFinite(v) ? `${v >= 0 ? '+' : ''}${(v / 1e9).toFixed(2)} bi` : '—', cor = (v) => (v >= 0 ? '#10b981' : '#ef4444');
   if (!F) return `<div class="bloco"><b>🏦 Estrangeiros × Bancos</b><div class="lin" style="opacity:.7"><span>sem dados (abra pelo terminal ou aguarde a versão online)</span></div></div>`;
@@ -1552,7 +1730,7 @@ async function carregarUsa() {
 }
 function render() {
   mostrarVencAuto();
-  try { renderTermo('WIN'); renderTermo('WDO'); renderCena(); } catch (e) { console.warn(e); }
+  try { renderTermo('WIN'); renderTermo('WDO'); renderPainel(); renderCena(); } catch (e) { console.warn(e); }
   // modo semaforo: avisa o terminal (para pintar o fundo do grafico)
   if (MINI && window.parent !== window && S.termo) { try { window.parent.postMessage({ tipo: 'qt-semaforo', estado: S.termo, em: Date.now(), altura: Math.ceil(document.getElementById('termoCard').getBoundingClientRect().height) + 6 }, '*'); } catch (e) { /* ok */ } }
   const dg = S.diag || {};
