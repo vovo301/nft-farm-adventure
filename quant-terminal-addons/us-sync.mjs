@@ -1,7 +1,8 @@
-// versao: 5
+// versao: 10
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
-//  --vivo: fica rodando e grava custom/qt-vivo-us.json a cada 5 s (o grafico do ES e do NQ anda sozinho)
+//  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
+//          lendo ESFUT/NQFUT/MYMZ6/QQQ do BlackArrow (data/profit/cotacoes.json); senao Yahoo a cada 5 s
 //  - Velas: Yahoo Finance (ES=F, NQ=F, MYM=F, QQQ), sem chave, ~10 min de atraso -> data/imports/<ATIVO>.csv (graficos CSV:ES, CSV:NQ, CSV:MYM, CSV:QQQ)
 //  - GEX:   opcoes do S&P 500 (SPX) e do Nasdaq 100 (NDX) pela Cboe (atraso de 15 min); se a Cboe recusar,
 //           opcoes do SPY (para o ES) e do NDX (para o NQ) pela Nasdaq. Os niveis sao convertidos para pontos
@@ -36,7 +37,53 @@ function gravarSeguro(dest, conteudo) {
   try { fs.unlinkSync(tmp); } catch { /* nada */ }
 }
 
+// linhas da planilha RTD (BlackArrow) de cada ativo: o profit-ponte grava o ultimo preco em data/profit/cotacoes.json
+const V = '(FUT|[FGHJKMNQUVXZ]\\d{1,2})';
+const NOMES = {
+  ES: [new RegExp('^ES' + V + '$'), new RegExp('^MES' + V + '$')],
+  NQ: [new RegExp('^NQ' + V + '$'), new RegExp('^MNQ' + V + '$')],
+  MYM: [new RegExp('^MYM' + V + '$'), new RegExp('^YM' + V + '$')],
+  QQQ: [/^QQQ$/],
+};
+function precoBlackArrow(A) { // ultimo preco do BlackArrow (cotacoes.json de ate 2 min), ou NaN
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(DADOS, 'profit', 'cotacoes.json'), 'utf8'));
+    if (!(Date.now() - c.em < 120000)) return NaN;
+    const nomes = Object.keys(c.ativos || {});
+    for (const re of NOMES[A] || []) { const k = nomes.find((n) => re.test(n)); if (k && c.ativos[k][0] > 0) return +c.ativos[k][0]; }
+  } catch { /* sem a ponte */ }
+  return NaN;
+}
+// mercado fechado: a ultima vela da sessao fecha no ultimo preco do BlackArrow (o Yahoo poe o ajuste). Mesma regra no
+// arquivo de velas e no ao vivo, para a vela nao mudar de tamanho conforme a fonte. v: [[t, o, h, l, c, vol], ...]
+function fecharComBlackArrow(A, v, preco = precoBlackArrow(A)) {
+  const u = v[v.length - 1];
+  if (A === 'QQQ' || !u || !(preco > 0) || Date.now() / 1000 - u[0] <= 1800 || !(Math.abs(preco / u[4] - 1) < 0.01)) return v;
+  // a maxima/minima que era o proprio ajuste (o fechamento do Yahoo no extremo da vela) tambem sai
+  const c0 = u[4];
+  if (c0 <= u[3] + 1e-9) u[3] = Math.min(u[1], preco); else if (c0 >= u[2] - 1e-9) u[2] = Math.max(u[1], preco);
+  u[4] = preco; u[3] = Math.min(u[3], preco); u[2] = Math.max(u[2], preco);
+  return v;
+}
+
 // ---------------- velas (Yahoo) ----------------
+// O Yahoo poe o preco de AJUSTE (liquidacao) na ultima vela de 1 min da sessao dos futuros (ex.: MYM 11/12 18:59:
+// fechamento 49.032 com o ultimo negocio em 49.101). Vela de fim de sessao (depois dela, 30 min sem velas) com
+// fechamento muito fora das anteriores: o fechamento volta para perto da abertura e o pavio falso sai.
+// v: [[t, o, h, l, c, vol], ...] em ordem de tempo; muda no lugar.
+function limparAjuste(v, agora = Date.now() / 1000) {
+  for (let i = 1; i < v.length; i++) {
+    const x = v[i], prox = v[i + 1];
+    if (prox ? prox[0] - x[0] < 1800 : agora - x[0] < 1800) continue; // so a ultima vela da sessao
+    const ant = v.slice(Math.max(0, i - 20), i), rs = ant.map((y) => y[2] - y[3]).sort((a, b) => a - b), cs = ant.slice(-10).map((y) => y[4]).sort((a, b) => a - b);
+    const mr = Math.max(rs[Math.floor(rs.length / 2)] || 0, 1e-9), ref = cs[Math.floor(cs.length / 2)];
+    if (!(Math.abs(x[4] - ref) > 5 * mr && Math.abs(x[4] - x[1]) > 4 * mr)) continue;
+    const c = v[i - 1][4]; // fechamento = o da vela anterior (o ajuste nao foi negocio)
+    if (x[4] < x[1]) x[3] = Math.max(x[3], Math.min(x[1], c) - mr); else x[2] = Math.min(x[2], Math.max(x[1], c) + mr);
+    x[4] = c; x[3] = Math.min(x[3], x[1], c); x[2] = Math.max(x[2], x[1], c);
+  }
+  return v;
+}
 async function velas(A) {
   const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ATIVOS[A].yahoo)}?interval=1m&range=5d`);
   const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [];
@@ -51,8 +98,8 @@ async function velas(A) {
   try { for (const l of fs.readFileSync(arq, 'utf8').trim().split('\n').slice(1)) { const p = l.split(','); const t = Date.parse(p[0]) / 1000; if (t > 0) todas.set(t, p.slice(1, 6).map(Number)); } } catch { /* primeira vez */ }
   for (const [t, v] of novas) todas.set(t, v);
   const corte = Date.now() / 1000 - 30 * 86400, f = (v) => Math.round(v * 100) / 100;
-  const linhas = [...todas].filter(([t]) => t >= corte).sort((a, b) => a[0] - b[0])
-    .map(([t, v]) => `${new Date(t * 1000).toISOString().replace('.000Z', 'Z')},${f(v[0])},${f(v[1])},${f(v[2])},${f(v[3])},${Math.round(v[4])}`);
+  const lista = fecharComBlackArrow(A, limparAjuste([...todas].filter(([t]) => t >= corte).sort((a, b) => a[0] - b[0]).map(([t, v]) => [t, ...v])));
+  const linhas = lista.map(([t, ...v]) => `${new Date(t * 1000).toISOString().replace('.000Z', 'Z')},${f(v[0])},${f(v[1])},${f(v[2])},${f(v[3])},${Math.round(v[4])}`);
   gravarSeguro(arq, 'time,open,high,low,close,volume\n' + linhas.join('\n') + '\n');
   return { preco: r.meta.regularMarketPrice, n: linhas.length, ult: ts.length ? new Date(ts[ts.length - 1] * 1000) : null };
 }
@@ -141,7 +188,7 @@ async function opcoesCboe(A) {
     if (!(T > 0) || T > 75 / 365 || !(oi > 0) || !(iv > 0) || Math.abs(K / S0 - 1) > 0.15) continue;
     opts.push({ K, T, call: m[4] === 'C', oi, mult: 100, iv });
   }
-  return { S0, opts, fonte: `Cboe ${c.cboe.slice(1)} (${opts.length} series, atraso de 15 min)` };
+  return { S0, opts, fonte: `Cboe ${c.cboe.replace(/^_/, "")} (${opts.length} series, atraso de 15 min)` };
 }
 const MES = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 async function opcoesNasdaq(A) {
@@ -299,21 +346,81 @@ if (iVivo >= 0) {
   const ultimas = async (A) => {
     const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ATIVOS[A].yahoo)}?interval=1m&range=1d`, 15000);
     const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [], out = [];
-    for (let i = Math.max(0, ts.length - 30); i < ts.length; i++) {
+    const brutas = [];
+    for (let i = ts.length - 1; i >= 0 && brutas.length < 60; i--) { // as 60 ultimas velas com preco (no fim de semana o fim vem vazio)
       const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
-      if ([o, h, l, c].every((v) => typeof v === 'number' && isFinite(v))) out.push({ time: ts[i] - (ts[i] % 60), open: o, high: h, low: l, close: c, volume: q.volume[i] || 0 });
+      if ([o, h, l, c].every((v) => typeof v === 'number' && isFinite(v))) brutas.unshift([ts[i] - (ts[i] % 60), o, h, l, c, q.volume[i] || 0]);
     }
-    const p = r.meta.regularMarketPrice, u = out[out.length - 1]; // preco mais novo no fechamento da ultima vela
-    if (u && p > 0) { u.close = p; u.high = Math.max(u.high, p); u.low = Math.min(u.low, p); }
-    return { velas: out, atualizado: (r.meta.regularMarketTime || 0) * 1000 };
+    for (const [t, o, h, l, c, vol] of limparAjuste(brutas).slice(-30)) out.push({ time: t, open: o, high: h, low: l, close: c, volume: vol });
+    // (sem o regularMarketPrice do Yahoo: nos futuros ele e o preco de ajuste; o preco ao vivo vem do BlackArrow)
+    return { velas: out, atualizado: (r.meta.regularMarketTime || 0) * 1000, anterior: r.meta.chartPreviousClose || r.meta.previousClose || null };
   };
+  // TEMPO REAL: o profit-ponte.ps1 le a planilha RTD (BlackArrow ou Profit) e grava data/profit/cotacoes.json a cada 0,5 s
+  // com o ultimo preco de cada linha (ESFUT, NQFUT, MYMZ6, QQQ...). Daqui saem as velas de 1 min de agora;
+  // o Yahoo (atraso de ~10 min) fica para as velas ja fechadas (com volume).
+  const arqCot = path.join(DADOS, 'profit', 'cotacoes.json');
+  const rt = {}; let emRT = 0;
+  const lerRT = () => {
+    let c; try { c = JSON.parse(fs.readFileSync(arqCot, 'utf8')); } catch { return false; }
+    if (!c || !(Date.now() - c.em < 10000) || c.em === emRT) return false;
+    emRT = c.em; let mudou = false;
+    const nomes = Object.keys(c.ativos || {});
+    for (const A of Object.keys(NOMES)) {
+      if (!ATIVOS[A]) continue;
+      let v = NaN, nome = '';
+      for (const re of NOMES[A]) { const k = nomes.find((n) => re.test(n)); if (k && c.ativos[k][0] > 0) { v = +c.ativos[k][0]; nome = k; break; } }
+      if (!(v > 0)) continue;
+      const R = rt[A] || (rt[A] = { velas: [], nome, em: 0, ultV: v }), t = Math.floor(c.em / 60000) * 60;
+      const u = R.velas[R.velas.length - 1];
+      // vela nova so quando o preco mexe (houve negocio): com o mercado fechado nao cria velas paradas
+      if (v === R.ultV && (!u || u.time !== t)) { R.em = c.em; R.nome = nome; continue; }
+      R.ultV = v;
+      // preco fora de 15% da ultima vela: linha errada na planilha (outro ativo/vencimento), ignora
+      if (u && Math.abs(v / u.close - 1) > 0.15) continue;
+      if (u && u.time === t) { u.high = Math.max(u.high, v); u.low = Math.min(u.low, v); u.close = v; }
+      else { R.velas.push({ time: t, open: v, high: v, low: v, close: v, volume: 0 }); if (R.velas.length > 120) R.velas.shift(); }
+      R.nome = nome; R.em = c.em; mudou = true;
+    }
+    return mudou;
+  };
+  const yahoo = { velas: {}, atualizado: {}, anterior: {} }; let emYahoo = 0;
   while (Date.now() < ate) {
     if (outro()) { console.log('Ao vivo: outro us-sync ja esta rodando'); break; }
     gravarSeguro(trava, JSON.stringify({ pid: eu, em: Date.now() }));
-    const vivo = { versao: Date.now(), fonte: 'yahoo', velas: {}, atualizado: {} };
-    for (const A of Object.keys(ATIVOS)) { try { const u = await ultimas(A); vivo.velas[A] = u.velas; vivo.atualizado[A] = u.atualizado; } catch { /* tenta no proximo ciclo */ } }
-    if (Object.keys(vivo.velas).length) gravarSeguro(path.join(CUSTOM, 'qt-vivo-us.json'), JSON.stringify(vivo));
-    await new Promise((r) => setTimeout(r, 5000));
+    let mudou = lerRT();
+    const aoVivo = Object.keys(rt).filter((A) => Date.now() - rt[A].em < 10000);
+    // Yahoo: a cada 5 s sem tempo real; a cada 20 s com (so completa as velas fechadas)
+    if (Date.now() - emYahoo > (aoVivo.length ? 20000 : 5000)) {
+      emYahoo = Date.now();
+      for (const A of Object.keys(ATIVOS)) { try { const u = await ultimas(A); yahoo.velas[A] = u.velas; yahoo.atualizado[A] = u.atualizado; if (u.anterior > 0) yahoo.anterior[A] = u.anterior; } catch { /* tenta no proximo ciclo */ } }
+      mudou = true;
+    }
+    if (mudou) {
+      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {} };
+      for (const A of Object.keys(ATIVOS)) {
+        const y = yahoo.velas[A] || [], R = aoVivo.includes(A) ? rt[A] : null;
+        // mercado fechado e sem negocios novos: mesma regra do arquivo de velas (fecha no ultimo preco do BlackArrow)
+        const RF = rt[A];
+        if (RF && !RF.velas.length && RF.ultV > 0 && y.length) {
+          const v = fecharComBlackArrow(A, y.map((x) => [x.time, x.open, x.high, x.low, x.close, x.volume]), RF.ultV);
+          vivo.velas[A] = v.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume })); continue;
+        }
+        if (!R) { if (y.length) vivo.velas[A] = y; continue; }
+        // velas fechadas do Yahoo (com volume) + a ultima do Yahoo e as mais novas do tempo real
+        const ultY = y.length ? y[y.length - 1].time : 0;
+        const fech = y.filter((v) => v.time < ultY), m = new Map();
+        for (const v of R.velas) if (v.time >= ultY) m.set(v.time, { ...v });
+        if (y.length) {
+          const uy = y[y.length - 1], r0 = m.get(ultY);
+          if (r0) m.set(ultY, { ...uy, high: Math.max(uy.high, r0.high), low: Math.min(uy.low, r0.low), close: r0.close });
+          else if (!R.velas.length || R.velas[0].time > ultY) m.set(ultY, uy);
+        }
+        vivo.velas[A] = [...fech, ...[...m.values()].sort((a, b) => a.time - b.time)].slice(-60);
+        vivo.atualizado[A] = R.em; vivo.tempoReal[A] = R.nome;
+      }
+      if (Object.keys(vivo.velas).length) gravarSeguro(path.join(CUSTOM, 'qt-vivo-us.json'), JSON.stringify(vivo));
+    }
+    await new Promise((r) => setTimeout(r, aoVivo.length ? 500 : 1000));
   }
   try { if (JSON.parse(fs.readFileSync(trava, 'utf8')).pid === eu) fs.unlinkSync(trava); } catch { /* ok */ }
 }

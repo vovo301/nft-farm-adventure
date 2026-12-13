@@ -1259,6 +1259,22 @@ if (fs.existsSync(CUSTOM)) {
       const ult = dias[dias.length - 1], curva = []; let ce = 0, cb = 0, ae = 0, ab = 0;
       if (ult) for (const x of [...porDia[ult].values()].sort((a, b) => a[0] - b[0])) { ce += x[1]; cb += x[2]; ae += x[3]; ab += x[4]; curva.push([x[0], Math.round(ce), Math.round(cb), Math.round(ae), Math.round(ab)]); }
       saida[nome] = { hoje: resumo[resumo.length - 1] || null, curva, dias: resumo.slice(-22) };
+      // movimentacao por corretora (mini do dia): saldo acumulado em R$ das 10 que mais se mexeram
+      try {
+        const msHoje = (todos[mini] || []).filter((m) => new Date((m.t - FUSO) * 1000).toISOString().slice(0, 10) === ult).sort((a, b) => a.t - b.t);
+        if (msHoje.length) {
+          const acum = {}, pico = {}, linhas = [];
+          for (const m of msHoje) {
+            for (const [k, v] of Object.entries(m.net || {})) { acum[k] = (acum[k] || 0) + v * m.c * MULT_RS[mini]; pico[k] = Math.max(pico[k] || 0, Math.abs(acum[k])); }
+            linhas.push([m.t, { ...acum }]);
+          }
+          const top = Object.keys(pico).sort((a, b) => pico[b] - pico[a]).slice(0, 10);
+          saida[nome].corretoras = {
+            fonte: mini, codigos: top.map(Number), nomes: top.map((c) => CORRETORAS[c] || ('Corretora ' + c)), grupo: top.map((c) => GRUPO[c] || ''),
+            curva: linhas.map(([t, a]) => [t, ...top.map((c) => Math.round(a[c] || 0))]),
+          };
+        }
+      } catch { /* ok */ }
     }
     const tmp = path.join(CUSTOM, 'fluxo-players.json.tmp');
     gravarSeguro(path.join(CUSTOM, 'fluxo-players.json'), JSON.stringify(saida));

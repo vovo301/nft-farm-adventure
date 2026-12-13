@@ -465,7 +465,7 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/4aa9f0d8715c4f69c1fb369f7d35d1d0af7f2a2d/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/af6d1b5668fc4ac17704cb9fac578ca72c8bd84c/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
           <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" scrolling="no" style="width:100%;height:260px;border:0;display:block;background:transparent;overflow:hidden"></iframe>
@@ -496,7 +496,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
     // o semaforo informa a altura do conteudo: o painel fica do tamanho exato, sem rolagem
     window.addEventListener("message", (ev) => {
       const d = ev.data, fr = document.getElementById("qtSemaforoFrame");
-      if (d && d.tipo === "qt-semaforo" && d.altura > 60 && fr && fr.style.display !== "none") fr.style.height = Math.min(600, d.altura) + "px";
+      if (d && d.tipo === "qt-semaforo" && d.altura > 60 && fr && fr.style.display !== "none") fr.style.height = Math.min(900, d.altura) + "px";
     });
     // o semaforo (iframe) usa as cores do terminal
     const temaSemaforo = () => {
@@ -532,7 +532,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
       protegerZoom();
       temaSemaforo();
       // fluxo Estrangeiros x Bancos (win-sync) para o semaforo do painel da direita, a cada minuto
-      if (Date.now() - (globalThis.QT_FLUXO_EM || 0) > 60000) {
+      if (Date.now() - (globalThis.QT_FLUXO_EM || 0) > 20000) {
         globalThis.QT_FLUXO_EM = Date.now();
         try {
           const rf = await fetch("/custom/fluxo-players.json?t=" + Date.now(), { cache: "no-store" });
@@ -573,11 +573,18 @@ const VIVO_APP = `    // >>> gex-sync vivo
         }
       } catch { /* sem dados ao vivo */ }
       // ES, NQ, MYM e QQQ (EUA): ultimas velas de 1 min do us-sync (custom/qt-vivo-us.json), a cada 3 s
-      if (Date.now() - (globalThis.QT_US_EM || 0) > 3000 && this.panes.some((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || ""))) {
+      const frUs = document.getElementById("qtSemaforoFrame"), semUs = frUs && frUs.contentWindow && frUs.style.display !== "none";
+      if (Date.now() - (globalThis.QT_US_EM || 0) > 3000 && (semUs || this.panes.some((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || "")))) {
         globalThis.QT_US_EM = Date.now();
         try {
           const ru = await fetch("/custom/qt-vivo-us.json?t=" + Date.now(), { cache: "no-store" });
           const ju = ru.ok ? await ru.json() : null;
+          // termometro (semaforo): preco ao vivo do ES, NQ, MYM e QQQ
+          if (ju && semUs && Date.now() - ju.versao < 120000) {
+            const eua = {};
+            for (const [k, vs] of Object.entries(ju.velas || {})) if (vs && vs.length) eua[k] = { preco: vs[vs.length - 1].close, anterior: (ju.anterior || {})[k] || null, closes: vs.slice(-30).map((v) => v.close), em: (ju.atualizado || {})[k] || ju.versao, tempoReal: !!(ju.tempoReal || {})[k] };
+            try { frUs.contentWindow.postMessage({ tipo: "qt-eua", dados: eua, em: ju.versao }, "*"); } catch { /* ok */ }
+          }
           if (ju && ju.versao !== globalThis.QT_VIVO_US?.versao && Date.now() - ju.versao < 60000) {
             globalThis.QT_VIVO_US = ju;
             for (const p of this.panes) {
