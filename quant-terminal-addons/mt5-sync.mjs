@@ -277,6 +277,21 @@ async function ciclo() {
   try { await cicloCorpo(); } catch (e) { console.log('aviso: ' + (e && e.message)); }
   setTimeout(ciclo, 500);
 }
+// ES, NQ, MYM e QQQ: o us-sync --vivo monta as velas de 1 min com o ultimo preco do BlackArrow (data/profit/cotacoes.json).
+// Enquanto o tempo real estiver ligado, ele fica sempre rodando (o win-sync so o liga das 09:03 as 18:45; os EUA vao alem).
+function manterUsVivo() {
+  try {
+    const arq = path.join(RAIZ, 'scripts', 'us-sync.mjs'); if (!fs.existsSync(arq)) return;
+    let vivo = false; try { vivo = Date.now() - JSON.parse(fs.readFileSync(path.join(RAIZ, 'data', 'us-sync-vivo.json'), 'utf8')).em < 20000; } catch { /* nao esta rodando */ }
+    if (vivo || Date.now() - (manterUsVivo.em || 0) < 60000) return;
+    manterUsVivo.em = Date.now();
+    import('node:child_process').then(({ spawn }) => {
+      const p = spawn(process.execPath, [arq, '--vivo', '3600'], { cwd: RAIZ, env: { ...process.env, QT_ROOT: RAIZ, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, detached: true, stdio: 'ignore' });
+      p.unref(); console.log('ES, NQ, MYM e QQQ ao vivo: us-sync ligado');
+    }).catch(() => {});
+  } catch { /* tenta de novo */ }
+}
+setInterval(manterUsVivo, 15000); setTimeout(manterUsVivo, 3000);
 process.on('uncaughtException', (e) => console.log('aviso: ' + (e && e.message)));
 process.on('unhandledRejection', (e) => console.log('aviso: ' + (e && e.message)));
 ciclo();
