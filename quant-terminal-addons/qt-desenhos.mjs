@@ -595,7 +595,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
       } catch { /* sem dados ao vivo */ }
       // ES, NQ, MYM e QQQ (EUA): ultimas velas de 1 min do us-sync (custom/qt-vivo-us.json), a cada 1 s (tempo real do BlackArrow pelo profit-ponte, ou Yahoo com atraso)
       const frUs = document.getElementById("qtSemaforoFrame"), semUs = frUs && frUs.contentWindow && frUs.style.display !== "none";
-      if (Date.now() - (globalThis.QT_US_EM || 0) > 1000 && (semUs || this.panes.some((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || "")))) {
+      if (Date.now() - (globalThis.QT_US_EM || 0) > 1000 && (semUs || this.panes.some((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || "") || /(^|[^A-Z])(ES|NQ|MYM|YM|MES|MNQ|QQQ)([^A-Z]|$)/.test((p.cfg.symbol || "").toUpperCase())))) {
         globalThis.QT_US_EM = Date.now();
         try {
           const ru = await fetch("/custom/qt-vivo-us.json?t=" + Date.now(), { cache: "no-store" });
@@ -606,6 +606,29 @@ const VIVO_APP = `    // >>> gex-sync vivo
             for (const [k, vs] of Object.entries(ju.velas || {})) if (vs && vs.length) eua[k] = { preco: vs[vs.length - 1].close, anterior: (ju.anterior || {})[k] || null, closes: vs.slice(-30).map((v) => v.close), em: (ju.atualizado || {})[k] || ju.versao, tempoReal: !!(ju.tempoReal || {})[k] };
             try { frUs.contentWindow.postMessage({ tipo: "qt-eua", dados: eua, em: ju.versao }, "*"); } catch { /* ok */ }
           }
+          // aviso no canto do grafico: o ES/NQ/MYM/QQQ esta em tempo real (BlackArrow) ou atrasado, e por que
+          try {
+            const usPanes = this.panes.map((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || "")).filter(Boolean).map((m) => m[1]);
+            let av = document.getElementById("qtUsStatus");
+            if (!av) { av = document.createElement("div"); av.id = "qtUsStatus"; av.style.cssText = "position:fixed;left:56px;bottom:46px;z-index:50;max-width:560px;font:12px/1.35 sans-serif;padding:5px 9px;border-radius:6px;background:rgba(15,23,42,.92);border:1px solid #334155;color:#e2e8f0;pointer-events:none"; document.body.appendChild(av); }
+            const outroSym = this.panes.map((p) => p.cfg.symbol || "").find((x) => !/^CSV:/.test(x) && /(^|[^A-Z])(ES|NQ|MYM|YM|MES|MNQ|QQQ)([^A-Z]|$)/.test(x.toUpperCase()));
+            if (!usPanes.length && outroSym) { av.style.display = "block"; av.innerHTML = "<b style='color:#fbbf24'>" + outroSym + ": este grafico vem da internet, com atraso.</b> Para o tempo real do BlackArrow abra <b>CSV:ES</b>, <b>CSV:NQ</b>, <b>CSV:MYM</b> ou <b>CSV:QQQ</b>."; }
+            else if (!usPanes.length) av.style.display = "none";
+            else {
+              av.style.display = "block";
+              const idade = ju ? Math.round((Date.now() - ju.versao) / 1000) : null, D = (ju && ju.diag) || {}, cot = D.cotEm ? Math.round((Date.now() - D.cotEm) / 1000) : null;
+              const linhas = [...new Set(usPanes)].map((A) => {
+                if (!ju || idade > 60) return "<b style='color:#f87171'>" + A + ": ATRASADO</b> - o leitor ao vivo (us-sync) esta parado" + (idade ? " ha " + idade + " s" : "") + ". Ligue Dados > Tempo real e reinicie o programa.";
+                if (ju.tempoReal && ju.tempoReal[A]) return "<b style='color:#34d399'>" + A + ": TEMPO REAL</b> do BlackArrow (" + ju.tempoReal[A] + ")";
+                const atr = "<b style='color:#fbbf24'>" + A + ": ATRASADO ~10 min (Yahoo)</b> - ";
+                if (cot === null) return atr + "a ponte do Excel nao esta gravando precos (data/profit/cotacoes.json nao existe). Ligue Dados > Tempo real e deixe o Excel com a planilha do BlackArrow aberta.";
+                if (cot > 10) return atr + "a planilha parou de mandar precos ha " + cot + " s (o Excel fechou ou o RTD do BlackArrow parou).";
+                if (!(D.achados && D.achados[A])) return atr + "a planilha esta mandando, mas nao achei a linha do " + A + ". Linhas lidas: " + ((D.nomes || []).join(", ") || "nenhuma");
+                return atr + "a linha " + D.achados[A] + " esta com o preco parado (mercado fechado ou RTD sem atualizar).";
+              });
+              av.innerHTML = linhas.join("<br>");
+            }
+          } catch { /* ok */ }
           if (ju && ju.versao !== globalThis.QT_VIVO_US?.versao && Date.now() - ju.versao < 60000) {
             globalThis.QT_VIVO_US = ju;
             for (const p of this.panes) {

@@ -120,7 +120,7 @@ function FontesDaPasta($wb) {
         # as outras linhas (DI1F29, INDZ26, DOLF27, VALE3...): so o ultimo preco, para o termometro do Radar
         if ($a -and $soPreco) { $a = $null }
         # as linhas dos EUA do BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...) tambem: o us-sync le o preco e o grafico anda ao vivo
-        if (-not $a) { if ($nome -match '^[A-Z0-9_]{3,24}$') { $a = 'X:' + $nome; $extra = $true } else { continue } }
+        if (-not $a) { if ($nome -match '^[A-Z0-9_@:.!$-]{2,24}$') { $a = 'X:' + $nome; $extra = $true } else { continue } }
         if (-not (($todas + $fontes) | Where-Object { $_.ativo -eq $a })) { $fontes += @{ ativo = $a; nome = $nome; sh = $sh; lin = $k; col = $col; extra = $extra } }
       }
       $todas += $fontes

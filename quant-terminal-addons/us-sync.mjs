@@ -1,4 +1,4 @@
-// versao: 10
+// versao: 11
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -38,12 +38,13 @@ function gravarSeguro(dest, conteudo) {
 }
 
 // linhas da planilha RTD (BlackArrow) de cada ativo: o profit-ponte grava o ultimo preco em data/profit/cotacoes.json
-const V = '(FUT|[FGHJKMNQUVXZ]\\d{1,2})';
+// nomes aceitos: ESFUT, ESZ26, ESZ2026, @ESZ26, CME:ESZ26, ES1!, ES (e o micro MES/MNQ, o YM cheio)
+const V = '(FUT|[FGHJKMNQUVXZ]\\d{1,4}|1!)?', P = '^(@|CME[:._-]?|CBOT[:._-]?)?';
 const NOMES = {
-  ES: [new RegExp('^ES' + V + '$'), new RegExp('^MES' + V + '$')],
-  NQ: [new RegExp('^NQ' + V + '$'), new RegExp('^MNQ' + V + '$')],
-  MYM: [new RegExp('^MYM' + V + '$'), new RegExp('^YM' + V + '$')],
-  QQQ: [/^QQQ$/],
+  ES: [new RegExp(P + 'ES' + V + '$'), new RegExp(P + 'MES' + V + '$')],
+  NQ: [new RegExp(P + 'NQ' + V + '$'), new RegExp(P + 'MNQ' + V + '$')],
+  MYM: [new RegExp(P + 'MYM' + V + '$'), new RegExp(P + 'YM' + V + '$')],
+  QQQ: [/^(NASDAQ[:._-]?)?QQQ$/],
 };
 function precoBlackArrow(A) { // ultimo preco do BlackArrow (cotacoes.json de ate 2 min), ou NaN
   try {
@@ -360,8 +361,12 @@ if (iVivo >= 0) {
   // o Yahoo (atraso de ~10 min) fica para as velas ja fechadas (com volume).
   const arqCot = path.join(DADOS, 'profit', 'cotacoes.json');
   const rt = {}; let emRT = 0;
+  // diagnostico para o aviso no grafico: a ponte esta gravando? quais linhas a planilha tem?
+  const diag = { cotEm: null, nomes: [], achados: {} };
   const lerRT = () => {
-    let c; try { c = JSON.parse(fs.readFileSync(arqCot, 'utf8')); } catch { return false; }
+    let c; try { c = JSON.parse(fs.readFileSync(arqCot, 'utf8')); } catch { diag.cotEm = null; return false; }
+    diag.cotEm = c && c.em || null; diag.nomes = Object.keys((c && c.ativos) || {}).slice(0, 30);
+    for (const A of Object.keys(NOMES)) { const k = diag.nomes.find((n) => NOMES[A].some((re) => re.test(n))); if (k) diag.achados[A] = k; else delete diag.achados[A]; }
     if (!c || !(Date.now() - c.em < 10000) || c.em === emRT) return false;
     emRT = c.em; let mudou = false;
     const nomes = Object.keys(c.ativos || {});
@@ -396,7 +401,7 @@ if (iVivo >= 0) {
       mudou = true;
     }
     if (mudou) {
-      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {} };
+      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {}, diag: { ...diag, achados: { ...diag.achados } } };
       for (const A of Object.keys(ATIVOS)) {
         const y = yahoo.velas[A] || [], R = aoVivo.includes(A) ? rt[A] : null;
         // mercado fechado e sem negocios novos: mesma regra do arquivo de velas (fecha no ultimo preco do BlackArrow)
