@@ -1,4 +1,4 @@
-// versao: 13
+// versao: 14
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -70,6 +70,38 @@ function fecharComBlackArrow(A, v, preco = precoBlackArrow(A)) {
   return v;
 }
 
+// ---------------- contrato (vencimento) ----------------
+// O Yahoo passa o "ES=F/NQ=F/MNQ=F/MYM=F" para o proximo vencimento uns dias antes (na data de rolagem), mas o BlackArrow
+// (e a maioria das plataformas) continua no contrato atual ate o vencimento: no meio desses dias a diferenca e de centenas
+// de pontos. Aqui o grafico usa o contrato certo: o mais perto do preco do BlackArrow; sem a ponte, o que vence primeiro.
+function terceiraSexta(ano, mes) { const d1 = new Date(Date.UTC(ano, mes, 1)).getUTCDay(); return Date.UTC(ano, mes, 1 + ((5 - d1 + 7) % 7) + 14, 13, 30); }
+function contratosDe(A, agora = Date.now()) { // os dois proximos vencimentos trimestrais (mar, jun, set, dez)
+  const out = [], suf = A === 'MYM' ? '.CBT' : '.CME', d = new Date(agora);
+  for (let k = 0; out.length < 2 && k < 8; k++) {
+    const m0 = d.getUTCMonth() + k, ano = d.getUTCFullYear() + Math.floor(m0 / 12), mes = m0 % 12;
+    if (mes % 3 !== 2 || terceiraSexta(ano, mes) <= agora) continue;
+    out.push(A + 'HMUZ'[(mes - 2) / 3] + String(ano).slice(2) + suf);
+  }
+  return out;
+}
+const escolhaContrato = {};
+async function yahooDe(A) {
+  if (ATIVOS[A].semConversao) return ATIVOS[A].yahoo; // QQQ: acao, sem vencimento
+  const [c1, c2] = contratosDe(A), E = escolhaContrato[A];
+  if (E && Date.now() - E.em < 10 * 60e3) return E.sym;
+  let sym = c1;
+  const p = precoBlackArrow(A);
+  if (p > 0 && c2) { // com o BlackArrow: o vencimento de preco mais proximo do dele
+    try {
+      const px = await Promise.all([c1, c2].map(async (c) => (await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(c)}?interval=1d&range=1d`, 15000)).chart.result[0].meta.regularMarketPrice));
+      if (Math.abs(px[1] - p) < Math.abs(px[0] - p)) sym = c2;
+    } catch { /* fica o que vence primeiro */ }
+  }
+  if (!E || E.sym !== sym) console.log(`${A}: contrato ${sym.split('.')[0]}${p > 0 ? ' (o mesmo do BlackArrow)' : ' (o que vence primeiro)'}`);
+  escolhaContrato[A] = { sym, em: Date.now() };
+  return sym;
+}
+
 // ---------------- velas (Yahoo) ----------------
 // O Yahoo poe o preco de AJUSTE (liquidacao) na ultima vela de 1 min da sessao dos futuros (ex.: MYM 11/12 18:59:
 // fechamento 49.032 com o ultimo negocio em 49.101). Vela de fim de sessao (depois dela, 30 min sem velas) com
@@ -89,7 +121,7 @@ function limparAjuste(v, agora = Date.now() / 1000) {
   return v;
 }
 async function velas(A) {
-  const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ATIVOS[A].yahoo)}?interval=1m&range=5d`);
+  const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(await yahooDe(A))}?interval=1m&range=5d`);
   const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [];
   const novas = new Map();
   for (let i = 0; i < ts.length; i++) {
@@ -350,7 +382,7 @@ if (iVivo >= 0) {
   const trava = path.join(DADOS, 'us-sync-vivo.json'), eu = process.pid;
   const outro = () => { try { const t = JSON.parse(fs.readFileSync(trava, 'utf8')); return t.pid !== eu && Date.now() - t.em < 15000 ? t : null; } catch { return null; } };
   const ultimas = async (A) => {
-    const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ATIVOS[A].yahoo)}?interval=1m&range=1d`, 15000);
+    const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(await yahooDe(A))}?interval=1m&range=1d`, 15000);
     const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [], out = [];
     const brutas = [];
     for (let i = ts.length - 1; i >= 0 && brutas.length < 60; i--) { // as 60 ultimas velas com preco (no fim de semana o fim vem vazio)
