@@ -79,7 +79,7 @@ const TIPO = [
   ["    // candle colours from indicators (Pine's barcolor), only on charts drawn from the real bars\n", `    // >>> gex-sync footprint
     if (this.cfg.type === "footprint" && n && !this.cfg.indicators.some((x) => x.id === "custom:footprint-win" && !x.hidden)) {
       let fp = { barras: [], aviso: "Footprint: sem negocios ainda. WIN/WDO: Atualizar WIN e WDO; ES, NQ, MYM e QQQ: tempo real do BlackArrow com o mercado aberto." };
-      if (BY_ID["custom:footprint-win"] && /^CSV:(WIN|WDO|BIT|ES|NQ|MYM|QQQ)(?![A-Z])/.test(this.cfg.symbol || "")) {
+      if (BY_ID["custom:footprint-win"] && /^CSV:(WIN|WDO|BIT|ES|NQ|MNQ|MYM|QQQ)(?![A-Z])/.test(this.cfg.symbol || "")) {
         try { fp = compute("custom:footprint-win", bars, {}).footprint || fp; } catch { /* sem dados */ }
       } else if (BY_ID["custom:footprint-win"]) fp.aviso = "Footprint so tem dados no CSV:WIN, WDO, BIT, ES, NQ, MYM e QQQ. Aqui: candles.";
       const prim = new Footprint(this, { ...fp, tipo: true });
@@ -465,7 +465,7 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/9152afb7812fd67d211e2176741766261e71df60/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/10a0db324e6e76ba05c883907f4133e3380cc495/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
           <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" scrolling="no" style="width:100%;height:260px;border:0;display:block;background:transparent;overflow:hidden"></iframe>
@@ -584,7 +584,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
             const agora = Date.now(), cheio = agora - (globalThis.QT_VIVO_REDESENHO || 0) > 2000;
             if (cheio) globalThis.QT_VIVO_REDESENHO = agora;
             for (const p of this.panes) {
-              const m = /^CSV:(WIN|WDO|BIT|ES|NQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m) continue;
+              const m = /^CSV:(WIN|WDO|BIT|ES|NQ|MNQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m) continue;
               // candle atual ao vivo (grafico de 1 minuto): anda como na corretora
               const vs = p.cfg.tf === "30s" ? j.velas30 && j.velas30[m[1]] : j.velas && j.velas[m[1]];
               if (vs && vs.length && (p.cfg.tf === "30s" || QT_SEG(p.cfg.tf)) && !p.replay) { try { juntarVivo(p, vs); } catch { /* ok */ } }
@@ -595,7 +595,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
       } catch { /* sem dados ao vivo */ }
       // ES, NQ, MYM e QQQ (EUA): ultimas velas de 1 min do us-sync (custom/qt-vivo-us.json), a cada 1 s (tempo real do BlackArrow pelo profit-ponte, ou Yahoo com atraso)
       const frUs = document.getElementById("qtSemaforoFrame"), semUs = frUs && frUs.contentWindow && frUs.style.display !== "none";
-      if (Date.now() - (globalThis.QT_US_EM || 0) > 1000 && (semUs || this.panes.some((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || "") || /(^|[^A-Z])(ES|NQ|MYM|YM|MES|MNQ|QQQ)([^A-Z]|$)/.test((p.cfg.symbol || "").toUpperCase())))) {
+      if (Date.now() - (globalThis.QT_US_EM || 0) > 1000 && (semUs || this.panes.some((p) => /^CSV:(ES|NQ|MNQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || "") || /(^|[^A-Z])(ES|NQ|MYM|YM|MES|MNQ|QQQ)([^A-Z]|$)/.test((p.cfg.symbol || "").toUpperCase())))) {
         globalThis.QT_US_EM = Date.now();
         try {
           const ru = await fetch("/custom/qt-vivo-us.json?t=" + Date.now(), { cache: "no-store" });
@@ -608,7 +608,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
           }
           // aviso no canto do grafico: o ES/NQ/MYM/QQQ esta em tempo real (BlackArrow) ou atrasado, e por que
           try {
-            const usPanes = this.panes.map((p) => /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || "")).filter(Boolean).map((m) => m[1]);
+            const usPanes = this.panes.map((p) => /^CSV:(ES|NQ|MNQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || "")).filter(Boolean).map((m) => m[1]);
             let av = document.getElementById("qtUsStatus");
             if (!av) { av = document.createElement("div"); av.id = "qtUsStatus"; av.style.cssText = "position:fixed;left:56px;bottom:46px;z-index:50;max-width:560px;font:12px/1.35 sans-serif;padding:5px 9px;border-radius:6px;background:rgba(15,23,42,.92);border:1px solid #334155;color:#e2e8f0;pointer-events:none"; document.body.appendChild(av); }
             const outroSym = this.panes.map((p) => p.cfg.symbol || "").find((x) => !/^CSV:/.test(x) && /(^|[^A-Z])(ES|NQ|MYM|YM|MES|MNQ|QQQ)([^A-Z]|$)/.test(x.toUpperCase()));
@@ -634,7 +634,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
           if (ju && ju.versao !== globalThis.QT_VIVO_US?.versao && Date.now() - ju.versao < 60000) {
             globalThis.QT_VIVO_US = ju;
             for (const p of this.panes) {
-              const m = /^CSV:(ES|NQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m || p.replay) continue;
+              const m = /^CSV:(ES|NQ|MNQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m || p.replay) continue;
               const vs = ju.velas && ju.velas[m[1]];
               // com os negocios do BlackArrow (profit-ponte -> qt-vivo.json) a vela atual vem de la (com volume): aqui so o resto
               const V = globalThis.QT_VIVO, temNeg = V && V.fonte === "ao-vivo" && Date.now() - V.versao < 15000 && V.velas && V.velas[m[1]] && V.velas[m[1]].length;
@@ -663,7 +663,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
             (F.ativos[nome] ||= {})[dia] = await r.json(); novo = true;
           } catch { F.falhou[k] = 1; }
         }
-        if (novo) { F.versao++; for (const p of this.panes) if (/^CSV:(WIN|WDO|BIT|ES|NQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || "")) redesenhar(p); }
+        if (novo) { F.versao++; for (const p of this.panes) if (/^CSV:(WIN|WDO|BIT|ES|NQ|MNQ|MYM|QQQ)(?![A-Z])/.test(p.cfg.symbol || "")) redesenhar(p); }
       }
       const aoVivo = globalThis.QT_VIVO && globalThis.QT_VIVO.fonte === "ao-vivo" && Date.now() - globalThis.QT_VIVO.versao < 15000;
       setTimeout(vivo, (globalThis.QT_FP_PEDIR && globalThis.QT_FP_PEDIR.size) || aoVivo ? 400 : 1500);

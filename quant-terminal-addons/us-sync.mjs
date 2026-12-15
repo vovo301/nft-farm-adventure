@@ -1,4 +1,4 @@
-// versao: 12
+// versao: 13
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -19,6 +19,8 @@ const FORCAR_GEX = process.argv.includes('--gex');
 const ATIVOS = {
   ES: { yahoo: 'ES=F', tick: 0.25, dec: 2, cboe: '_SPX', reCboe: /^SPXW?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['SPY', 'etf'], indice: 'S&P 500', yIndice: '^GSPC' },
   NQ: { yahoo: 'NQ=F', tick: 0.25, dec: 2, cboe: '_NDX', reCboe: /^NDXP?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['NDX', 'index'], indice: 'Nasdaq 100', yIndice: '^NDX' },
+  // MNQ (micro Nasdaq): mesmo preco do NQ, contrato 1/10; niveis das mesmas opcoes do NDX
+  MNQ: { yahoo: 'MNQ=F', tick: 0.25, dec: 2, cboe: '_NDX', reCboe: /^NDXP?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['NDX', 'index'], indice: 'Nasdaq 100', yIndice: '^NDX' },
   // MYM (micro Dow): opcoes do DIA (ETF do Dow, ~1/100 do indice), convertidas pela razao MYM/DIA
   MYM: { yahoo: 'MYM=F', tick: 1, dec: 0, cboe: 'DIA', reCboe: /^DIA(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['DIA', 'etf'], indice: 'Dow Jones (DIA)', yIndice: '^DJI' },
   // QQQ (ETF do Nasdaq 100): niveis nas proprias opcoes do QQQ, sem conversao
@@ -43,6 +45,7 @@ const V = '(FUT|[FGHJKMNQUVXZ]\\d{1,4}|1!)?', P = '^(@|CME[:._-]?|CBOT[:._-]?)?'
 const NOMES = {
   ES: [new RegExp(P + 'ES' + V + '$'), new RegExp(P + 'MES' + V + '$')],
   NQ: [new RegExp(P + 'NQ' + V + '$'), new RegExp(P + 'MNQ' + V + '$')],
+  MNQ: [new RegExp(P + 'MNQ' + V + '$'), new RegExp(P + 'NQ' + V + '$')],
   MYM: [new RegExp(P + 'MYM' + V + '$'), new RegExp(P + 'YM' + V + '$')],
   QQQ: [/^(NASDAQ[:._-]?)?QQQ$/],
 };
@@ -304,10 +307,12 @@ export default {
 };
 `;
 }
+const cacheOpcoes = {}; // NQ e MNQ usam as mesmas opcoes do NDX: baixa uma vez so
 async function gex(A, precoFut) {
-  let o = null, erroCboe = '';
-  try { o = await opcoesCboe(A); if (o.opts.length < 50) throw new Error('poucas opcoes'); } catch (e) { erroCboe = e.message; o = null; }
+  let o = cacheOpcoes[ATIVOS[A].cboe] || null, erroCboe = '';
+  if (!o) { try { o = await opcoesCboe(A); if (o.opts.length < 50) throw new Error('poucas opcoes'); } catch (e) { erroCboe = e.message; o = null; } }
   if (!o) o = await opcoesNasdaq(A);
+  cacheOpcoes[ATIVOS[A].cboe] = o;
   const n = niveis(o.opts, o.S0, 0.04, false, null); if (!n) throw new Error('sem opcoes suficientes');
   // razao futuro/subjacente: o futuro tem o premio dos juros; o SPY vale ~1/10 do S&P
   const razao = !ATIVOS[A].semConversao && precoFut > 0 ? precoFut / o.S0 : 1;

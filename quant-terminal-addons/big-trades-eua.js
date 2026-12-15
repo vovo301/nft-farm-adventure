@@ -22,7 +22,7 @@ await carregar();
 if (typeof window !== 'undefined') setInterval(carregar, 10000);
 
 // minimo absoluto (contratos; QQQ em acoes) e quantas fatias juntar
-const PADRAO = { ES: 20, NQ: 10, MYM: 15, QQQ: 3000 };
+const PADRAO = { ES: 20, NQ: 10, MNQ: 30, MYM: 15, QQQ: 3000 };
 const fmt = (q) => q >= 10000 ? Math.round(q / 1000) + 'k' : q >= 1000 ? (q / 1000).toFixed(1).replace('.0', '') + 'k' : String(Math.round(q));
 
 // hora de Nova York (horario de verao: 2o domingo de marco ate o 1o domingo de novembro, as 2h)
