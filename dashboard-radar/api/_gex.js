@@ -313,7 +313,7 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
     const bit = await gexBitcoin(posicoes, refPric, log);
     if (bit) out.ativos.BIT = bit; else out.avisos.push('BIT: sem dados de opcoes da Deribit');
   } catch (e) { out.avisos.push('BIT: Deribit indisponivel (' + e.message + ')'); }
-  for (const tk of ['ES', 'NQ', 'MYM', 'QQQ']) {
+  for (const tk of ['ES', 'NQ', 'MNQ', 'MYM', 'QQQ']) {
     try { const u = await gexUsNasdaq(tk); if (u) out.ativos[tk] = u; else out.avisos.push(tk + ': sem opcoes da Nasdaq'); }
     catch (e) { out.avisos.push(tk + ': Nasdaq indisponivel (' + e.message + ')'); }
   }
@@ -345,6 +345,8 @@ export async function gexEwzCboe() {
 const US_CBOE = {
   ES: { arq: '_SPX', re: /^SPXW?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'S&P 500 (SPX)' },
   NQ: { arq: '_NDX', re: /^NDXP?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'Nasdaq 100 (NDX)' },
+  // MNQ (micro Nasdaq): mesmo preco do NQ, mesmas opcoes do NDX
+  MNQ: { arq: '_NDX', re: /^NDXP?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'Nasdaq 100 (NDX)' },
   // MYM (micro Dow, CME): opções do DIA (ETF = Dow / 100), convertidas para o futuro pela razão futuro/DIA (~100)
   MYM: { arq: 'DIA', re: /^DIA(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'DIA (Dow Jones)', razao: 100, passo: 1 },
   // QQQ (ETF do Nasdaq 100): níveis no próprio QQQ, em US$
@@ -380,6 +382,7 @@ export async function gexUsCboe(tk, precoFut) {
 // IV pelo preco medio de cada opcao; niveis convertidos para o futuro pela razao futuro/subjacente (Yahoo)
 const US_NASDAQ = {
   ES: { sym: 'SPY', classe: 'etf', fut: 'ES=F', nome: 'SPY (S&P 500)' }, NQ: { sym: 'NDX', classe: 'index', fut: 'NQ=F', nome: 'Nasdaq 100 (NDX)' },
+  MNQ: { sym: 'NDX', classe: 'index', fut: 'MNQ=F', nome: 'Nasdaq 100 (NDX)' },
   MYM: { sym: 'DIA', classe: 'etf', fut: 'MYM=F', nome: 'DIA (Dow Jones)', passo: 1 },
   QQQ: { sym: 'QQQ', classe: 'etf', fut: null, nome: 'QQQ (Nasdaq 100)', passo: 0.01 },
 };

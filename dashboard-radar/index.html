@@ -174,7 +174,7 @@
   <!-- CABEÇALHO -->
   <div class="card row between">
     <div>
-      <h1>RADAR GEX MULTI-ATIVOS — B3 + EUA (EWZ, ES, NQ, MYM, QQQ) <span id="versaoRadar" style="font-size:.55em;opacity:.5;font-weight:600"></span></h1>
+      <h1>RADAR GEX MULTI-ATIVOS — B3 + EUA (EWZ, ES, NQ, MNQ, MYM, QQQ) <span id="versaoRadar" style="font-size:.55em;opacity:.5;font-weight:600"></span></h1>
       <div class="sub">Cotações ao vivo (B3 · Yahoo · Finnhub · Brapi) • Níveis GEX Investorama / B3Lab • 6L1 CME • S&amp;P 500 • Analista IA Groq</div>
     </div>
     <div class="row">
@@ -290,6 +290,9 @@
     body.mini #miniManual { display: block; text-align: right; font-size: .6rem; color: #94a3b8; text-decoration: none; margin: 2px 4px 0; }
     body.mini #miniChave.falta { display: flex; gap: 4px; }
     .gz { max-width: 230px; margin: 2px auto 0; }
+    .selnq { display: inline-flex; gap: 2px; }
+    .selnq button { font-size: .62rem; padding: 0 5px; border-radius: 4px; border: 1px solid rgba(148,163,184,.35); background: transparent; color: inherit; cursor: pointer; line-height: 1.5; }
+    .selnq button.on { background: rgba(56,189,248,.2); border-color: #38bdf8; color: #38bdf8; font-weight: 800; }
     .gz .gsvg { width: 100%; display: block; }
     .gz .ghum { text-align: center; font-size: .78rem; line-height: 1.2; margin-top: 0; }
     .gz .gpul { display: block; font-size: .64rem; color: #94a3b8; }
@@ -538,7 +541,7 @@ function vencIbov(y, m) {
 function vencEwz(y, m) { const d = terceiraSexta(y, m); while (feriadoEUA(d) || d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1); return d; }
 // Opções de dólar (DOL/WDO): vencem junto com o futuro, no 1º dia útil do mês
 function vencDolar(y, m) { const d = D(y, m, 1); while (!util(d)) d.setUTCDate(d.getUTCDate() + 1); return d; }
-const EUA = ['ES', 'NQ', 'MYM', 'QQQ'];   // ativos americanos com GEX (opções nos EUA)
+const EUA = ['ES', 'NQ', 'MNQ', 'MYM', 'QQQ'];   // ativos americanos com GEX (opções nos EUA)
 function tipoVenc(tk) { return (tk === 'EWZ' || EUA.includes(tk)) ? 'ewz' : tk === 'WIN' ? 'ibov' : tk === 'WDO' ? 'wdo' : 'b3'; }
 const REGRA = { b3: vencAcoesB3, ibov: vencIbov, ewz: vencEwz, wdo: vencDolar };
 const HORA_VENC = { b3: '18:00:00-03:00', ibov: '18:00:00-03:00', ewz: '17:00:00-05:00', wdo: '18:00:00-03:00' };
@@ -1119,7 +1122,7 @@ function renderGamma(a, p) {
   $(p + 'Net').textContent = `${miBi(net)} / 1%`; $(p + 'Net').className = net >= 0 ? 'up' : 'down';
   $(p + 'Flip').textContent = isFinite(L.flip) ? `${fmtN(L.flip, d)} (${sign(pct(L.flip, P))}${pct(L.flip, P).toFixed(2)}%)` : 'fora da faixa ±12%';
   $(p + 'Iv').textContent = isFinite(g.ivAtm) ? (g.ivAtm * 100).toFixed(1) + '% a.a.' : '--';
-  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : L.tk === 'ES' ? 'opções do S&P 500 → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 → NQ' : L.tk === 'MYM' ? 'opções do Dow (DIA) → MYM' : L.tk === 'QQQ' ? 'opções do QQQ (EUA)' : 'opções da B3';
+  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : L.tk === 'ES' ? 'opções do S&P 500 → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 → NQ' : L.tk === 'MNQ' ? 'opções do Nasdaq 100 → MNQ (micro)' : L.tk === 'MYM' ? 'opções do Dow (DIA) → MYM' : L.tk === 'QQQ' ? 'opções do QQQ (EUA)' : 'opções da B3';
   drawGex($(p + 'Cv'), D, L, d);
 }
 // ZOOM no eixo horizontal, independente em cada gráfico: roda do mouse = zoom no ponto, arrastar = mover,
@@ -1465,16 +1468,17 @@ function fluxoMini(ativo) {
   return `<div class="fluxo">${lin('🌎 Estrang.', h.est, h.agrEst || 0)}${lin('🏦 Bancos', h.ban, h.agrBan || 0)}<div class="rod">${ativo === 'WDO' ? 'WDO+DOL' : 'WIN+IND'} · B3 ${hora}${h.data !== new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) ? ' (dia ' + h.data.slice(8, 10) + '/' + h.data.slice(5, 7) + ')' : ''}</span></div></div>`;
 }
 function renderTermo(ativo = 'WIN') {
-  const US = ativo === 'NQ' || ativo === 'MYM';
-  const T = US ? termometroEua(ativo) : termometro(ativo), el = $(US ? 'termo' + ativo : ativo === 'WDO' ? 'termoWdo' : 'termo'); if (!el) return;
+  const US = ativo === 'NQ' || ativo === 'MNQ' || ativo === 'MYM';
+  const T = US ? termometroEua(ativo) : termometro(ativo), el = $(US ? 'termo' + (ativo === 'MNQ' ? 'NQ' : ativo) : ativo === 'WDO' ? 'termoWdo' : 'termo'); if (!el) return;
+  if (el.dataset.ativo !== ativo) { el.innerHTML = ''; el.dataset.ativo = ativo; } // NQ <-> MNQ: refaz o ponteiro
   S.termo = S.termo || {}; S.termo[ativo] = { nota: T.nota, sinal: T.sinal, em: Date.now() };
   S.ultTermo = S.ultTermo || {}; S.ultTermo[ativo] = T;
   const PV = S.precoVivo, XU = US ? precoEua(ativo) : null; guardarPreco(ativo, US ? XU && XU.price : PV && Date.now() - PV.recebido < 30e3 && PV[ativo] > 0 ? PV[ativo] : S.quotes[ativo] && S.quotes[ativo].price);
   $('termoHora').textContent = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const cor = T.cor === 'up' ? '#10b981' : T.cor === 'down' ? '#ef4444' : '#f59e0b';
-  const band = ativo === 'WIN' ? BANDEIRA_BR : BANDEIRA_EUA, nome = MINI ? ativo : US ? NOME_EUA[ativo] : ativo === 'WDO' ? 'WDO · dólar' : 'WIN · índice';
+  const band = ativo === 'WIN' ? BANDEIRA_BR : BANDEIRA_EUA, nome = MINI ? (ativo === 'NQ' || ativo === 'MNQ' ? '' : ativo) : US ? NOME_EUA[ativo] : ativo === 'WDO' ? 'WDO · dólar' : 'WIN · índice';
   if (!el.querySelector('.gz')) el.innerHTML = `<div class="cab"></div><div class="gz" id="gz${ativo}"></div><div class="resto"></div>`;
-  el.querySelector('.cab').innerHTML = `<span class="band">${band}</span><span>${nome}</span><span class="sinal" title="${esc(T.texto)}" style="background:${cor}22;color:${cor};border:1px solid ${cor}">${esc(T.sinal)}</span>`;
+  el.querySelector('.cab').innerHTML = `<span class="band">${band}</span><span>${nome}</span>${ativo === 'NQ' || ativo === 'MNQ' ? `<span class="selnq">${['NQ', 'MNQ'].map((k) => `<button type="button" data-nq="${k}" class="${k === ativo ? 'on' : ''}">${k}</button>`).join('')}</span>` : ''}<span class="sinal" title="${esc(T.texto)}" style="background:${cor}22;color:${cor};border:1px solid ${cor}">${esc(T.sinal)}</span>`;
   atualizarGauge(ativo, T);
   el.querySelector('.resto').innerHTML = MINI ? '' : `<div class="txt">${esc(T.texto)}</div>
     <div class="base" title="A nota so soma os fatores que tem dado agora.">${(() => {
@@ -1489,14 +1493,14 @@ function renderTermo(ativo = 'WIN') {
 // ---------- Termometro do NQ e do MYM (EUA) ----------
 // Fatores: preco no dia, tendencia dos ultimos 30 min, os outros indices dos EUA (ES/NQ/MYM juntos), VIX, dolar (DXY),
 // juros (TLT) e a posicao contra o Flip do GEX. Mesmo calculo de nota e sinal do WIN.
-const NOME_EUA = { NQ: 'NQ · Nasdaq', MYM: 'MYM · Dow', ES: 'ES · S&P' };
+const NOME_EUA = { NQ: 'NQ · Nasdaq', MNQ: 'MNQ · Micro Nasdaq', MYM: 'MYM · Dow', ES: 'ES · S&P' };
 function precoEua(tk) {
   const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = S.quotes[tk];
   if (E && E.preco > 0) return { price: E.preco, prev: E.anterior, closes: E.closes || [], src: 'terminal' };
   if (q && q.price > 0 && q.prev > 0 && Date.now() - (q.time || 0) < 30 * 60e3) return { price: q.price, prev: q.prev, closes: [], src: q.src };
   // sem o futuro ao vivo: anda junto com o ETF da Finnhub (SPY, QQQ, DIA), a partir do preco de referencia do GEX
-  const px = S.quotes[{ ES: 'SPY', NQ: 'QQQ', MYM: 'DIA' }[tk]], L = (S.levels || []).find((l) => l.tk === tk), ref = (L && L.g && L.g.spotRef) || (q && q.price);
-  if (px && px.price > 0 && px.prev > 0 && ref > 0) return { price: ref * px.price / px.prev, prev: ref, closes: [], src: 'estimado pelo ' + { ES: 'SPY', NQ: 'QQQ', MYM: 'DIA' }[tk] };
+  const px = S.quotes[{ ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' }[tk]], L = (S.levels || []).find((l) => l.tk === tk), ref = (L && L.g && L.g.spotRef) || (q && q.price);
+  if (px && px.price > 0 && px.prev > 0 && ref > 0) return { price: ref * px.price / px.prev, prev: ref, closes: [], src: 'estimado pelo ' + { ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' }[tk] };
   if (q && q.price > 0) return { price: q.price, prev: q.prev, closes: [], src: q.src };
   return null;
 }
@@ -1513,9 +1517,9 @@ function termometroEua(tk) {
   }
   const tend = cl.length >= 2 ? (cl[cl.length - 1] / cl[0] - 1) * 100 : NaN;
   add('TEND', 'Tendência 30 min', tend, 0.25, 20, false, `${sign(tend)}${tend.toFixed(2)}% em 30 min`);
-  const pares = ['ES', 'NQ', 'MYM'].filter((t) => t !== tk).map((t) => varq(precoEua(t))).filter(isFinite);
+  const base = tk === 'MNQ' ? 'NQ' : tk, pares = ['ES', 'NQ', 'MYM'].filter((t) => t !== base).map((t) => varq(precoEua(t))).filter(isFinite);
   const vp = pares.length ? pares.reduce((a, b) => a + b, 0) / pares.length : NaN;
-  add('PARES', 'Outros índices EUA', vp, 0.6, 20, false, `${sign(vp)}${vp.toFixed(2)}% (média de ${['ES', 'NQ', 'MYM'].filter((t) => t !== tk).join(' e ')})`);
+  add('PARES', 'Outros índices EUA', vp, 0.6, 20, false, `${sign(vp)}${vp.toFixed(2)}% (média de ${['ES', 'NQ', 'MYM'].filter((t) => t !== base).join(' e ')})`);
   const vix = varq(q.VIXY); add('VIX', 'Medo (VIX)', vix, 3, 15, true, `VIXY ${sign(vix)}${vix.toFixed(2)}%`);
   const dxy = varq(q.UUP); add('DXY', 'Dólar no mundo', dxy, 0.4, 5, true, `UUP ${sign(dxy)}${dxy.toFixed(2)}%`);
   const tlt = varq(q.TLT); add('TLT', 'Juros dos EUA', tlt, 0.6, 5, false, `TLT ${sign(tlt)}${tlt.toFixed(2)}% (subindo = juros caindo)`);
@@ -1539,9 +1543,10 @@ function termometroEua(tk) {
 // ---------- Termometro de humor (ponteiro com mola), fluxo em linha, corretoras e EUA ----------
 // Ponteiro: nota dos fatores + PULSO ao vivo (quanto o preco andou nos ultimos 3 min). A mola passa do ponto e volta,
 // e treme quando o preco acelera: o humor do mercado aparece no movimento. O SINAL (so compra / so venda) continua so da nota.
-S.hist = { WIN: [], WDO: [], NQ: [], MYM: [] };
+S.hist = { WIN: [], WDO: [], NQ: [], MNQ: [], MYM: [] };
+S.nqSel = load('termoNq', 'NQ') === 'MNQ' ? 'MNQ' : 'NQ';
 S.gz = {}; // estado da mola por ativo: { x, v, alvo, tremor }
-const ESCALA_PULSO = { WIN: 120, WDO: 5, NQ: 40, MYM: 60 };
+const ESCALA_PULSO = { WIN: 120, WDO: 5, NQ: 40, MNQ: 40, MYM: 60 };
 function guardarPreco(ativo, p) {
   if (!(p > 0)) return; const H = S.hist[ativo], t = Date.now(), u = H[H.length - 1];
   if (u && u[1] === p && t - u[0] < 5000) return;
@@ -1626,7 +1631,7 @@ const biCurto = (v) => { const a = Math.abs(v); return (v >= 0 ? '+' : '−') + 
 const CORES_CORR = ['#facc15', '#10b981', '#38bdf8', '#f472b6', '#a78bfa', '#fb923c', '#ef4444', '#2dd4bf', '#e5e7eb', '#84cc16'];
 S.aba = load('termoAba', 'WIN'); S.modoFluxo = load('termoModo', 'pos'); S.corrAtivo = load('termoCorr', 'indice');
 S.eua = null;
-window.addEventListener('message', (ev) => { const d = ev.data; if (!d || d.tipo !== 'qt-eua' || !d.dados) return; S.eua = { ...d.dados }; S.euaEm = Date.now(); if (Date.now() - (S.euaRender || 0) > 2000) { S.euaRender = Date.now(); try { renderTermo('NQ'); renderTermo('MYM'); if (S.aba === 'EUA') renderFluxoPainel(); } catch (e) { console.warn(e); } } });
+window.addEventListener('message', (ev) => { const d = ev.data; if (!d || d.tipo !== 'qt-eua' || !d.dados) return; S.eua = { ...d.dados }; S.euaEm = Date.now(); if (Date.now() - (S.euaRender || 0) > 2000) { S.euaRender = Date.now(); try { renderTermo(S.nqSel); renderTermo('MYM'); if (S.aba === 'EUA') renderFluxoPainel(); } catch (e) { console.warn(e); } } });
 function linhaEua(tk) {
   const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = S.quotes[tk];
   const preco = E ? E.preco : q && q.price, ant = E ? E.anterior : q && q.prev, dec = tk === 'MYM' ? 0 : 2;
@@ -1665,11 +1670,13 @@ function renderFluxoPainel() {
     desenharLinhas($('cvCorr'), C.nomes.map((nm, i) => ({ nome: nm, cor: CORES_CORR[i], pts: C.curva.map((r) => [r[0], r[i + 1]]), grossa: C.grupo[i] === 'e' })), biCurto);
   } else {
     const chips = (tk) => { const T = S.ultTermo && S.ultTermo[tk]; return T ? `<div class="fat"><b style="font-size:.66rem">${tk}:</b>${T.itens.map((i) => { const c = !isFinite(i.s) ? '#94a3b8' : i.s > 0.15 ? '#10b981' : i.s < -0.15 ? '#ef4444' : '#94a3b8', seta = !isFinite(i.s) ? '·' : i.s > 0.15 ? '▲' : i.s < -0.15 ? '▼' : '▬'; return `<span title="${esc(i.det)}" style="color:${c}">${seta} ${esc(i.f.nome)}</span>`; }).join('')}</div>` : ''; };
-    html += `<div class="eus">${EUA.map(linhaEua).join('')}</div>${MINI ? chips('NQ') + chips('MYM') : ''}<div class="rod">${S.eua && Date.now() - (S.euaEm || 0) < 120e3 ? 'preço do terminal (● = tempo real do BlackArrow)' : 'preço com atraso (abra pelo Quant Terminal para ao vivo)'} · regime pelo Flip do GEX</div>`;
+    html += `<div class="eus">${EUA.map(linhaEua).join('')}</div>${MINI ? chips(S.nqSel) + chips('MYM') : ''}<div class="rod">${S.eua && Date.now() - (S.euaEm || 0) < 120e3 ? 'preço do terminal (● = tempo real do BlackArrow)' : 'preço com atraso (abra pelo Quant Terminal para ao vivo)'} · regime pelo Flip do GEX</div>`;
     el.innerHTML = html;
   }
 }
 document.addEventListener('click', (ev) => {
+  const bq = ev.target.closest && ev.target.closest('[data-nq]');
+  if (bq) { S.nqSel = bq.dataset.nq; save('termoNq', S.nqSel); render(); return; }
   const b = ev.target.closest && ev.target.closest('#painelFluxo button'); if (!b) return;
   if (b.dataset.aba) { S.aba = b.dataset.aba; save('termoAba', S.aba); }
   if (b.dataset.modo) { S.modoFluxo = b.dataset.modo; save('termoModo', S.modoFluxo); }
@@ -1782,7 +1789,7 @@ async function carregarUsa() {
 }
 function render() {
   mostrarVencAuto();
-  try { renderTermo('WIN'); renderTermo('WDO'); renderTermo('NQ'); renderTermo('MYM'); renderFluxoPainel(); renderCena(); } catch (e) { console.warn(e); }
+  try { renderTermo('WIN'); renderTermo('WDO'); renderTermo(S.nqSel); renderTermo('MYM'); renderFluxoPainel(); renderCena(); } catch (e) { console.warn(e); }
   // modo semaforo: avisa o terminal (para pintar o fundo do grafico)
   if (MINI && window.parent !== window && S.termo) { try { window.parent.postMessage({ tipo: 'qt-semaforo', estado: S.termo, em: Date.now(), altura: Math.ceil(document.getElementById('termoCard').getBoundingClientRect().height) + 6 }, '*'); } catch (e) { /* ok */ } }
   const dg = S.diag || {};
@@ -1867,7 +1874,7 @@ function montarNiveis() {
     const nv = (v) => (typeof v === 'number' && isFinite(v)) ? v : NaN;
     const auto = Object.entries(g).map(([tk, a]) => ({ tk, regime: a.regime, flip: nv(a.flip), emMin: nv(a.emMin), emMax: nv(a.emMax), pw1: nv(a.pw1), cw1: nv(a.cw1), block: nv(a.block), sig1: nv(a.sig1), auto: true, unit: tk === 'WIN' ? 'ibov' : 'nat', g: a }));
     base = base.filter(l => !g[l.tk] && !(l.placeholder && g[l.tk]));
-    const ordem = ['WIN', 'WDO', 'BIT', 'ES', 'NQ', 'MYM', 'QQQ', 'BOVA11', 'EWZ', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
+    const ordem = ['WIN', 'WDO', 'BIT', 'ES', 'NQ', 'MNQ', 'MYM', 'QQQ', 'BOVA11', 'EWZ', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
     base = auto.concat(base).sort((a, b) => (ordem.indexOf(a.tk) + 1 || 99) - (ordem.indexOf(b.tk) + 1 || 99));
   }
   return base;
