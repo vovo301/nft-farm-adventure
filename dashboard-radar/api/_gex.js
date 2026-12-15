@@ -352,7 +352,7 @@ const US_CBOE = {
   // QQQ (ETF do Nasdaq 100): níveis no próprio QQQ, em US$
   QQQ: { arq: 'QQQ', re: /^QQQ(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nome: 'QQQ (Nasdaq 100)', passo: 0.01 },
 };
-export async function gexUsCboe(tk, precoFut) {
+export async function gexUsCboe(tk, precoFut, escala) {
   const c = US_CBOE[tk]; if (!c) return null;
   const r = await fetch(`https://cdn.cboe.com/api/global/delayed_quotes/options/${c.arq}.json`);
   if (!r.ok) throw new Error('Cboe HTTP ' + r.status);
@@ -368,7 +368,8 @@ export async function gexUsCboe(tk, precoFut) {
   if (opts.length < 6) return null;
   const n = niveis(opts, S0, 0.04, false, null); if (!n) return null;
   const k0 = c.razao || 1, passo = c.passo || 0.25;
-  const e = precoFut > 0 && Math.abs(precoFut / (S0 * k0) - 1) < 0.05 ? precoFut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e / passo) * passo : v);
+  // escala do servidor (futuro x subjacente no mesmo minuto) e melhor que o preco de agora / S0 da Cboe (15 min atrasado)
+  const e = escala > 0 && Math.abs(escala / k0 - 1) < 0.05 ? escala : precoFut > 0 && Math.abs(precoFut / (S0 * k0) - 1) < 0.05 ? precoFut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e / passo) * passo : v);
   return {
     ...n, flip: x(n.flip), emMin: x(n.emMin), emMax: x(n.emMax), pw1: x(n.pw1), cw1: x(n.cw1), block: x(n.block), sig1: x(n.sig1), spotRef: x(n.spotRef),
     strikes: n.strikes.map((k) => ({ ...k, k: x(k.k) })), perfil: n.perfil.map((p) => ({ ...p, s: x(p.s) })),
@@ -418,7 +419,15 @@ export async function gexUsNasdaq(tk) {
   const nv = niveis(opts, S0, 0.04, false, null); if (!nv) return null;
   let fut = NaN;
   if (c.fut) try { const y = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(contratoAtual(c.fut.replace('=F', '')))}?interval=1d&range=1d`, 15000)); fut = y.chart.result[0].meta.regularMarketPrice; } catch (e) { /* sem futuro: fica no indice */ }
-  const passo = c.passo || 0.25, e = fut > 0 ? fut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e / passo) * passo : v);
+  // razao no MESMO minuto (futuro x subjacente no Yahoo): o S0 da Nasdaq pode estar parado (pre-mercado/atraso) e deslocava os strikes
+  let e = fut > 0 ? fut / S0 : 1;
+  if (c.fut) try {
+    const ler = async (s) => { const y = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}?interval=1m&range=5d`, 15000)).chart.result[0], cl = y.indicators.quote[0].close, m = new Map(); (y.timestamp || []).forEach((t, i) => { if (cl[i] > 0) m.set(t - (t % 60), cl[i]); }); return m; };
+    const [F, U] = await Promise.all([ler(contratoAtual(c.fut.replace('=F', ''))), ler(c.sym === 'NDX' ? '^NDX' : c.sym)]);
+    const ts = [...U.keys()].filter((t) => F.has(t)).sort((a, b) => b - a).slice(0, 15);
+    if (ts.length >= 3) { const rs = ts.map((t) => F.get(t) / U.get(t)).sort((a, b) => a - b); e = rs[Math.floor(rs.length / 2)]; }
+  } catch (err) { /* fica a razao pelo preco de agora */ }
+  const passo = c.passo || 0.25, x = (v) => (isFinite(v) ? Math.round(v * e / passo) * passo : v);
   return {
     ...nv, flip: x(nv.flip), emMin: x(nv.emMin), emMax: x(nv.emMax), pw1: x(nv.pw1), cw1: x(nv.cw1), block: x(nv.block), sig1: x(nv.sig1), spotRef: x(nv.spotRef),
     strikes: nv.strikes.map((k) => ({ ...k, k: x(k.k) })), perfil: nv.perfil.map((p) => ({ ...p, s: x(p.s) })),

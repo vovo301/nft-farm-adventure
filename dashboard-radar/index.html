@@ -1827,7 +1827,7 @@ async function carregarUsa() {
   const m = await import('./api/_gex.js?v=' + Math.floor(Date.now() / 3600e3)), ok = [], falha = [];
   for (const tk of EUA) {
     try {
-      const fut = S.quotes[tk] && S.quotes[tk].price, e = await m.gexUsCboe(tk, fut);
+      const fut = S.quotes[tk] && S.quotes[tk].price, e = await m.gexUsCboe(tk, fut, (S.escalaUs || {})[tk]);
       if (!e) { falha.push(tk + ' sem opções'); continue; }
       if (!S.gex) S.gex = { ativos: {}, dataArquivos: new Date().toISOString().slice(0, 10), geradoEm: new Date().toISOString(), avisos: [] };
       S.gex.ativos[tk] = e;
@@ -1944,7 +1944,7 @@ async function carregarGex() {
   for (const u of fontes) {
     try {
       const d = await getJSON(u + (u.endsWith('.json') ? '?t=' + Math.floor(Date.now() / 3600e3) : ''), 70000);
-      if (d && d.ativos && Object.keys(d.ativos).length) { S.gex = d; S.gexFonte = u.endsWith('.json') ? 'arquivo diário' : 'servidor'; break; }
+      if (d && d.ativos && Object.keys(d.ativos).length) { S.gex = d; S.escalaUs = {}; for (const tk of ['ES', 'NQ', 'MNQ', 'MYM']) { const a = d.ativos[tk]; if (a && a.escala > 0 && Date.now() - Date.parse(a.geradoEm || d.geradoEm) < 2 * 864e5) S.escalaUs[tk] = a.escala; } S.gexFonte = u.endsWith('.json') ? 'arquivo diário' : 'servidor'; break; }
     } catch (e) { S.diag.gex = `⚠ ${u}: ${e.message}`; }
   }
   if (S.gex) S.diag.gex = `✔ ${Object.keys(S.gex.ativos).join(', ')} · fechamento B3 de ${S.gex.dataArquivos.split('-').reverse().slice(0, 2).join('/')} (${S.gexFonte})${S.gex.avisos && S.gex.avisos.length ? ' · ⚠ ' + S.gex.avisos.join(' · ') : ''}`;
