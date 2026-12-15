@@ -3,15 +3,18 @@
 //   nLoss = KeyValue x ATR(PeriodoATR) (ATR de Wilder)
 //   linha de stop ATR: so anda a favor e vira quando o preco cruza
 //   candle verde = preco acima da linha (comprado), vermelho = abaixo (vendido)
-// Sinais: COMPRA = ponto verde-limao abaixo da minima + candle amarelo; VENDA = ponto rosa acima da maxima + candle rosa.
+// Sinais: escreve "C" (compra, verde) no fundo do candle e "V" (venda, rosa) no topo, com PlotText.
 // IMPORTANTE: ao inserir, marque para sobrepor ao grafico de precos (senao abre numa janela separada embaixo).
-// Se os pontos de Compra/Venda nao aparecerem: Propriedades do indicador > Compra e Venda > estilo Ponto (ou Seta) e espessura 4.
+// Se o texto sair no lugar trocado (C em cima, V embaixo), troque os parametros PosCompra e PosVenda.
 input
   KeyValue(1.0);
   PeriodoATR(10);
   HeikinAshi(0);   // 0 = fechamento normal; 1 = fechamento do Heikin Ashi
+  PosCompra(1);    // posicao do texto de compra (abaixo do candle)
+  PosVenda(0);     // posicao do texto de venda (acima do candle)
+  TamanhoTexto(10);
 var
-  n, tr, xATR, nLoss, src, trail, dist : Float;
+  n, tr, xATR, nLoss, src, trail : Float;
 begin
   n := n[1] + 1;
   // ATR de Wilder (igual ao atr() do Pine): media simples nas primeiras velas, depois suavizacao de Wilder
@@ -43,22 +46,17 @@ begin
       SetPlotColor(1, clRed);
       PaintBar(clRed);
     end;
-    dist := xATR * 0.5;
     // COMPRA: o preco cruza a linha para cima (marca no fundo do candle)
     if (src > trail) and (src[1] <= trail[1]) and (n > PeriodoATR + 1) then
     begin
-      Plot2(Low - dist);
+      PlotText("C", clLime, PosCompra, TamanhoTexto);
       PaintBar(clYellow);
-    end
-    else NoPlot(2);
+    end;
     // VENDA: o preco cruza a linha para baixo (marca no topo do candle)
     if (src < trail) and (src[1] >= trail[1]) and (n > PeriodoATR + 1) then
     begin
-      Plot3(High + dist);
+      PlotText("V", clFuchsia, PosVenda, TamanhoTexto);
       PaintBar(clFuchsia);
-    end
-    else NoPlot(3);
+    end;
   end;
-  SetPlotColor(2, clLime); SetPlotWidth(2, 4);
-  SetPlotColor(3, clFuchsia); SetPlotWidth(3, 4);
 end;

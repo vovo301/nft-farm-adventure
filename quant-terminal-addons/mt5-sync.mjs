@@ -282,7 +282,12 @@ async function ciclo() {
 function manterUsVivo() {
   try {
     const arq = path.join(RAIZ, 'scripts', 'us-sync.mjs'); if (!fs.existsSync(arq)) return;
-    let vivo = false; try { vivo = Date.now() - JSON.parse(fs.readFileSync(path.join(RAIZ, 'data', 'us-sync-vivo.json'), 'utf8')).em < 20000; } catch { /* nao esta rodando */ }
+    let vivo = false, tr = null; try { tr = JSON.parse(fs.readFileSync(path.join(RAIZ, 'data', 'us-sync-vivo.json'), 'utf8')); vivo = Date.now() - tr.em < 20000; } catch { /* nao esta rodando */ }
+    // um us-sync antigo (de antes do Atualizar extras) continua rodando escondido: fecha ele para ligar o novo
+    if (vivo && tr && tr.pid) {
+      const ver = (/versao: *([0-9]+)/.exec(fs.readFileSync(arq, 'utf8').slice(0, 200)) || [])[1] || '';
+      if (ver && String(tr.versao || '') !== ver) { try { process.kill(tr.pid); console.log('us-sync antigo fechado (versao ' + (tr.versao || '?') + ' -> ' + ver + ')'); } catch { /* ja saiu */ } try { fs.unlinkSync(path.join(RAIZ, 'data', 'us-sync-vivo.json')); } catch { /* ok */ } vivo = false; manterUsVivo.em = 0; }
+    }
     if (vivo || Date.now() - (manterUsVivo.em || 0) < 60000) return;
     manterUsVivo.em = Date.now();
     import('node:child_process').then(({ spawn }) => {

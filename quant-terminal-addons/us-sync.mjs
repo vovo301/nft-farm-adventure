@@ -1,4 +1,4 @@
-// versao: 15
+// versao: 16
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -447,9 +447,13 @@ if (iVivo >= 0) {
     return novas.map((t) => { const [o, h, l, c] = m.get(t); return { time: t, open: arr(o ?? c), high: arr(h ?? c), low: arr(l ?? c), close: arr(c), volume: 0 }; });
   };
   const yahoo = { velas: {}, atualizado: {}, anterior: {} }; let emYahoo = 0;
+  // arquivo atualizado (Atualizar extras): este processo antigo sai e o mt5-sync liga o novo em ate 15 s
+  const meuArq = fileURLToPath(import.meta.url), verDe = () => { try { return (/versao: *([0-9]+)/.exec(fs.readFileSync(meuArq, 'utf8').slice(0, 200)) || [])[1] || ''; } catch { return ''; } };
+  const minhaVer = verDe(); let emVer = Date.now();
   while (Date.now() < ate) {
+    if (Date.now() - emVer > 15000) { emVer = Date.now(); const v = verDe(); if (v && v !== minhaVer) { console.log('Ao vivo: us-sync atualizado, reiniciando'); break; } }
     if (outro()) { console.log('Ao vivo: outro us-sync ja esta rodando'); break; }
-    gravarSeguro(trava, JSON.stringify({ pid: eu, em: Date.now() }));
+    gravarSeguro(trava, JSON.stringify({ pid: eu, em: Date.now(), versao: minhaVer }));
     let mudou = lerRT();
     const aoVivo = Object.keys(rt).filter((A) => Date.now() - rt[A].em < 10000);
     // Yahoo: a cada 5 s sem tempo real; a cada 20 s com (so completa as velas fechadas)
