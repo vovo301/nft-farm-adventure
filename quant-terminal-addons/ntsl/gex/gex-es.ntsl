@@ -1,0 +1,46 @@
+// Radar GEX -> BlackArrow | ES | niveis de 15/12/2026, 12:36:01 (Brasilia)
+// Regime: AMP | Strikes: verde = gamma de call domina, vermelho = put domina
+// Como usar: Editor de estrategias > Novo > Indicador, cole tudo, compile e arraste para o grafico do ES.
+// Para atualizar: gere de novo no radar e cole por cima (ou mude os valores em Parametros). 0 = linha desligada.
+input
+  Flip(7294);
+  CallWall(7158.25);
+  PutWall(6956.75);
+  Bloco(7057.5);
+  EMMax(7233.25);
+  EMMin(6830.25);
+  Sigma1(6899.5);
+  Strike1(7007.25);
+  Strike2(6856);
+  Strike3(6906.25);
+  Strike4(6755);
+  Strike5(6553.5);
+  Strike6(6805.5);
+begin
+  if Flip > 0 then Plot(Flip);
+  if CallWall > 0 then Plot2(CallWall);
+  if PutWall > 0 then Plot3(PutWall);
+  if Bloco > 0 then Plot4(Bloco);
+  if EMMax > 0 then Plot5(EMMax);
+  if EMMin > 0 then Plot6(EMMin);
+  if Sigma1 > 0 then Plot7(Sigma1);
+  if Strike1 > 0 then Plot8(Strike1);
+  if Strike2 > 0 then Plot9(Strike2);
+  if Strike3 > 0 then Plot10(Strike3);
+  if Strike4 > 0 then Plot11(Strike4);
+  if Strike5 > 0 then Plot12(Strike5);
+  if Strike6 > 0 then Plot13(Strike6);
+  SetPlotColor(1, clYellow); SetPlotWidth(1, 3);
+  SetPlotColor(2, clLime); SetPlotWidth(2, 3);
+  SetPlotColor(3, clRed); SetPlotWidth(3, 3);
+  SetPlotColor(4, clAqua); SetPlotWidth(4, 2);
+  SetPlotColor(5, clGray); SetPlotWidth(5, 1);
+  SetPlotColor(6, clGray); SetPlotWidth(6, 1);
+  SetPlotColor(7, clSilver); SetPlotWidth(7, 1);
+  SetPlotColor(8, RGB(170,40,60)); SetPlotWidth(8, 1);
+  SetPlotColor(9, RGB(170,40,60)); SetPlotWidth(9, 1);
+  SetPlotColor(10, RGB(170,40,60)); SetPlotWidth(10, 1);
+  SetPlotColor(11, RGB(170,40,60)); SetPlotWidth(11, 1);
+  SetPlotColor(12, RGB(170,40,60)); SetPlotWidth(12, 1);
+  SetPlotColor(13, RGB(170,40,60)); SetPlotWidth(13, 1);
+end;
