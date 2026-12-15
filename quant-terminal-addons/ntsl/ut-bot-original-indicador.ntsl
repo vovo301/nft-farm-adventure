@@ -1,0 +1,45 @@
+// UT Bot Alerts ORIGINAL (TradingView, QuantNomad) em NTSL - INDICADOR (BlackArrow / Profit)
+// Mesmas regras do Quant Terminal (ut-bot-original.js):
+//   nLoss = KeyValue x ATR(PeriodoATR) (ATR de Wilder)
+//   linha de stop ATR: so anda a favor e vira quando o preco cruza
+//   candle verde = preco acima da linha (comprado), vermelho = abaixo (vendido)
+// Para ver as setas de Buy/Sell no grafico use a ESTRATEGIA (ut-bot-original-estrategia.ntsl).
+input
+  KeyValue(1.0);
+  PeriodoATR(10);
+  HeikinAshi(0);   // 0 = fechamento normal; 1 = fechamento do Heikin Ashi
+var
+  n, tr, xATR, nLoss, src, trail : Float;
+begin
+  n := n[1] + 1;
+  // ATR de Wilder (igual ao atr() do Pine): media simples nas primeiras velas, depois suavizacao de Wilder
+  if n = 1 then tr := High - Low
+  else tr := Max(High - Low, Max(Abs(High - Close[1]), Abs(Low - Close[1])));
+  if n <= PeriodoATR then xATR := (xATR[1] * (n - 1) + tr) / n
+  else xATR := (xATR[1] * (PeriodoATR - 1) + tr) / PeriodoATR;
+  nLoss := KeyValue * xATR;
+
+  if HeikinAshi = 1 then src := (Open + High + Low + Close) / 4
+  else src := Close;
+
+  if n < PeriodoATR then trail := 0
+  else if (src > trail[1]) and (src[1] > trail[1]) then trail := Max(trail[1], src - nLoss)
+  else if (src < trail[1]) and (src[1] < trail[1]) then trail := Min(trail[1], src + nLoss)
+  else if src > trail[1] then trail := src - nLoss
+  else trail := src + nLoss;
+
+  if n > PeriodoATR then
+  begin
+    Plot(trail);
+    if src > trail then
+    begin
+      SetPlotColor(1, clGreen);
+      PaintBar(clGreen);
+    end
+    else
+    begin
+      SetPlotColor(1, clRed);
+      PaintBar(clRed);
+    end;
+  end;
+end;
