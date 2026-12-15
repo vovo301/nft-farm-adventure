@@ -1,10 +1,16 @@
 // Servidor de cotações (Vercel). Busca no Yahoo Finance sem chave e sem CORS.
 // GET /api/quotes  ->  { ts, quotes: { KEY: {price, prev, open, high, low, time, src} }, candles6L: [...], errors }
 
+// futuros dos EUA: o contrato que vence primeiro (o mesmo do BlackArrow), nao o "=F" do Yahoo, que rola antes
+function contratoAtual(raiz, agora = Date.now()) {
+  const d = new Date(agora), suf = raiz === 'MYM' ? '.CBT' : '.CME', sexta = (a, m) => { const d1 = new Date(Date.UTC(a, m, 1)).getUTCDay(); return Date.UTC(a, m, 1 + ((5 - d1 + 7) % 7) + 14, 13, 30); };
+  for (let k = 0; k < 8; k++) { const m0 = d.getUTCMonth() + k, a = d.getUTCFullYear() + Math.floor(m0 / 12), m = m0 % 12; if (m % 3 === 2 && sexta(a, m) > agora) return raiz + 'HMUZ'[(m - 2) / 3] + String(a).slice(2) + suf; }
+  return raiz + '=F';
+}
 const SYMBOLS = {
   IBOV: '^BVSP', BOVA11: 'BOVA11.SA', PETR4: 'PETR4.SA', VALE3: 'VALE3.SA', ITUB4: 'ITUB4.SA',
   BBDC4: 'BBDC4.SA', BBAS3: 'BBAS3.SA', B3SA3: 'B3SA3.SA', ABEV3: 'ABEV3.SA',
-  EWZ: 'EWZ', SPX: '^GSPC', ES: 'ES=F', NQ: 'NQ=F', MNQ: 'MNQ=F', MYM: 'MYM=F', QQQ: 'QQQ', NDX: '^NDX', '6L': '6L=F', USDBRL: 'BRL=X'
+  EWZ: 'EWZ', SPX: '^GSPC', ES: contratoAtual('ES'), NQ: contratoAtual('NQ'), MNQ: contratoAtual('MNQ'), MYM: contratoAtual('MYM'), QQQ: 'QQQ', NDX: '^NDX', '6L': '6L=F', USDBRL: 'BRL=X'
 };
 
 async function chart(sym, withCandles) {

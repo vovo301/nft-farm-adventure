@@ -380,6 +380,16 @@ export async function gexUsCboe(tk, precoFut) {
 
 // ES e NQ no servidor (GitHub/Vercel), onde a Cboe nao responde: cadeia da Nasdaq (SPY para o ES, NDX para o NQ),
 // IV pelo preco medio de cada opcao; niveis convertidos para o futuro pela razao futuro/subjacente (Yahoo)
+// contrato atual (o que vence primeiro, como no BlackArrow): o "NQ=F" do Yahoo passa para o proximo uns dias antes do vencimento
+function terceiraSexta(ano, mes) { const d1 = new Date(Date.UTC(ano, mes, 1)).getUTCDay(); return Date.UTC(ano, mes, 1 + ((5 - d1 + 7) % 7) + 14, 13, 30); }
+export function contratoAtual(raiz, agora = Date.now()) {
+  const d = new Date(agora), suf = raiz === 'MYM' ? '.CBT' : '.CME';
+  for (let k = 0; k < 8; k++) {
+    const m0 = d.getUTCMonth() + k, ano = d.getUTCFullYear() + Math.floor(m0 / 12), mes = m0 % 12;
+    if (mes % 3 === 2 && terceiraSexta(ano, mes) > agora) return raiz + 'HMUZ'[(mes - 2) / 3] + String(ano).slice(2) + suf;
+  }
+  return raiz + '=F';
+}
 const US_NASDAQ = {
   ES: { sym: 'SPY', classe: 'etf', fut: 'ES=F', nome: 'SPY (S&P 500)' }, NQ: { sym: 'NDX', classe: 'index', fut: 'NQ=F', nome: 'Nasdaq 100 (NDX)' },
   MNQ: { sym: 'NDX', classe: 'index', fut: 'MNQ=F', nome: 'Nasdaq 100 (NDX)' },
@@ -407,7 +417,7 @@ export async function gexUsNasdaq(tk) {
   preencherIv(opts);
   const nv = niveis(opts, S0, 0.04, false, null); if (!nv) return null;
   let fut = NaN;
-  if (c.fut) try { const y = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(c.fut)}?interval=1d&range=1d`, 15000)); fut = y.chart.result[0].meta.regularMarketPrice; } catch (e) { /* sem futuro: fica no indice */ }
+  if (c.fut) try { const y = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(contratoAtual(c.fut.replace('=F', '')))}?interval=1d&range=1d`, 15000)); fut = y.chart.result[0].meta.regularMarketPrice; } catch (e) { /* sem futuro: fica no indice */ }
   const passo = c.passo || 0.25, e = fut > 0 ? fut / S0 : 1, x = (v) => (isFinite(v) ? Math.round(v * e / passo) * passo : v);
   return {
     ...nv, flip: x(nv.flip), emMin: x(nv.emMin), emMax: x(nv.emMax), pw1: x(nv.pw1), cw1: x(nv.cw1), block: x(nv.block), sig1: x(nv.sig1), spotRef: x(nv.spotRef),
