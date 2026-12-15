@@ -1,4 +1,4 @@
-// versao: 11
+// versao: 12
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -362,10 +362,11 @@ if (iVivo >= 0) {
   const arqCot = path.join(DADOS, 'profit', 'cotacoes.json');
   const rt = {}; let emRT = 0;
   // diagnostico para o aviso no grafico: a ponte esta gravando? quais linhas a planilha tem?
-  const diag = { cotEm: null, nomes: [], achados: {} };
+  const diag = { cotEm: null, nomes: [], achados: {}, na: [], formula: '' };
   const lerRT = () => {
     let c; try { c = JSON.parse(fs.readFileSync(arqCot, 'utf8')); } catch { diag.cotEm = null; return false; }
     diag.cotEm = c && c.em || null; diag.nomes = Object.keys((c && c.ativos) || {}).slice(0, 30);
+    diag.na = (c && c.na) || []; diag.formula = (c && c.formula) || '';
     for (const A of Object.keys(NOMES)) { const k = diag.nomes.find((n) => NOMES[A].some((re) => re.test(n))); if (k) diag.achados[A] = k; else delete diag.achados[A]; }
     if (!c || !(Date.now() - c.em < 10000) || c.em === emRT) return false;
     emRT = c.em; let mudou = false;

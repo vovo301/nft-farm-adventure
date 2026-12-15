@@ -230,7 +230,7 @@ $falhas = 0
 $arqStatus = Join-Path $pasta 'status.txt'
 $gravados = @{ WIN = 0; WDO = 0; BIT = 0 }; $leitura = @{}; $ultimoStatus = [DateTime]::MinValue
 $quedas = @{ WIN = 0; WDO = 0; BIT = 0 }
-$ultimaCot = [DateTime]::MinValue; $arqCot = Join-Path $pasta 'cotacoes.json'; $tmpCot = Join-Path $pasta 'cotacoes.tmp'
+$ultimaCot = [DateTime]::MinValue; $ultimoRefazer = [DateTime]::MinValue; $arqCot = Join-Path $pasta 'cotacoes.json'; $tmpCot = Join-Path $pasta 'cotacoes.tmp'
 $principais = @($fontes | Where-Object { -not $_.extra })
 $saltos = @{ WIN = 0; WDO = 0; BIT = 0 } # saltos de preco suspeitos seguidos # "Quantidade" que cai = e a do ultimo negocio, nao o total do dia
 while ($true) {
@@ -298,16 +298,27 @@ while ($true) {
   # ultimo preco de todas as linhas (WIN, WDO, DI1F29, ESFUT, NQFUT, QQQ...) a cada 0,5 s: o Radar, o semaforo e os graficos dos EUA leem
   if (([DateTime]::UtcNow - $ultimaCot).TotalMilliseconds -ge 500) {
     $ultimaCot = [DateTime]::UtcNow
-    $partes = @()
+    $partes = @(); $naNomes = @(); $naFormula = ''
     foreach ($f in $fontes) {
       $v = [double]::NaN
+      # celula com #N/A: o RTD do Excel nao recebe nada da plataforma (anota o nome e a formula para o aviso no grafico)
+      try { $cel = $f.sh.Cells.Item($f.lin, $f.col.ult); if (("" + $cel.Text) -like '#N/A*' -or ("" + $cel.Text) -eq 'N/A') { $naNomes += (($f.nome -split '_')[0]); if (-not $naFormula) { $naFormula = "" + $cel.Formula } } } catch { }
       try { $v = Num $f.sh.Cells.Item($f.lin, $f.col.ult).Value2 } catch { }
       $vr = [double]::NaN
       if ($f.col.var) { try { $vr = Num $f.sh.Cells.Item($f.lin, $f.col.var).Value2 } catch { } }
       $vrTxt = if ([double]::IsNaN($vr)) { 'null' } else { $vr.ToString($inv) }
       if ($v -gt 0) { $partes += ('"' + (($f.nome -split '_')[0]) + '":[' + $v.ToString($inv) + ',' + $vrTxt + ']') }
     }
-    $js = '{"em":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ',"ativos":{' + ($partes -join ',') + '}}'
+    # tudo #N/A: pede ao Excel para refazer a conexao RTD (no maximo a cada 60 s)
+    if ($naNomes.Count -and ([DateTime]::UtcNow - $ultimoRefazer).TotalSeconds -ge 60) {
+      $ultimoRefazer = [DateTime]::UtcNow
+      try { $wb.Application.RTD.RefreshData() } catch { }
+      try { $wb.Application.CalculateFull() } catch { }
+      Write-Host ("Aviso: o Excel mostra #N/A em " + ($naNomes -join ', ') + " (formula: " + $naFormula + "). Pedi para o Excel reconectar.")
+    }
+    $naJs = ($naNomes | ForEach-Object { '"' + ($_ -replace '[\\"]', '') + '"' }) -join ','
+    $fJs = ($naFormula -replace '\\', '\\' -replace '"', '\"')
+    $js = '{"em":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ',"ativos":{' + ($partes -join ',') + '},"na":[' + $naJs + '],"formula":"' + $fJs + '"}'
     try { [IO.File]::WriteAllText($tmpCot, $js); Move-Item -LiteralPath $tmpCot -Destination $arqCot -Force } catch { try { [IO.File]::WriteAllText($arqCot, $js) } catch { } }
   }
   if (([DateTime]::UtcNow - $ultimoStatus).TotalSeconds -ge 2) {

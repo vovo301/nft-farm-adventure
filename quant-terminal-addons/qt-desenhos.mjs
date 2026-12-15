@@ -465,7 +465,7 @@ function aplicarPosicaoChart(b) {
 }
 
 // index.html: o semaforo (versao compacta do Radar, ?semaforo=1) em cima das abas do painel da direita
-const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/225ecb2f507a4942a773a5b0f58a1047dbdfdf66/dashboard-radar/index.html?semaforo=1';
+const RADAR_SEMAFORO = 'https://raw.githack.com/vovo301/nft-farm-adventure/9152afb7812fd67d211e2176741766261e71df60/dashboard-radar/index.html?semaforo=1';
 const SEMAFORO_HTML = `<!-- gex-sync semaforo --><div id="qtSemaforo" style="border-bottom:1px solid var(--border);position:relative">
           <button id="qtSemaforoBtn" type="button" title="Recolher / mostrar o semaforo" style="position:absolute;right:4px;top:2px;z-index:2;font-size:10px;padding:0 5px;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.4);border-radius:4px;cursor:pointer" onclick="var f=document.getElementById('qtSemaforoFrame');var r=f.style.display==='none';f.style.display=r?'block':'none';this.textContent=r?'\u25B2':'\u25BC semaforo';try{localStorage.setItem('qtSemaforoRecolhido',r?'0':'1')}catch(e){}">\u25B2</button>
           <iframe id="qtSemaforoFrame" src="${RADAR_SEMAFORO}" onload="globalThis.QT_FLUXO_EM=0;this.style.background='transparent'" scrolling="no" style="width:100%;height:260px;border:0;display:block;background:transparent;overflow:hidden"></iframe>
@@ -623,6 +623,8 @@ const VIVO_APP = `    // >>> gex-sync vivo
                 const atr = "<b style='color:#fbbf24'>" + A + ": ATRASADO ~10 min (Yahoo)</b> - ";
                 if (cot === null) return atr + "a ponte do Excel nao esta gravando precos (data/profit/cotacoes.json nao existe). Ligue Dados > Tempo real e deixe o Excel com a planilha do BlackArrow aberta.";
                 if (cot > 10) return atr + "a planilha parou de mandar precos ha " + cot + " s (o Excel fechou ou o RTD do BlackArrow parou).";
+                const naA = (D.na || []).find((n) => new RegExp("^(@|CME[:._-]?)?(M?" + (A === "MYM" ? "MYM|YM" : A === "QQQ" ? "QQQ" : A) + ")").test(n));
+                if (naA) return atr + "o Excel mostra #N/A na linha " + naA + ": o BlackArrow nao esta mandando dados para a planilha (formula: " + String(D.formula || "?").replace(/</g, "&lt;") + ").";
                 if (!(D.achados && D.achados[A])) return atr + "a planilha esta mandando, mas nao achei a linha do " + A + ". Linhas lidas: " + ((D.nomes || []).join(", ") || "nenhuma");
                 return atr + "a linha " + D.achados[A] + " esta com o preco parado (mercado fechado ou RTD sem atualizar).";
               });
