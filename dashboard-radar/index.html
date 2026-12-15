@@ -385,7 +385,7 @@
     <div class="mbox">
       <div class="mhead">
         <div class="row"><span class="tk" id="mTk">--</span><span class="px" id="mPx" style="font-size:1.15rem;font-weight:800"></span><span class="reg na" id="mRegPill">--</span></div>
-        <div class="row"><span class="src" id="mSrc">--</span><button class="mclose" id="mClose" type="button" aria-label="Fechar">✕ Fechar</button></div>
+        <div class="row"><span class="src" id="mSrc">--</span><button class="mclose" id="mNtsl" type="button" title="Copia um indicador NTSL com Flip, Call/Put Wall, bloco, Expected Move e os maiores strikes deste ativo, para colar no BlackArrow/Profit">⇢ BlackArrow (NTSL)</button><button class="mclose" id="mClose" type="button" aria-label="Fechar">✕ Fechar</button></div>
       </div>
       <div id="mRuler"></div>
       <div class="mgrid">
@@ -603,7 +603,15 @@ function winInfo() {
 }
 function precoAtivo(tk) {
   if (tk === 'WIN') { const w = winInfo(); return w ? { price: w.price, prev: w.prev, time: w.time, src: w.real ? 'B3' : w.manual ? 'MANUAL' : 'CALC' } : null; }
+  const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null;
+  if (E && E.preco > 0) return { ...(S.quotes[tk] || {}), price: E.preco, prev: E.anterior || (S.quotes[tk] || {}).prev, time: S.euaEm, src: srcEua(E) };
   return S.quotes[tk] || null;
+}
+function srcEua(E) { return E.tempoReal ? 'BLACKARROW' : E.estimado ? 'AO VIVO (est. ' + E.estimado + ')' : 'TERMINAL'; }
+// preco ao vivo do ES/NQ/MNQ/MYM/QQQ que o Quant Terminal manda (semaforo por mensagem, ou o radar no navegador pelo localhost)
+function aplicarEua(dados) {
+  S.eua = { ...dados }; S.euaEm = Date.now();
+  for (const [tk, E] of Object.entries(dados)) if (E && E.preco > 0) S.quotes[tk] = { ...(S.quotes[tk] || {}), price: E.preco, prev: E.anterior || (S.quotes[tk] || {}).prev, time: Date.now(), src: srcEua(E) };
 }
 function niveisAtivo(L) {
   if (L.tk === 'WIN' && (L.unit === 'ibov' || (!L.auto && $('winUnit').value === 'ibov'))) {
@@ -1214,6 +1222,50 @@ function ligarHover(p) {
   gauge.addEventListener('mouseleave', esconderTip);
 }
 // ---------- Painel ampliado ----------
+// PONTE PARA O BLACKARROW/PROFIT: o NTSL nao le arquivo nem internet, entao o radar gera um indicador com os niveis de agora
+// (como inputs, da para editar la) e copia para colar no editor de estrategias. Colar de novo quando o GEX mudar.
+function gerarNtsl(tk) {
+  const L0 = (S.levels || []).find((l) => l.tk === tk); if (!L0) return null;
+  const L = niveisAtivo(L0), g = L0.g, A = precoAtivo(tk);
+  const tick = { WIN: 5, WDO: 0.5, ES: 0.25, NQ: 0.25, MNQ: 0.25, MYM: 1, BIT: 1 }[tk] || 0.01;
+  const rd = (v) => isFinite(v) && v > 0 ? +(Math.round(v / tick) * tick).toFixed(tick < 1 ? 2 : 0) : 0;
+  let ks = [];
+  if (g) { const d = gexDados({ L: L0, price: A && A.price }); if (d) ks = d.ks.filter((e) => Math.abs(e.k / d.P - 1) <= 0.08).sort((a, b) => Math.abs(b.call + b.put) - Math.abs(a.call + a.put)); }
+  const ins = [['Flip', L.flip, 'clYellow', 3], ['CallWall', L.cw1, 'clLime', 3], ['PutWall', L.pw1, 'clRed', 3], ['Bloco', L.block, 'clAqua', 2], ['EMMax', L.emMax, 'clGray', 1], ['EMMin', L.emMin, 'clGray', 1], ['Sigma1', L.sig1, 'clSilver', 1]];
+  const ja = new Set(ins.map((x) => rd(x[1])));
+  ks.filter((e) => !ja.has(rd(e.k))).slice(0, 6).forEach((e, i) => ins.push(['Strike' + (i + 1), e.k, e.call + e.put >= 0 ? 'RGB(0,150,80)' : 'RGB(170,40,60)', 1]));
+  const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const n = (i) => (i ? 'Plot' + (i + 1) : 'Plot');
+  return [
+    `// Radar GEX -> BlackArrow | ${tk} | niveis de ${quando} (Brasilia)`,
+    `// Regime: ${L.regime || '?'} | Strikes: verde = gamma de call domina, vermelho = put domina`,
+    `// Como usar: Editor de estrategias > Novo > Indicador, cole tudo, compile e arraste para o grafico do ${tk}.`,
+    `// Para atualizar: gere de novo no radar e cole por cima (ou mude os valores em Parametros). 0 = linha desligada.`,
+    'input',
+    ...ins.map(([k, v]) => `  ${k}(${rd(v)});`),
+    'begin',
+    ...ins.map(([k], i) => `  if ${k} > 0 then ${n(i)}(${k});`),
+    ...ins.map(([, , c, w], i) => `  SetPlotColor(${i + 1}, ${c}); SetPlotWidth(${i + 1}, ${w});`),
+    'end;',
+    '',
+  ].join('\r\n');
+}
+async function copiarNtsl(tk) {
+  const txt = gerarNtsl(tk); if (!txt) return;
+  let ok = false; try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) { /* sem permissao: mostra para copiar na mao */ }
+  let box = document.getElementById('ntslBox');
+  if (!box) {
+    box = document.createElement('div'); box.id = 'ntslBox';
+    box.style.cssText = 'position:fixed;inset:5% 5% auto 5%;z-index:9999;background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px;color:#e2e8f0;font:13px sans-serif;box-shadow:0 10px 40px #000a';
+    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><b id="ntslTit"></b><span><button type="button" id="ntslBaixar" class="mclose">Baixar .ntsl</button> <button type="button" id="ntslFechar" class="mclose">✕</button></span></div><textarea id="ntslTxt" readonly style="width:100%;height:55vh;background:#020617;color:#cbd5e1;border:1px solid #1e293b;border-radius:6px;font:12px monospace;padding:8px;box-sizing:border-box"></textarea>';
+    document.body.appendChild(box);
+    box.querySelector('#ntslFechar').onclick = () => { box.style.display = 'none'; };
+  }
+  box.style.display = 'block';
+  box.querySelector('#ntslTit').textContent = (ok ? '✓ Copiado! ' : 'Selecione e copie (Ctrl+A, Ctrl+C). ') + 'Cole no editor de estratégias do BlackArrow como novo indicador (' + tk + ').';
+  const ta = box.querySelector('#ntslTxt'); ta.value = txt; if (!ok) { ta.focus(); ta.select(); }
+  box.querySelector('#ntslBaixar').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = 'gex-' + tk.toLowerCase() + '.ntsl'; a.click(); };
+}
 function abrirPainel(tk) { S.sel = tk; S.modal = true; $('modal').hidden = false; document.body.style.overflow = 'hidden'; render(); $('mClose').focus(); }
 function fecharPainel() { S.modal = false; $('modal').hidden = true; document.body.style.overflow = ''; esconderTip(); const c = document.querySelector(`.asset[data-tk="${S.sel}"]`); if (c) c.focus(); }
 function renderPainel(list) {
@@ -1631,7 +1683,7 @@ const biCurto = (v) => { const a = Math.abs(v); return (v >= 0 ? '+' : '−') + 
 const CORES_CORR = ['#facc15', '#10b981', '#38bdf8', '#f472b6', '#a78bfa', '#fb923c', '#ef4444', '#2dd4bf', '#e5e7eb', '#84cc16'];
 S.aba = load('termoAba', 'WIN'); S.modoFluxo = load('termoModo', 'pos'); S.corrAtivo = load('termoCorr', 'indice');
 S.eua = null;
-window.addEventListener('message', (ev) => { const d = ev.data; if (!d || d.tipo !== 'qt-eua' || !d.dados) return; S.eua = { ...d.dados }; S.euaEm = Date.now(); if (Date.now() - (S.euaRender || 0) > 2000) { S.euaRender = Date.now(); try { renderTermo(S.nqSel); renderTermo('MYM'); if (S.aba === 'EUA') renderFluxoPainel(); } catch (e) { console.warn(e); } } });
+window.addEventListener('message', (ev) => { const d = ev.data; if (!d || d.tipo !== 'qt-eua' || !d.dados) return; aplicarEua(d.dados); if (Date.now() - (S.euaRender || 0) > 2000) { S.euaRender = Date.now(); try { renderTermo(S.nqSel); renderTermo('MYM'); if (S.aba === 'EUA') renderFluxoPainel(); } catch (e) { console.warn(e); } } });
 function linhaEua(tk) {
   const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = S.quotes[tk];
   const preco = E ? E.preco : q && q.price, ant = E ? E.anterior : q && q.prev, dec = tk === 'MYM' ? 0 : 2;
@@ -1739,6 +1791,7 @@ async function carregarTerminal() {
       const d = await r.json(); if (!d || d.app !== 'quant-terminal') continue;
       T.porta = porta; T.ok = true; T.erro = ''; T.em = Date.now(); T.aoVivo = d.aoVivo;
       if (d.aoVivo) S.precoVivo = { WIN: d.WIN > 0 ? +d.WIN : NaN, WDO: d.WDO > 0 ? +d.WDO : NaN, extras: d.profit || null, dia: d.dia || null, exterior: d.exterior || null, recebido: Date.now() };
+      if (d.eua && Object.keys(d.eua).length) aplicarEua(d.eua);
       if (d.fluxo && d.fluxo.indice) S.fluxo = { ...d.fluxo, recebido: Date.now(), origem: 'terminal' };
       render(); return;
     } catch (e) { T.erro = e.message; }
@@ -1997,6 +2050,7 @@ window.addEventListener('DOMContentLoaded', () => {
   $('assets').addEventListener('click', e => { const c = e.target.closest('.asset'); if (c) abrirPainel(c.dataset.tk); });
   $('assets').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('asset')) { e.preventDefault(); abrirPainel(e.target.dataset.tk); } });
   $('mClose').onclick = fecharPainel;
+  $('mNtsl').onclick = () => { if (S.sel) copiarNtsl(S.sel); };
   $('modal').addEventListener('click', e => { if (e.target.id === 'modal') fecharPainel(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.modal) fecharPainel(); });
   $('btnAsk').onclick = () => perguntar();
