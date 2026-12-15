@@ -1,4 +1,4 @@
-// versao: 18
+// versao: 19
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -353,6 +353,16 @@ export default {
 };
 `;
 }
+// razao futuro/subjacente no MESMO minuto (o preco do subjacente da Nasdaq/Cboe pode estar parado: pre-mercado ou atraso de 15 min,
+// e ai a razao saia ate 0,7% errada e os strikes ficavam deslocados ~200 pontos entre o radar e o terminal)
+async function razaoComum(fSym, uSym) {
+  const ler = async (s) => { const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}?interval=1m&range=5d`, 15000); const r = j.chart.result[0], c = r.indicators.quote[0].close, m = new Map(); (r.timestamp || []).forEach((t, i) => { if (c[i] > 0) m.set(t - (t % 60), c[i]); }); return m; };
+  const [f, u] = await Promise.all([ler(fSym), ler(uSym)]);
+  const ts = [...u.keys()].filter((t) => f.has(t)).sort((a, b) => b - a).slice(0, 15);
+  if (ts.length < 3) throw new Error('sem minutos em comum');
+  const rs = ts.map((t) => f.get(t) / u.get(t)).sort((a, b) => a - b);
+  return rs[Math.floor(rs.length / 2)];
+}
 const cacheOpcoes = {}; // NQ e MNQ usam as mesmas opcoes do NDX: baixa uma vez so
 async function gex(A, precoFut) {
   let o = cacheOpcoes[ATIVOS[A].cboe] || null, erroCboe = '';
@@ -361,7 +371,11 @@ async function gex(A, precoFut) {
   cacheOpcoes[ATIVOS[A].cboe] = o;
   const n = niveis(o.opts, o.S0, 0.04, false, null); if (!n) throw new Error('sem opcoes suficientes');
   // razao futuro/subjacente: o futuro tem o premio dos juros; o SPY vale ~1/10 do S&P
-  const razao = !ATIVOS[A].semConversao && precoFut > 0 ? precoFut / o.S0 : 1;
+  let razao = !ATIVOS[A].semConversao && precoFut > 0 ? precoFut / o.S0 : 1;
+  if (!ATIVOS[A].semConversao) {
+    const und = /cboe/i.test(o.fonte || '') ? ATIVOS[A].yIndice : ({ NDX: '^NDX' }[ATIVOS[A].nasdaq[0]] || ATIVOS[A].nasdaq[0]);
+    try { razao = await razaoComum(await yahooDe(A), und); } catch { /* fica a razao pelo preco de agora */ }
+  }
   gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}.js`), indicador(A, n, razao, o.fonte));
   const st = indicadorStrikes(A, n, razao, o.fonte); if (st) gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}-strikes.js`), st);
   const r = (v) => (isFinite(v) ? Math.round(Math.round(v * razao / ATIVOS[A].tick) * ATIVOS[A].tick * 100) / 100 : undefined);
