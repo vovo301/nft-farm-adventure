@@ -601,7 +601,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
           const ru = await fetch("/custom/qt-vivo-us.json?t=" + Date.now(), { cache: "no-store" });
           const ju = ru.ok ? await ru.json() : null;
           // termometro (semaforo): preco ao vivo do ES, NQ, MYM e QQQ
-          if (ju && semUs && Date.now() - ju.versao < 120000) {
+          if (ju && ju.contrato && semUs && Date.now() - ju.versao < 120000) {
             const eua = {};
             for (const [k, vs] of Object.entries(ju.velas || {})) if (vs && vs.length) eua[k] = { preco: vs[vs.length - 1].close, anterior: (ju.anterior || {})[k] || null, closes: vs.slice(-30).map((v) => v.close), em: (ju.atualizado || {})[k] || ju.versao, tempoReal: !!(ju.tempoReal || {})[k], estimado: (ju.estimado || {})[k] || null };
             try { frUs.contentWindow.postMessage({ tipo: "qt-eua", dados: eua, em: ju.versao }, "*"); } catch { /* ok */ }
@@ -618,10 +618,12 @@ const VIVO_APP = `    // >>> gex-sync vivo
               av.style.display = "block";
               const idade = ju ? Math.round((Date.now() - ju.versao) / 1000) : null, D = (ju && ju.diag) || {}, cot = D.cotEm ? Math.round((Date.now() - D.cotEm) / 1000) : null;
               const linhas = [...new Set(usPanes)].map((A) => {
+                if (ju && !ju.contrato) return "<b style='color:#f87171'>" + A + ": PRECO ERRADO</b> - um leitor antigo (us-sync) ainda esta rodando no vencimento errado. Clique em Atualizar extras e reinicie o terminal; se continuar, reinicie o computador.";
                 if (!ju || idade > 60) return "<b style='color:#f87171'>" + A + ": ATRASADO</b> - o leitor ao vivo (us-sync) esta parado" + (idade ? " ha " + idade + " s" : "") + ". Ligue Dados > Tempo real e reinicie o programa.";
+                const ctr = ju.contrato && ju.contrato[A] ? " [" + String(ju.contrato[A]).split(".")[0] + "]" : "";
                 if (ju.tempoReal && ju.tempoReal[A]) return "<b style='color:#34d399'>" + A + ": TEMPO REAL</b> do BlackArrow (" + ju.tempoReal[A] + ")";
-                const est = ju.estimado && ju.estimado[A] ? "<b style='color:#38bdf8'>" + A + ": AO VIVO ESTIMADO pelo " + ju.estimado[A] + "</b> (ultimos minutos = " + ju.estimado[A] + " x razao; preco exato so com o BlackArrow) - " : "";
-                const atr = est || "<b style='color:#fbbf24'>" + A + ": ATRASADO ~10 min (Yahoo)</b> - ";
+                const est = ju.estimado && ju.estimado[A] ? "<b style='color:#38bdf8'>" + A + ctr + ": AO VIVO ESTIMADO pelo " + ju.estimado[A] + "</b> (ultimos minutos = " + ju.estimado[A] + " x razao; preco exato so com o BlackArrow) - " : "";
+                const atr = est || "<b style='color:#fbbf24'>" + A + ctr + ": ATRASADO ~10 min (Yahoo)</b> - ";
                 if (cot === null) return atr + "a ponte do Excel nao esta gravando precos (data/profit/cotacoes.json nao existe). Ligue Dados > Tempo real e deixe o Excel com a planilha do BlackArrow aberta.";
                 if (cot > 10) return atr + "a planilha parou de mandar precos ha " + cot + " s (o Excel fechou ou o RTD do BlackArrow parou).";
                 const naA = (D.na || []).find((n) => new RegExp("^(@|CME[:._-]?)?(M?" + (A === "MYM" ? "MYM|YM" : A === "QQQ" ? "QQQ" : A) + ")").test(n));
@@ -632,7 +634,7 @@ const VIVO_APP = `    // >>> gex-sync vivo
               av.innerHTML = linhas.join("<br>");
             }
           } catch { /* ok */ }
-          if (ju && ju.versao !== globalThis.QT_VIVO_US?.versao && Date.now() - ju.versao < 60000) {
+          if (ju && ju.contrato && ju.versao !== globalThis.QT_VIVO_US?.versao && Date.now() - ju.versao < 60000) {
             globalThis.QT_VIVO_US = ju;
             for (const p of this.panes) {
               const m = /^CSV:(ES|NQ|MNQ|MYM|QQQ)(?![A-Z])/.exec(p.cfg.symbol || ""); if (!m || p.replay) continue;
@@ -723,7 +725,7 @@ const RADAR_SERVIDOR = `  // >>> gex-sync radar
     const exterior = X.ok && Date.now() - X.ok < 120000 ? X.d : null; // [preco, fechamento de ontem, hora] em base 100
     // ES, NQ, MNQ, MYM e QQQ ao vivo (us-sync): o radar no navegador atualiza o preco a cada 2 s
     const vu = ler("qt-vivo-us.json"), eua = {};
-    if (vu && Date.now() - vu.versao < 120000) for (const [k, vs] of Object.entries(vu.velas || {})) if (vs && vs.length) eua[k] = { preco: vs[vs.length - 1].close, anterior: (vu.anterior || {})[k] || null, closes: vs.slice(-30).map((x) => x.close), em: (vu.atualizado || {})[k] || vu.versao, tempoReal: !!(vu.tempoReal || {})[k], estimado: (vu.estimado || {})[k] || null };
+    if (vu && vu.contrato && Date.now() - vu.versao < 120000) for (const [k, vs] of Object.entries(vu.velas || {})) if (vs && vs.length) eua[k] = { preco: vs[vs.length - 1].close, anterior: (vu.anterior || {})[k] || null, closes: vs.slice(-30).map((x) => x.close), em: (vu.atualizado || {})[k] || vu.versao, tempoReal: !!(vu.tempoReal || {})[k], estimado: (vu.estimado || {})[k] || null };
     return send(res, 200, { app: "quant-terminal", em: v && v.versao, aoVivo: !!(v && v.fonte === "ao-vivo" && Date.now() - v.versao < 30000), WIN: ult("WIN"), WDO: ult("WDO"), BIT: ult("BIT"), dia: { WIN: abre("WIN"), WDO: abre("WDO") }, profit, exterior, eua, fluxo: ler("fluxo-players.json") }, h);
   }
   // <<< gex-sync radar

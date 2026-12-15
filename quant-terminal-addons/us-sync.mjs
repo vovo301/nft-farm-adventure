@@ -1,4 +1,4 @@
-// versao: 16
+// versao: 17
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -132,6 +132,20 @@ async function velas(A) {
   // junta com o que ja estava no arquivo (o Yahoo so da 5 dias de 1 minuto) e guarda 30 dias
   const arq = path.join(IMPORTS, `${A}.csv`), todas = new Map();
   try { for (const l of fs.readFileSync(arq, 'utf8').trim().split('\n').slice(1)) { const p = l.split(','); const t = Date.parse(p[0]) / 1000; if (t > 0) todas.set(t, p.slice(1, 6).map(Number)); } } catch { /* primeira vez */ }
+  // o arquivo antigo pode estar em outro vencimento (ex.: H27 de antes da correcao, ~1% acima): desloca as velas antigas
+  // pela diferenca nas velas em comum (ou entre a ultima antiga e a primeira nova) para nao ficar um degrau de 300 pontos
+  if (todas.size && novas.size && A !== 'QQQ') {
+    const difs = []; for (const [t, v] of novas) { const o = todas.get(t); if (o) difs.push(v[3] - o[3]); }
+    let d = 0;
+    if (difs.length >= 5) { difs.sort((a, b) => a - b); d = difs[Math.floor(difs.length / 2)]; }
+    else { const t0 = Math.min(...novas.keys()), ant = [...todas.keys()].filter((t) => t < t0); if (ant.length) { const ta = Math.max(...ant); if (t0 - ta < 4 * 86400) d = novas.get(t0)[0] - todas.get(ta)[3]; } }
+    const ref = [...novas.values()].pop()[3];
+    if (Math.abs(d) > ref * 0.004) {
+      const tk = ATIVOS[A].tick || 0.01, aj = (x) => Math.round((x + d) / tk) * tk;
+      for (const [t, v] of todas) if (!novas.has(t)) todas.set(t, [aj(v[0]), aj(v[1]), aj(v[2]), aj(v[3]), v[4]]);
+      console.log(`${A}: velas antigas de outro vencimento ajustadas em ${d.toFixed(2)} pontos`);
+    }
+  }
   for (const [t, v] of novas) todas.set(t, v);
   const corte = Date.now() / 1000 - 30 * 86400, f = (v) => Math.round(v * 100) / 100;
   const lista = fecharComBlackArrow(A, limparAjuste([...todas].filter(([t]) => t >= corte).sort((a, b) => a[0] - b[0]).map(([t, v]) => [t, ...v])));
@@ -380,7 +394,18 @@ const iVivo = process.argv.indexOf('--vivo');
 if (iVivo >= 0) {
   const ate = Date.now() + Math.max(10, Math.min(3600, +process.argv[iVivo + 1] || 200)) * 1000;
   const trava = path.join(DADOS, 'us-sync-vivo.json'), eu = process.pid;
-  const outro = () => { try { const t = JSON.parse(fs.readFileSync(trava, 'utf8')); return t.pid !== eu && Date.now() - t.em < 15000 ? t : null; } catch { return null; } };
+  // arquivo atualizado (Atualizar extras): este processo antigo sai e o mt5-sync liga o novo em ate 15 s
+  const meuArq = fileURLToPath(import.meta.url), verDe = () => { try { return (/versao: *([0-9]+)/.exec(fs.readFileSync(meuArq, 'utf8').slice(0, 200)) || [])[1] || ''; } catch { return ''; } };
+  const minhaVer = verDe();
+  const outro = () => {
+    try {
+      const t = JSON.parse(fs.readFileSync(trava, 'utf8'));
+      if (!(t.pid !== eu && Date.now() - t.em < 15000)) return null;
+      // o outro e de uma versao mais velha (vencimento errado, sem estimativa): fecha ele e fica este
+      if (+(t.versao || 0) < +minhaVer) { try { process.kill(t.pid); console.log('Ao vivo: fechei o us-sync antigo (versao ' + (t.versao || '?') + ')'); } catch { /* ja saiu */ } return null; }
+      return t;
+    } catch { return null; }
+  };
   const ultimas = async (A) => {
     const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(await yahooDe(A))}?interval=1m&range=1d${A === 'QQQ' ? '&includePrePost=true' : ''}`, 15000);
     const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [], out = [];
@@ -447,9 +472,7 @@ if (iVivo >= 0) {
     return novas.map((t) => { const [o, h, l, c] = m.get(t); return { time: t, open: arr(o ?? c), high: arr(h ?? c), low: arr(l ?? c), close: arr(c), volume: 0 }; });
   };
   const yahoo = { velas: {}, atualizado: {}, anterior: {} }; let emYahoo = 0;
-  // arquivo atualizado (Atualizar extras): este processo antigo sai e o mt5-sync liga o novo em ate 15 s
-  const meuArq = fileURLToPath(import.meta.url), verDe = () => { try { return (/versao: *([0-9]+)/.exec(fs.readFileSync(meuArq, 'utf8').slice(0, 200)) || [])[1] || ''; } catch { return ''; } };
-  const minhaVer = verDe(); let emVer = Date.now();
+  let emVer = Date.now();
   while (Date.now() < ate) {
     if (Date.now() - emVer > 15000) { emVer = Date.now(); const v = verDe(); if (v && v !== minhaVer) { console.log('Ao vivo: us-sync atualizado, reiniciando'); break; } }
     if (outro()) { console.log('Ao vivo: outro us-sync ja esta rodando'); break; }
@@ -464,8 +487,9 @@ if (iVivo >= 0) {
       mudou = true;
     }
     if (mudou) {
-      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {}, estimado: {}, diag: { ...diag, achados: { ...diag.achados } } };
+      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {}, estimado: {}, contrato: {}, diag: { ...diag, achados: { ...diag.achados } } };
       for (const A of Object.keys(ATIVOS)) {
+        vivo.contrato[A] = (escolhaContrato[A] && escolhaContrato[A].sym) || '';
         const y = yahoo.velas[A] || [], R = aoVivo.includes(A) ? rt[A] : null;
         // mercado fechado e sem negocios novos: mesma regra do arquivo de velas (fecha no ultimo preco do BlackArrow)
         const RF = rt[A];
