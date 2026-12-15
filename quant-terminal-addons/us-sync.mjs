@@ -1,4 +1,4 @@
-// versao: 17
+// versao: 18
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -429,7 +429,7 @@ if (iVivo >= 0) {
     let c; try { c = JSON.parse(fs.readFileSync(arqCot, 'utf8')); } catch { diag.cotEm = null; return false; }
     diag.cotEm = c && c.em || null; diag.nomes = Object.keys((c && c.ativos) || {}).slice(0, 30);
     diag.na = (c && c.na) || []; diag.formula = (c && c.formula) || '';
-    for (const A of Object.keys(NOMES)) { const k = diag.nomes.find((n) => NOMES[A].some((re) => re.test(n))); if (k) diag.achados[A] = k; else delete diag.achados[A]; }
+    for (const A of Object.keys(NOMES)) { let k; for (const re of NOMES[A]) { k = diag.nomes.find((n) => re.test(n)); if (k) break; } if (k) diag.achados[A] = k; else delete diag.achados[A]; }
     if (!c || !(Date.now() - c.em < 10000) || c.em === emRT) return false;
     emRT = c.em; let mudou = false;
     const nomes = Object.keys(c.ativos || {});
@@ -487,9 +487,10 @@ if (iVivo >= 0) {
       mudou = true;
     }
     if (mudou) {
-      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {}, estimado: {}, contrato: {}, diag: { ...diag, achados: { ...diag.achados } } };
+      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {}, estimado: {}, contrato: {}, primeiro: {}, diag: { ...diag, achados: { ...diag.achados } } };
       for (const A of Object.keys(ATIVOS)) {
         vivo.contrato[A] = (escolhaContrato[A] && escolhaContrato[A].sym) || '';
+        if (!ATIVOS[A].semConversao) vivo.primeiro[A] = contratosDe(A)[0];
         const y = yahoo.velas[A] || [], R = aoVivo.includes(A) ? rt[A] : null;
         // mercado fechado e sem negocios novos: mesma regra do arquivo de velas (fecha no ultimo preco do BlackArrow)
         const RF = rt[A];

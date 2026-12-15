@@ -621,6 +621,8 @@ const VIVO_APP = `    // >>> gex-sync vivo
                 if (ju && !ju.contrato) return "<b style='color:#f87171'>" + A + ": PRECO ERRADO</b> - um leitor antigo (us-sync) ainda esta rodando no vencimento errado. Clique em Atualizar extras e reinicie o terminal; se continuar, reinicie o computador.";
                 if (!ju || idade > 60) return "<b style='color:#f87171'>" + A + ": ATRASADO</b> - o leitor ao vivo (us-sync) esta parado" + (idade ? " ha " + idade + " s" : "") + ". Ligue Dados > Tempo real e reinicie o programa.";
                 const ctr = ju.contrato && ju.contrato[A] ? " [" + String(ju.contrato[A]).split(".")[0] + "]" : "";
+                const c0 = ju.primeiro && ju.primeiro[A], cA = ju.contrato && ju.contrato[A];
+                if (ju.tempoReal && ju.tempoReal[A] && c0 && cA && c0 !== cA) return "<b style='color:#f87171'>" + A + ": VENCIMENTO ERRADO NA PLANILHA</b> - a linha " + ju.tempoReal[A] + " do Excel esta no vencimento " + String(cA).split(".")[0] + ", mas o atual e " + String(c0).split(".")[0] + ". Na planilha troque " + ju.tempoReal[A] + " por " + String(c0).split(".")[0].replace(/([A-Z])[0-9]([0-9])$/, "$1$2") + " (igual ao grafico do BlackArrow).";
                 if (ju.tempoReal && ju.tempoReal[A]) return "<b style='color:#34d399'>" + A + ": TEMPO REAL</b> do BlackArrow (" + ju.tempoReal[A] + ")";
                 const est = ju.estimado && ju.estimado[A] ? "<b style='color:#38bdf8'>" + A + ctr + ": AO VIVO ESTIMADO pelo " + ju.estimado[A] + "</b> (ultimos minutos = " + ju.estimado[A] + " x razao; preco exato so com o BlackArrow) - " : "";
                 const atr = est || "<b style='color:#fbbf24'>" + A + ctr + ": ATRASADO ~10 min (Yahoo)</b> - ";
