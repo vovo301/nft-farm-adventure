@@ -3,13 +3,15 @@
 //   nLoss = KeyValue x ATR(PeriodoATR) (ATR de Wilder)
 //   linha de stop ATR: so anda a favor e vira quando o preco cruza
 //   candle verde = preco acima da linha (comprado), vermelho = abaixo (vendido)
-// Para ver as setas de Buy/Sell no grafico use a ESTRATEGIA (ut-bot-original-estrategia.ntsl).
+// Sinais: COMPRA = ponto verde-limao abaixo da minima + candle amarelo; VENDA = ponto rosa acima da maxima + candle rosa.
+// IMPORTANTE: ao inserir, marque para sobrepor ao grafico de precos (senao abre numa janela separada embaixo).
+// Se os pontos de Compra/Venda nao aparecerem: Propriedades do indicador > Compra e Venda > estilo Ponto (ou Seta) e espessura 4.
 input
   KeyValue(1.0);
   PeriodoATR(10);
   HeikinAshi(0);   // 0 = fechamento normal; 1 = fechamento do Heikin Ashi
 var
-  n, tr, xATR, nLoss, src, trail : Float;
+  n, tr, xATR, nLoss, src, trail, dist : Float;
 begin
   n := n[1] + 1;
   // ATR de Wilder (igual ao atr() do Pine): media simples nas primeiras velas, depois suavizacao de Wilder
@@ -41,5 +43,22 @@ begin
       SetPlotColor(1, clRed);
       PaintBar(clRed);
     end;
+    dist := xATR * 0.5;
+    // COMPRA: o preco cruza a linha para cima (marca no fundo do candle)
+    if (src > trail) and (src[1] <= trail[1]) and (n > PeriodoATR + 1) then
+    begin
+      Plot2(Low - dist);
+      PaintBar(clYellow);
+    end
+    else NoPlot(2);
+    // VENDA: o preco cruza a linha para baixo (marca no topo do candle)
+    if (src < trail) and (src[1] >= trail[1]) and (n > PeriodoATR + 1) then
+    begin
+      Plot3(High + dist);
+      PaintBar(clFuchsia);
+    end
+    else NoPlot(3);
   end;
+  SetPlotColor(2, clLime); SetPlotWidth(2, 4);
+  SetPlotColor(3, clFuchsia); SetPlotWidth(3, 4);
 end;
