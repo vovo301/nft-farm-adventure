@@ -1,4 +1,4 @@
-// versao: 14
+// versao: 15
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -382,7 +382,7 @@ if (iVivo >= 0) {
   const trava = path.join(DADOS, 'us-sync-vivo.json'), eu = process.pid;
   const outro = () => { try { const t = JSON.parse(fs.readFileSync(trava, 'utf8')); return t.pid !== eu && Date.now() - t.em < 15000 ? t : null; } catch { return null; } };
   const ultimas = async (A) => {
-    const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(await yahooDe(A))}?interval=1m&range=1d`, 15000);
+    const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(await yahooDe(A))}?interval=1m&range=1d${A === 'QQQ' ? '&includePrePost=true' : ''}`, 15000);
     const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [], out = [];
     const brutas = [];
     for (let i = ts.length - 1; i >= 0 && brutas.length < 60; i--) { // as 60 ultimas velas com preco (no fim de semana o fim vem vazio)
@@ -426,6 +426,26 @@ if (iVivo >= 0) {
     }
     return mudou;
   };
+  // SEM o BlackArrow (planilha em #N/A): o Yahoo entrega os futuros com ~10 min de atraso, mas os ETFs em tempo real.
+  // Os minutos que faltam sao ESTIMADOS pelo ETF (QQQ->NQ/MNQ, SPY->ES, DIA->MYM) x a razao futuro/ETF da ultima vela comum.
+  const PROXY = { ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' };
+  const etf = {};
+  const lerEtf = async (s) => {
+    const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${s}?interval=1m&range=1d&includePrePost=true`, 15000);
+    const r = j.chart.result[0], q = r.indicators.quote[0], ts = r.timestamp || [], m = new Map();
+    for (let i = 0; i < ts.length; i++) { const c = q.close[i]; if (typeof c === 'number' && isFinite(c)) m.set(ts[i] - (ts[i] % 60), [q.open[i], q.high[i], q.low[i], c]); }
+    return m;
+  };
+  const estimar = (A, y) => {
+    const m = etf[PROXY[A]]; if (!m || !y.length) return null;
+    const uy = y[y.length - 1]; let base = null;
+    for (let t = uy.time; t > uy.time - 600; t -= 60) if (m.has(t)) { base = m.get(t); break; }
+    if (!base) return null;
+    const k = uy.close / base[3], tk = ATIVOS[A].tick, arr = (v) => Math.round((v * k) / tk) * tk;
+    const novas = [...m.keys()].filter((t) => t > uy.time).sort((a, b) => a - b);
+    if (!novas.length || Date.now() / 1000 - novas[novas.length - 1] > 900) return null;
+    return novas.map((t) => { const [o, h, l, c] = m.get(t); return { time: t, open: arr(o ?? c), high: arr(h ?? c), low: arr(l ?? c), close: arr(c), volume: 0 }; });
+  };
   const yahoo = { velas: {}, atualizado: {}, anterior: {} }; let emYahoo = 0;
   while (Date.now() < ate) {
     if (outro()) { console.log('Ao vivo: outro us-sync ja esta rodando'); break; }
@@ -436,10 +456,11 @@ if (iVivo >= 0) {
     if (Date.now() - emYahoo > (aoVivo.length ? 20000 : 5000)) {
       emYahoo = Date.now();
       for (const A of Object.keys(ATIVOS)) { try { const u = await ultimas(A); yahoo.velas[A] = u.velas; yahoo.atualizado[A] = u.atualizado; if (u.anterior > 0) yahoo.anterior[A] = u.anterior; } catch { /* tenta no proximo ciclo */ } }
+      for (const s of new Set(Object.keys(PROXY).filter((A) => ATIVOS[A] && !aoVivo.includes(A)).map((A) => PROXY[A]))) { try { etf[s] = await lerEtf(s); } catch { /* proximo ciclo */ } }
       mudou = true;
     }
     if (mudou) {
-      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {}, diag: { ...diag, achados: { ...diag.achados } } };
+      const vivo = { versao: Date.now(), fonte: aoVivo.length ? 'tempo-real' : 'yahoo', velas: {}, atualizado: { ...yahoo.atualizado }, anterior: { ...yahoo.anterior }, tempoReal: {}, estimado: {}, diag: { ...diag, achados: { ...diag.achados } } };
       for (const A of Object.keys(ATIVOS)) {
         const y = yahoo.velas[A] || [], R = aoVivo.includes(A) ? rt[A] : null;
         // mercado fechado e sem negocios novos: mesma regra do arquivo de velas (fecha no ultimo preco do BlackArrow)
@@ -448,7 +469,12 @@ if (iVivo >= 0) {
           const v = fecharComBlackArrow(A, y.map((x) => [x.time, x.open, x.high, x.low, x.close, x.volume]), RF.ultV);
           vivo.velas[A] = v.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume })); continue;
         }
-        if (!R) { if (y.length) vivo.velas[A] = y; continue; }
+        if (!R) {
+          const e = PROXY[A] ? estimar(A, y) : null;
+          if (e) { vivo.velas[A] = [...y, ...e].slice(-60); vivo.estimado[A] = PROXY[A]; vivo.atualizado[A] = (e[e.length - 1].time + 60) * 1000; }
+          else if (y.length) vivo.velas[A] = y;
+          continue;
+        }
         // velas fechadas do Yahoo (com volume) + a ultima do Yahoo e as mais novas do tempo real
         const ultY = y.length ? y[y.length - 1].time : 0;
         const fech = y.filter((v) => v.time < ultY), m = new Map();
