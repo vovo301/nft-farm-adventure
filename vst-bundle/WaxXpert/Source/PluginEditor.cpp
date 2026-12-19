@@ -978,11 +978,11 @@ namespace
             table->setBounds (12, 38, 190, 24);
             load.setBounds (206, 38, 46, 24);
             warpMode->setBounds (256, 38, w - 268, 24);
-            view.setBounds (12, 68, w - 24, 138);
+            view.setBounds (12, 68, w - 24, 168);
             int kw = (w - 24) / (int) row1.size();
-            for (size_t i = 0; i < row1.size(); ++i) row1[i]->setBounds (12 + (int) i * kw, 210, kw, 74);
+            for (size_t i = 0; i < row1.size(); ++i) row1[i]->setBounds (12 + (int) i * kw, 242, kw, 60);
             kw = (w - 24) / (int) row2.size();
-            for (size_t i = 0; i < row2.size(); ++i) row2[i]->setBounds (12 + (int) i * kw, 284, kw, 72);
+            for (size_t i = 0; i < row2.size(); ++i) row2[i]->setBounds (12 + (int) i * kw, 300, kw, 60);
         }
         void paintOverlay (juce::Graphics& g) override
         {
@@ -1309,6 +1309,7 @@ namespace
             add (new VoicingMini (p));
             styleKeyboard (keyboard, 1396.0f);
             addAndMakeVisible (keyboard);
+            getProperties().set ("plate", true);
         }
         void refresh() override { for (auto* s : sections) s->refresh(); }
         void resized() override
@@ -1326,7 +1327,8 @@ namespace
         }
         void paint (juce::Graphics& g) override
         {
-            silverPanel (g, { 10.0f, 702.0f, 1420.0f, 122.0f }, 9.0f);
+            faceplate (g, getLocalBounds().toFloat());
+            groove (g, { 12.0f, 702.0f, 1416.0f, 120.0f }, 7.0f);
             blackWindow (g, { 20.0f, 710.0f, 1400.0f, 106.0f }, 4.0f, false);
         }
     private:
@@ -1721,8 +1723,9 @@ namespace
               keyboard (p.getKeyboardState(), juce::MidiKeyboardComponent::horizontalKeyboard)
         {
             addAndMakeVisible (arp); addAndMakeVisible (note); addAndMakeVisible (steps);
-            styleKeyboard (keyboard, 1416.0f);
+            styleKeyboard (keyboard, 1408.0f);
             addAndMakeVisible (keyboard);
+            getProperties().set ("plate", true);
         }
         void refresh() override { arp.refresh(); note.refresh(); steps.refresh(); }
         void resized() override
@@ -1730,11 +1733,14 @@ namespace
             arp.setBounds (12, 8, 404, 236);
             note.setBounds (424, 8, 1004, 236);
             steps.setBounds (12, 252, 1416, 246);
-            keyboard.setBounds (12, 530, 1416, 150);
+            keyboard.setBounds (16, 530, 1408, 270);
         }
         void paint (juce::Graphics& g) override
         {
-            g.setColour (col::muted);
+            faceplate (g, getLocalBounds().toFloat());
+            groove (g, { 8.0f, 520.0f, 1424.0f, 290.0f }, 7.0f);
+            blackWindow (g, { 12.0f, 525.0f, 1416.0f, 280.0f }, 4.0f, false);
+            g.setColour (col::inkSoft);
             g.setFont (font (8.8f, true, 0.18f));
             g.drawText ("KEYBOARD  -  CLICK TO PLAY. HELD NOTES ARE ARPEGGIATED WHEN THE ARP IS ON; IT FOLLOWS THE HOST TEMPO",
                         14, 510, 1400, 14, juce::Justification::centredLeft, false);
@@ -1913,6 +1919,7 @@ namespace
         explicit FxPage (WaxXpertAudioProcessor& p)
         {
             using K = std::tuple<juce::String, juce::String, bool>;
+            getProperties().set ("plate", true);
             add (new FxSection (p, "HYPER", "hypOn", { K { "hypRate", "Rate", false }, K { "hypDepth", "Depth", false }, K { "hypMix", "Mix", false } }));
             add (new FxSection (p, "DISTORTION", "dstOn", { K { "dstDrive", "Drive", false }, K { "dstMix", "Mix", false } }, { "dstType" }));
             add (new FxSection (p, "FLANGER", "flgOn", { K { "flgRate", "Rate", false }, K { "flgDepth", "Depth", false }, K { "flgFb", "Feedback", true }, K { "flgMix", "Mix", false } }));
@@ -1930,6 +1937,7 @@ namespace
         {
             for (int i = 0; i < sections.size(); ++i) sections[i]->setBounds (12 + (i % 3) * 474, 8 + (i / 3) * 268, 466, 260);
         }
+        void paint (juce::Graphics& g) override { faceplate (g, getLocalBounds().toFloat()); }
     private:
         void add (Section* s) { sections.add (s); addAndMakeVisible (s); }
         juce::OwnedArray<Section> sections;
@@ -1987,6 +1995,7 @@ namespace
         explicit OptionsPage (WaxXpertAudioProcessor& p) : voicing (p), perf (p)
         {
             addAndMakeVisible (voicing); addAndMakeVisible (perf);
+            getProperties().set ("plate", true);
         }
         void refresh() override { voicing.refresh(); perf.refresh(); }
         void resized() override
@@ -1996,9 +2005,10 @@ namespace
         }
         void paint (juce::Graphics& g) override
         {
+            faceplate (g, getLocalBounds().toFloat());
             auto box = juce::Rectangle<float> (12.0f, 240.0f, 1416.0f, 250.0f);
-            g.setColour (col::glass); g.fillRoundedRectangle (box, 12.0f);
-            g.setColour (col::edge); g.drawRoundedRectangle (box.reduced (0.5f), 12.0f, 1.0f);
+            groove (g, box.expanded (4.0f), 9.0f);
+            blackWindow (g, box, 6.0f, false);
             g.setColour (col::text);
             g.setFont (font (11.5f, true, 0.22f));
             g.drawText ("QUICK GUIDE", 28, 252, 400, 20, juce::Justification::centredLeft, false);
