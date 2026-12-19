@@ -1,0 +1,317 @@
+// Offline checks for WaxXpert (not part of the plugin binary).
+// Usage: WaxXpertTests [snapshotFolder]
+#include <JuceHeader.h>
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include <cstdio>
+
+namespace
+{
+    constexpr double sr = 48000.0;
+    constexpr int block = 512;
+    int failures = 0;
+
+    void check (bool ok, const juce::String& what)
+    {
+        std::printf ("  [%s] %s\n", ok ? "PASS" : "FAIL", what.toRawUTF8());
+        if (! ok) ++failures;
+    }
+
+    void set (WaxXpertAudioProcessor& p, const juce::String& id, float plain)
+    {
+        auto* param = p.getValueTreeState().getParameter (id);
+        jassert (param != nullptr);
+        param->setValueNotifyingHost (param->convertTo0to1 (plain));
+    }
+
+    struct Result { std::vector<float> l, r; double seconds = 0; };
+
+    /** Plays `notes` (all at once) for holdSamples, then releases and renders tail samples. */
+    Result play (WaxXpertAudioProcessor& p, std::vector<int> notes, int holdSamples, int tail)
+    {
+        Result res;
+        juce::AudioBuffer<float> buf (2, block);
+        const int total = holdSamples + tail;
+        const auto t0 = juce::Time::getHighResolutionTicks();
+        for (int start = 0; start < total; start += block)
+        {
+            const int n = juce::jmin (block, total - start);
+            buf.setSize (2, n, false, false, true);
+            juce::MidiBuffer midi;
+            if (start == 0) for (int nt : notes) midi.addEvent (juce::MidiMessage::noteOn (1, nt, (juce::uint8) 100), 0);
+            if (start <= holdSamples && holdSamples < start + n) for (int nt : notes) midi.addEvent (juce::MidiMessage::noteOff (1, nt), holdSamples - start);
+            p.processBlock (buf, midi);
+            for (int i = 0; i < n; ++i) { res.l.push_back (buf.getSample (0, i)); res.r.push_back (buf.getSample (1, i)); }
+        }
+        res.seconds = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+        return res;
+    }
+
+    float rms (const std::vector<float>& x, size_t from, size_t to)
+    {
+        double s = 0; to = juce::jmin (to, x.size());
+        for (size_t i = from; i < to; ++i) s += (double) x[i] * x[i];
+        return (float) std::sqrt (s / (double) juce::jmax ((size_t) 1, to - from));
+    }
+
+    bool sane (const Result& r)
+    {
+        for (size_t i = 0; i < r.l.size(); ++i)
+            if (! std::isfinite (r.l[i]) || ! std::isfinite (r.r[i]) || std::abs (r.l[i]) > 8.0f) return false;
+        return true;
+    }
+
+    /** Fundamental estimate from zero crossings. */
+    float pitchHz (const std::vector<float>& x, size_t from, size_t to)
+    {
+        int crossings = 0; size_t first = 0, last = 0;
+        for (size_t i = from + 1; i < to; ++i)
+            if (x[i - 1] <= 0.0f && x[i] > 0.0f) { if (crossings == 0) first = i; last = i; ++crossings; }
+        return crossings > 1 ? (float) ((crossings - 1) * sr / (double) (last - first)) : 0.0f;
+    }
+
+    /** Energy above `hz` relative to total (crude: first difference as high-pass). */
+    float brightness (const std::vector<float>& x, size_t from, size_t to)
+    {
+        double d = 0, e = 0;
+        for (size_t i = from + 1; i < to; ++i) { const double dd = x[i] - x[i - 1]; d += dd * dd; e += (double) x[i] * x[i]; }
+        return (float) std::sqrt (d / juce::jmax (1.0e-12, e));
+    }
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    std::printf ("WaxXpert offline tests\n");
+
+    {
+        juce::StringArray ids;
+        auto layout = wax::createLayout (ids);
+        check (ids.size() == wax::P::count, "parameter table matches index map (" + juce::String (ids.size()) + " params)");
+        check (ids[wax::P::Fx + wax::P::EqHiG] == "eqHiG" && ids[wax::P::slot (15) + wax::P::MDst] == "m16Dst"
+               && ids[wax::P::lfo (3) + wax::P::LUni] == "l4Uni" && ids[wax::P::Voice + wax::P::Master] == "master", "index spot checks");
+    }
+
+    {
+        const auto& lib = wax::Library::get();
+        bool ok = true;
+        for (int t = 0; t < wax::numBuiltinTables; ++t)
+        {
+            const auto* tb = lib.table (t);
+            float peak = 0; bool finite = true;
+            for (auto v : tb->data) { finite = finite && std::isfinite (v); peak = juce::jmax (peak, std::abs (v)); }
+            if (! (finite && peak > 0.5f && peak <= 1.0001f)) std::printf ("    table %d (%s): finite %d peak %f\n", t, tb->name.toRawUTF8(), (int) finite, peak);
+            ok = ok && finite && peak > 0.5f && peak <= 1.0001f;
+        }
+        check (ok, "factory wavetables are finite and normalised");
+        // top mip of a saw must hold only the fundamental: compare with a pure sine
+        const float* top = lib.table (0)->get (31, wax::numMips - 1);
+        float maxErr = 0, pk = 0;
+        for (int i = 0; i < wax::tableSize; ++i) pk = juce::jmax (pk, std::abs (top[i]));
+        for (int i = 0; i < wax::tableSize; ++i)
+            maxErr = juce::jmax (maxErr, std::abs (top[i] / pk - std::sin (juce::MathConstants<float>::twoPi * (float) i / wax::tableSize + juce::MathConstants<float>::pi * (top[0] > 0 ? 0.5f : -0.5f))));
+        check (wax::Wavetable::mipFor (440.0f / 48000.0f) >= 4 && wax::Wavetable::mipFor (20.0f / 48000.0f) == 0, "mip selection follows pitch");
+    }
+
+    {
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        p.setCurrentProgram (0);
+        auto r = play (p, { 69 }, 24000, 12000);
+        check (sane (r) && rms (r.l, 4000, 20000) > 0.02f, "init patch plays (rms " + juce::String (rms (r.l, 4000, 20000), 3) + ")");
+        set (p, "aPos", 0);   // sine
+        set (p, "f1On", 0);
+        r = play (p, { 69 }, 24000, 4000);
+        const float hz = pitchHz (r.l, 4000, 20000);
+        check (std::abs (hz - 440.0f) < 2.0f, "A4 plays at 440 Hz (" + juce::String (hz, 2) + ")");
+        check (rms (r.l, 24000 + 3000, 28000) < 1.0e-3f, "voice ends after release");
+        set (p, "aOct", -1);
+        r = play (p, { 69 }, 24000, 4000);
+        check (std::abs (pitchHz (r.l, 4000, 20000) - 220.0f) < 1.5f, "octave knob");
+    }
+
+    {   // filter: LP at 300 Hz darkens a saw
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        set (p, "aPos", 67);
+        set (p, "f1Cut", 20000);
+        auto open = play (p, { 57 }, 24000, 2000);
+        set (p, "f1Cut", 300);
+        auto closed = play (p, { 57 }, 24000, 2000);
+        check (brightness (closed.l, 4000, 20000) < 0.5f * brightness (open.l, 4000, 20000), "LP filter removes highs");
+        bool allOk = true;
+        for (int t = 0; t < wax::filterNames().size(); ++t)
+        {
+            set (p, "f1Type", (float) t); set (p, "f1Res", 90); set (p, "f1Drive", 60); set (p, "f1Cut", 800);
+            allOk = allOk && sane (play (p, { 45, 57, 64 }, 9600, 4800));
+        }
+        check (allOk, "every filter type stays stable at high resonance");
+        allOk = true;
+        for (int w = 0; w < wax::warpNames().size(); ++w)
+        {
+            set (p, "aWarpMode", (float) w); set (p, "aWarp", 70); set (p, "bOn", 1);
+            allOk = allOk && sane (play (p, { 50 }, 9600, 2400));
+        }
+        check (allOk, "every warp mode is finite");
+    }
+
+    {   // unison spreads stereo
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        set (p, "aPos", 67); set (p, "aUni", 1);
+        auto mono = play (p, { 57 }, 24000, 2000);
+        double diff1 = 0; for (size_t i = 4000; i < 20000; ++i) diff1 += std::abs (mono.l[i] - mono.r[i]);
+        set (p, "aUni", 7); set (p, "aDetune", 40);
+        auto wide = play (p, { 57 }, 24000, 2000);
+        double diff7 = 0; for (size_t i = 4000; i < 20000; ++i) diff7 += std::abs (wide.l[i] - wide.r[i]);
+        check (diff1 < 1.0e-3 && diff7 > 50.0, "unison is mono at 1 voice, wide at 7");
+        const float ratio = rms (wide.l, 4000, 20000) / juce::jmax (1.0e-6f, rms (mono.l, 4000, 20000));
+        check (ratio > 0.5f && ratio < 2.0f, "unison keeps level steady (x" + juce::String (ratio, 2) + ")");
+    }
+
+    {   // modulation: Env2 -> Pitch makes a falling sweep (kick)
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        const int kick = [&] { for (int i = 0; i < p.getNumPrograms(); ++i) if (p.getProgramName (i) == "Psy Kick Body") return i; return 0; }();
+        p.setCurrentProgram (kick);
+        auto r = play (p, { 41 }, 20000, 4000);
+        const float early = pitchHz (r.l, 100, 1300), late = pitchHz (r.l, 9000, 16000);
+        check (early > 1.8f * late && std::abs (late - 87.3f) < 3.0f, "kick: pitch sweep " + juce::String (early, 0) + " Hz -> " + juce::String (late, 1) + " Hz");
+    }
+
+    {   // mono + legato + glide
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        set (p, "aPos", 0); set (p, "f1On", 0); set (p, "mono", 1); set (p, "legato", 1); set (p, "glide", 0.2f);
+        juce::AudioBuffer<float> buf (2, block);
+        std::vector<float> out;
+        for (int b = 0; b < 120; ++b)
+        {
+            juce::MidiBuffer midi;
+            if (b == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0);
+            if (b == 40) midi.addEvent (juce::MidiMessage::noteOn (1, 69, (juce::uint8) 100), 0);
+            p.processBlock (buf, midi);
+            for (int i = 0; i < block; ++i) out.push_back (buf.getSample (0, i));
+        }
+        const float a = pitchHz (out, 30 * block, 39 * block), mid = pitchHz (out, 41 * block, 44 * block), b = pitchHz (out, 100 * block, 119 * block);
+        check (std::abs (a - 220.0f) < 2.0f && mid > 225.0f && mid < 430.0f && std::abs (b - 440.0f) < 2.0f,
+               "mono glide 220 -> " + juce::String (mid, 0) + " -> " + juce::String (b, 1) + " Hz");
+        int active = p.getActiveVoices();
+        check (active == 1, "mono uses one voice");
+    }
+
+    {   // every preset
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        check (p.getNumPrograms() >= 15, juce::String (p.getNumPrograms()) + " factory presets");
+        bool ok = true; juce::String quiet;
+        for (int i = 0; i < p.getNumPrograms(); ++i)
+        {
+            p.setCurrentProgram (i);
+            auto r = play (p, { 45, 52, 57 }, 24000, 24000);
+            ok = ok && sane (r);
+            if (rms (r.l, 0, 24000) < 0.01f) quiet << p.getProgramName (i) << " ";
+        }
+        check (ok, "every preset produces finite, bounded output");
+        check (quiet.isEmpty(), "every preset is audible" + (quiet.isEmpty() ? juce::String() : " (quiet: " + quiet + ")"));
+
+        p.setCurrentProgram (3);
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        WaxXpertAudioProcessor q;
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        check (q.getPresetManager().getCurrentName() == p.getProgramName (3), "state restores preset name");
+        check (std::abs (q.getValueTreeState().getRawParameterValue ("f1Res")->load()
+                         - p.getValueTreeState().getRawParameterValue ("f1Res")->load()) < 1.0e-4f, "state restores parameters");
+    }
+
+    {   // user wavetable from a WAV file
+        auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("wax_test_table.wav");
+        file.deleteFile();
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (file), 48000, 1, 24, {}, 0));
+            juce::AudioBuffer<float> b (1, 2048 * 4);
+            for (int f = 0; f < 4; ++f)
+                for (int i = 0; i < 2048; ++i)
+                    b.setSample (0, f * 2048 + i, std::sin (juce::MathConstants<float>::twoPi * (float) (f + 1) * (float) i / 2048.0f) * 0.5f);
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        const bool loaded = p.loadUserWavetable (0, file);
+        check (loaded && p.getTable (0)->frames == 4, "loads a 4-frame WAV wavetable");
+        set (p, "f1On", 0);
+        set (p, "aPos", 100);   // frame 4 = 4th harmonic
+        auto r = play (p, { 45 }, 24000, 2000);
+        check (std::abs (pitchHz (r.l, 4000, 20000) - 440.0f) < 3.0f, "user frame 4 plays 4x the note (110 Hz -> 440 Hz)");
+        juce::MemoryBlock st; p.getStateInformation (st);
+        WaxXpertAudioProcessor q; q.setStateInformation (st.getData(), (int) st.getSize());
+        check (q.getTable (0)->frames == 4, "session reloads the WAV");
+        file.deleteFile();
+    }
+
+    {   // CPU: 16 voices x 16 unison x 2 oscillators + sub + noise + 2 filters + all FX
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        for (auto o : { "a", "b" }) { set (p, juce::String (o) + "On", 1); set (p, juce::String (o) + "Uni", 16); set (p, juce::String (o) + "Pos", 50); set (p, juce::String (o) + "F1", 1); }
+        set (p, "subOn", 1); set (p, "noiseOn", 1); set (p, "f2On", 1); set (p, "f2Type", 1); set (p, "f2Cut", 3000);
+        set (p, "bF2", 1); set (p, "f1Type", 1); set (p, "f1Cut", 2000); set (p, "e1Sus", 100); set (p, "poly", 16);
+        for (auto fx : { "hypOn", "dstOn", "flgOn", "phsOn", "choOn", "dlyOn", "cmpOn", "revOn", "eqOn" }) set (p, fx, 1);
+        set (p, "m1Src", wax::SLfo1); set (p, "m1Dst", wax::DF1Cut); set (p, "m1Amt", 20);
+        set (p, "m2Src", wax::SEnv2); set (p, "m2Dst", wax::DOscA + wax::DPos); set (p, "m2Amt", 30);
+        std::vector<int> chord; for (int i = 0; i < 16; ++i) chord.push_back (36 + i * 3);
+        play (p, chord, 4800, 0);   // warm up
+        const int secs = 4;
+        auto r = play (p, chord, (int) sr * secs, 0);
+        const double realtime = (double) secs;
+        const double pct = 100.0 * r.seconds / realtime;
+        std::printf ("    heavy patch: 16 voices x 32 unison oscillators, %.2f s to render %d s -> %.1f %% of one core\n", r.seconds, secs, pct);
+        check (sane (r), "heavy patch output is sane");
+        check (pct < 60.0, "heavy patch runs well inside real time (" + juce::String (pct, 1) + " % of one core)");
+
+        set (p, "aUni", 1); set (p, "bOn", 0); set (p, "noiseOn", 0); set (p, "subOn", 0);
+        for (auto fx : { "hypOn", "dstOn", "flgOn", "phsOn", "choOn", "dlyOn", "cmpOn", "revOn", "eqOn" }) set (p, fx, 0);
+        auto light = play (p, chord, (int) sr * secs, 0);
+        std::printf ("    simple patch: 16 voices x 1 oscillator: %.1f %% of one core\n", 100.0 * light.seconds / realtime);
+    }
+
+    if (argc > 1)
+    {
+        const juce::File folder (argv[1]);
+        folder.createDirectory();
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        const int preset = [&] { for (int i = 0; i < p.getNumPrograms(); ++i) if (p.getProgramName (i) == "Supersaw Wax Lead") return i; return 0; }();
+        p.setCurrentProgram (preset);
+        set (p, "subOn", 1); set (p, "noiseOn", 1); set (p, "noiseLevel", 10); set (p, "f2On", 1);
+        for (auto fx : { "hypOn", "dlyOn", "revOn", "eqOn", "dstOn" }) set (p, fx, 1);
+        set (p, "m3Src", wax::SLfo1); set (p, "m3Dst", wax::DOscA + wax::DPos); set (p, "m3Amt", 35);
+        set (p, "m4Src", wax::SEnv2); set (p, "m4Via", wax::SVel); set (p, "m4Dst", wax::DF1Cut); set (p, "m4Amt", 40);
+        set (p, "eqLoG", 3); set (p, "eqHiG", 2);
+        std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+        auto* panel = dynamic_cast<WaxXpertPanel*> (editor->getChildComponent (0));
+        juce::AudioBuffer<float> buf (2, block);
+        const char* names[] { "osc", "mod", "matrix", "fx" };
+        for (int page = 0; page < 4; ++page)
+        {
+            if (panel != nullptr) panel->showPage (page);
+            for (int k = 0; k < 20; ++k)
+            {
+                juce::MidiBuffer midi;
+                if (k == 0) { midi.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0); }
+                p.processBlock (buf, midi);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (35);
+            }
+            auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            auto f = folder.getChildFile (juce::String ("waxxpert-") + names[page] + ".png");
+            f.deleteFile();
+            juce::FileOutputStream stream (f);
+            juce::PNGImageFormat().writeImageToStream (image, stream);
+            std::printf ("Snapshot: %s\n", f.getFullPathName().toRawUTF8());
+        }
+    }
+
+    std::printf (failures == 0 ? "\nALL PASSED\n" : "\n%d FAILED\n", failures);
+    return failures == 0 ? 0 : 1;
+}

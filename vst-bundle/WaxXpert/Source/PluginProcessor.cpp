@@ -1,0 +1,343 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "WaxPresets.h"
+
+WaxXpertAudioProcessor::WaxXpertAudioProcessor()
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      parameters (*this, nullptr, "PARAMETERS", wax::createLayout (ids)),
+      presetManager (parameters, wax::factoryPresets(), JucePlugin_Name)
+{
+    for (const auto& id : ids)
+        raw.push_back (parameters.getRawParameterValue (id));
+    values.assign (raw.size(), 0.0f);
+    ctx.v = values.data();
+    for (auto& t : userTables) t.store (nullptr);
+    for (auto& l : globalLfos) l.rng = &lfoRng;
+    if (presetManager.getNumFactory() > 0)
+        parameters.state.setProperty ("presetName", presetManager.getFactory (0).name, nullptr);
+    wax::Library::get();   // build factory tables now, not on the audio thread
+}
+
+bool WaxXpertAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
+}
+
+void WaxXpertAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
+{
+    sampleRate = sr;
+    ctx.sampleRate = sr;
+    for (auto& v : voices) v.prepare (sr);
+    fx.prepare (sr, juce::jmax (16, samplesPerBlock));
+    scratchL.assign ((size_t) juce::jmax (16, samplesPerBlock), 0.0f);
+    scratchR.assign ((size_t) juce::jmax (16, samplesPerBlock), 0.0f);
+}
+
+const wax::Wavetable* WaxXpertAudioProcessor::getTable (int osc) const noexcept
+{
+    const int t = juce::roundToInt (raw[(size_t) (wax::P::osc (osc) + wax::P::Table)]->load());
+    if (t >= wax::numBuiltinTables)
+        if (auto* u = userTables[(size_t) osc].load()) return u;
+    return wax::Library::get().table (juce::jmin (t, wax::numBuiltinTables - 1));
+}
+
+bool WaxXpertAudioProcessor::loadUserWavetable (int osc, const juce::File& file)
+{
+    auto t = wax::Wavetable::fromFile (file);
+    if (t == nullptr) return false;
+    const juce::ScopedLock sl (loadLock);
+    userTables[(size_t) osc].store (t.get());
+    ownedTables.push_back (std::move (t));
+    userPaths[(size_t) osc] = file.getFullPathName();
+    if (auto* p = parameters.getParameter (ids[wax::P::osc (osc) + wax::P::Table]))
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) wax::numBuiltinTables));
+    return true;
+}
+
+juce::String WaxXpertAudioProcessor::getUserWavetableName (int osc) const
+{
+    if (auto* u = userTables[(size_t) osc].load()) return u->name;
+    return "(no WAV loaded)";
+}
+
+void WaxXpertAudioProcessor::readParameters()
+{
+    for (size_t i = 0; i < raw.size(); ++i)
+        values[i] = raw[i]->load (std::memory_order_relaxed);
+
+    ctx.numActiveSlots = 0;
+    for (int s = 0; s < wax::numSlots; ++s)
+    {
+        const int b = wax::P::slot (s);
+        const int src = (int) values[(size_t) (b + wax::P::MSrc)], dst = (int) values[(size_t) (b + wax::P::MDst)];
+        const float amt = values[(size_t) (b + wax::P::MAmt)] * 0.01f;
+        if (src == wax::SNone || dst == wax::DNone || std::abs (amt) < 1.0e-4f) continue;
+        ctx.slots[(size_t) ctx.numActiveSlots++] = { src, (int) values[(size_t) (b + wax::P::MVia)], dst, amt };
+    }
+    for (int o = 0; o < wax::numOsc; ++o)
+        ctx.tables[(size_t) o] = getTable (o);
+}
+
+void WaxXpertAudioProcessor::updateGlobalLfos (float dt, double ppq, bool synced)
+{
+    for (int l = 0; l < wax::numLfos; ++l)
+    {
+        const int b = wax::P::lfo (l);
+        const int sync = (int) values[(size_t) (b + wax::P::LSync)];
+        auto& g = globalLfos[(size_t) l];
+        double rate = sync == 0 ? (double) values[(size_t) (b + wax::P::LRate)] : (double) ctx.bpm / 60.0 / wax::syncBeats (sync);
+        if (sync > 0 && synced)
+        {
+            const double ph = ppq / wax::syncBeats (sync) + values[(size_t) (b + wax::P::LPhase)] / 360.0;
+            const float newPhase = (float) (ph - std::floor (ph));
+            if (newPhase < g.phase) { g.held = lfoRng.nextFloat() * 2.0f - 1.0f; g.prev = g.next; g.next = lfoRng.nextFloat() * 2.0f - 1.0f; }
+            g.phase = newPhase;
+            rate = 0.0;
+        }
+        float v = g.step ((int) values[(size_t) (b + wax::P::LShape)], rate, dt, false, values[(size_t) (b + wax::P::LSmooth)] * 0.01f);
+        ctx.globalLfo[(size_t) l] = v;
+    }
+}
+
+void WaxXpertAudioProcessor::noteOn (int note, float velocity)
+{
+    const float* v = values.data();
+    const bool mono = v[wax::P::Voice + wax::P::Mono] > 0.5f;
+    const bool legato = v[wax::P::Voice + wax::P::Legato] > 0.5f;
+    const bool glideOn = v[wax::P::Voice + wax::P::Glide] > 0.0015f;
+    const bool glideLegatoOnly = v[wax::P::Voice + wax::P::GlideLegato] > 0.5f;
+    sustained[(size_t) note] = false;
+
+    if (mono)
+    {
+        const bool overlapping = ! heldNotes.empty();
+        heldNotes.erase (std::remove (heldNotes.begin(), heldNotes.end(), note), heldNotes.end());
+        heldNotes.push_back (note);
+        auto& vc = voices[0];
+        for (size_t i = 1; i < voices.size(); ++i)
+            if (voices[i].isActive()) voices[i].kill();
+        const bool glide = glideOn && vc.isActive() && (overlapping || ! glideLegatoOnly);
+        vc.age = ++noteCounter;
+        vc.start (note, velocity, ctx, legato && overlapping && vc.isActive(), glide, vc.getPitch());
+        lastPitch = (float) note;
+        return;
+    }
+
+    const int poly = juce::jlimit (1, 32, (int) v[wax::P::Voice + wax::P::Poly]);
+    int gated = 0;
+    wax::Voice* oldestGated = nullptr;
+    for (auto& vc : voices)
+        if (vc.isActive() && vc.gate)
+        {
+            ++gated;
+            if (oldestGated == nullptr || vc.age < oldestGated->age) oldestGated = &vc;
+        }
+    if (gated >= poly && oldestGated != nullptr)
+        oldestGated->kill();
+
+    wax::Voice* target = nullptr;
+    for (auto& vc : voices)
+        if (! vc.isActive()) { target = &vc; break; }
+    if (target == nullptr)   // pool exhausted: reuse the oldest releasing voice
+        for (auto& vc : voices)
+            if (target == nullptr || (vc.isReleasing() && vc.age < target->age)) target = &vc;
+
+    const bool glide = glideOn && (! glideLegatoOnly || gated > 0);
+    target->age = ++noteCounter;
+    target->start (note, velocity, ctx, false, glide, lastPitch);
+    lastPitch = (float) note;
+}
+
+void WaxXpertAudioProcessor::noteOff (int note)
+{
+    const bool mono = values[wax::P::Voice + wax::P::Mono] > 0.5f;
+    if (sustainPedal) { sustained[(size_t) note] = true; if (! mono) return; }
+
+    if (mono)
+    {
+        heldNotes.erase (std::remove (heldNotes.begin(), heldNotes.end(), note), heldNotes.end());
+        auto& vc = voices[0];
+        if (vc.note != note || sustainPedal) return;
+        if (! heldNotes.empty())
+        {
+            const int back = heldNotes.back();
+            if (values[wax::P::Voice + wax::P::Glide] > 0.0015f) vc.glideTo (back);
+            else vc.start (back, vc.velocity, ctx, true, false, (float) back);
+            lastPitch = (float) back;
+        }
+        else vc.release();
+        return;
+    }
+    for (auto& vc : voices)
+        if (vc.isActive() && vc.gate && vc.note == note) vc.release();
+}
+
+void WaxXpertAudioProcessor::handleMidi (const juce::MidiMessage& m)
+{
+    if (m.isNoteOn())                 noteOn (m.getNoteNumber(), m.getFloatVelocity());
+    else if (m.isNoteOff())           noteOff (m.getNoteNumber());
+    else if (m.isPitchWheel())        bend = (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
+    else if (m.isChannelPressure())   after = (float) m.getChannelPressureValue() / 127.0f;
+    else if (m.isAftertouch())
+    {
+        for (auto& vc : voices)
+            if (vc.isActive() && vc.note == m.getNoteNumber()) vc.polyAfter = (float) m.getAfterTouchValue() / 127.0f;
+    }
+    else if (m.isController())
+    {
+        const int cc = m.getControllerNumber();
+        if (cc == 1) wheel = (float) m.getControllerValue() / 127.0f;
+        else if (cc == 64)
+        {
+            sustainPedal = m.getControllerValue() >= 64;
+            if (! sustainPedal)
+                for (int n = 0; n < 128; ++n)
+                    if (sustained[(size_t) n]) { sustained[(size_t) n] = false; noteOff (n); }
+        }
+        else if (cc == 123 || cc == 120)
+        {
+            heldNotes.clear();
+            for (auto& vc : voices) if (vc.isActive()) (cc == 120 ? vc.kill() : vc.release());
+        }
+    }
+}
+
+void WaxXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const auto startTicks = juce::Time::getHighResolutionTicks();
+    const int numSamples = buffer.getNumSamples();
+    buffer.clear();
+    if ((int) scratchL.size() < numSamples) { scratchL.resize ((size_t) numSamples); scratchR.resize ((size_t) numSamples); }
+    std::fill (scratchL.begin(), scratchL.begin() + numSamples, 0.0f);
+    std::fill (scratchR.begin(), scratchR.begin() + numSamples, 0.0f);
+
+    readParameters();
+
+    double ppq = 0.0;
+    bool playing = false;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            if (auto b = pos->getBpm()) ctx.bpm = (float) juce::jlimit (20.0, 999.0, *b);
+            if (auto p = pos->getPpqPosition()) ppq = *p;
+            playing = pos->getIsPlaying();
+        }
+    ctx.wheel = wheel; ctx.after = after; ctx.bend = bend;
+
+    const float glideT = values[wax::P::Voice + wax::P::Glide];
+    auto midiIt = midi.cbegin();
+    float* outL = scratchL.data();
+    float* outR = scratchR.data();
+    voiceFxValid = false;
+    int maxActive = 0;
+
+    for (int start = 0; start < numSamples; start += wax::ctrlBlock)
+    {
+        const int n = juce::jmin (wax::ctrlBlock, numSamples - start);
+        for (; midiIt != midi.cend() && (*midiIt).samplePosition < start + n; ++midiIt)
+            handleMidi ((*midiIt).getMessage());
+        ctx.wheel = wheel; ctx.after = after; ctx.bend = bend;
+
+        const float dt = (float) n / (float) sampleRate;
+        updateGlobalLfos (dt, ppq + (double) start / sampleRate * ctx.bpm / 60.0, playing);
+        const float glideCoef = glideT <= 0.0015f ? 1.0f : 1.0f - std::exp (-dt * 4.0f / glideT);
+
+        int active = 0;
+        wax::Voice* newest = nullptr;
+        for (auto& vc : voices)
+            if (vc.isActive() && (newest == nullptr || vc.age > newest->age)) newest = &vc;
+        for (auto& vc : voices)
+        {
+            if (! vc.isActive()) continue;
+            ++active;
+            vc.render (ctx, outL + start, outR + start, n, glideCoef, &vc == newest ? voiceFxMod.data() : nullptr);
+        }
+        if (newest != nullptr) voiceFxValid = true;
+        maxActive = juce::jmax (maxActive, active);
+    }
+    activeVoices.store (maxActive);
+
+    // FX destinations: from the newest voice (it sees every source); else from global sources only
+    if (! voiceFxValid)
+    {
+        float src[wax::srcCount] {};
+        for (int l = 0; l < wax::numLfos; ++l) src[wax::SLfo1 + l] = values[(size_t) (wax::P::lfo (l) + wax::P::LUni)] > 0.5f ? 0.5f * (ctx.globalLfo[(size_t) l] + 1.0f) : ctx.globalLfo[(size_t) l];
+        src[wax::SWheel] = wheel; src[wax::SAfter] = after; src[wax::SBend] = bend;
+        for (int m = 0; m < wax::numMacros; ++m) src[wax::SMac1 + m] = values[(size_t) (wax::P::Macro + m)] * 0.01f;
+        voiceFxMod.fill (0.0f);
+        for (int s = 0; s < ctx.numActiveSlots; ++s)
+        {
+            const auto& sl = ctx.slots[(size_t) s];
+            if (sl.dst >= wax::DFxFirst)
+                voiceFxMod[(size_t) (sl.dst - wax::DFxFirst)] += src[sl.src] * (sl.via == wax::SNone ? 1.0f : src[sl.via]) * sl.amt;
+        }
+    }
+    fxMod = voiceFxMod;
+
+    fx.process (outL, outR, numSamples, values.data(), fxMod.data(), ctx.bpm);
+
+    const float master = juce::Decibels::decibelsToGain (values[wax::P::Voice + wax::P::Master], -48.0f)
+                         * juce::jmax (0.0f, 1.0f + fxMod[(size_t) (wax::DMaster - wax::DFxFirst)]);
+    const int chans = buffer.getNumChannels();
+    float peak = 0.0f;
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float l = outL[i] * master, r = outR[i] * master;
+        if (chans > 1) { buffer.setSample (0, i, l); buffer.setSample (1, i, r); }
+        else buffer.setSample (0, i, 0.5f * (l + r));
+        peak = juce::jmax (peak, std::abs (l), std::abs (r));
+        outL[i] = 0.5f * (l + r);
+    }
+    scopeFifo.push (outL, numSamples);
+    auto cur = outputPeak.load();
+    while (peak > cur && ! outputPeak.compare_exchange_weak (cur, peak)) {}
+
+    const double secs = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - startTicks);
+    const float load = (float) (secs / ((double) numSamples / sampleRate));
+    cpuLoad.store (cpuLoad.load() * 0.9f + load * 0.1f);
+}
+
+void WaxXpertAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    auto state = parameters.copyState();
+    state.setProperty ("editorScale", editorScale.load(), nullptr);
+    for (int o = 0; o < wax::numOsc; ++o)
+        state.setProperty ("userWav" + juce::String (o), userPaths[(size_t) o], nullptr);
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, dest);
+}
+
+void WaxXpertAudioProcessor::setStateInformation (const void* data, int size)
+{
+    if (auto xml = getXmlFromBinary (data, size))
+        if (xml->hasTagName (parameters.state.getType()))
+        {
+            auto tree = juce::ValueTree::fromXml (*xml);
+            editorScale.store (juce::jlimit (0.6f, 1.6f, (float) tree.getProperty ("editorScale", 1.0f)));
+            parameters.replaceState (tree);
+            for (int o = 0; o < wax::numOsc; ++o)
+            {
+                const juce::File f (tree.getProperty ("userWav" + juce::String (o)).toString());
+                if (f.existsAsFile())
+                {
+                    const auto table = tree.getChildWithProperty ("id", ids[wax::P::osc (o) + wax::P::Table]).getProperty ("value");
+                    loadUserWavetable (o, f);
+                    if (auto* p = parameters.getParameter (ids[wax::P::osc (o) + wax::P::Table]))
+                        p->setValueNotifyingHost (p->convertTo0to1 ((float) table));
+                }
+            }
+            presetManager.syncFromState();
+        }
+}
+
+juce::AudioProcessorEditor* WaxXpertAudioProcessor::createEditor()
+{
+    return new WaxXpertAudioProcessorEditor (*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new WaxXpertAudioProcessor();
+}
