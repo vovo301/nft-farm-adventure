@@ -1130,7 +1130,7 @@ function renderGamma(a, p) {
   $(p + 'Net').textContent = `${miBi(net)} / 1%`; $(p + 'Net').className = net >= 0 ? 'up' : 'down';
   $(p + 'Flip').textContent = isFinite(L.flip) ? `${fmtN(L.flip, d)} (${sign(pct(L.flip, P))}${pct(L.flip, P).toFixed(2)}%)` : 'fora da faixa ±12%';
   $(p + 'Iv').textContent = isFinite(g.ivAtm) ? (g.ivAtm * 100).toFixed(1) + '% a.a.' : '--';
-  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (Cboe, EUA)' : L.tk === 'ES' ? 'opções do S&P 500 → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 → NQ' : L.tk === 'MNQ' ? 'opções do Nasdaq 100 → MNQ (micro)' : L.tk === 'MYM' ? 'opções do Dow (DIA) → MYM' : L.tk === 'QQQ' ? 'opções do QQQ (EUA)' : 'opções da B3';
+  $(p + 'Base').textContent = L.tk === 'WIN' ? 'opções de IBOV → WIN' : L.tk === 'WDO' ? 'opções de DOL + WDO' : L.tk === 'BIT' ? 'opções de BTC (Deribit) → BIT em R$' : L.tk === 'EWZ' ? 'opções de EWZ (EUA)' : L.tk === 'ES' ? 'opções do S&P 500 → ES' : L.tk === 'NQ' ? 'opções do Nasdaq 100 → NQ' : L.tk === 'MNQ' ? 'opções do Nasdaq 100 → MNQ (micro)' : L.tk === 'MYM' ? 'opções do Dow (DIA) → MYM' : L.tk === 'QQQ' ? 'opções do QQQ (EUA)' : 'opções da B3';
   drawGex($(p + 'Cv'), D, L, d);
 }
 // ZOOM no eixo horizontal, independente em cada gráfico: roda do mouse = zoom no ponto, arrastar = mover,
@@ -1814,12 +1814,12 @@ async function carregarEwz() {
   try {
     const m = await import('./api/_gex.js?v=' + Math.floor(Date.now() / 3600e3));
     const e = await m.gexEwzCboe();
-    if (!e) { S.diag.ewz = 'Cboe sem opções do EWZ agora'; return render(); }
+    if (!e) { S.diag.ewz = S.gex && S.gex.ativos.EWZ ? '✔ níveis do gex.json (Nasdaq)' : 'Cboe sem opções do EWZ agora'; return render(); }
     if (!S.gex) S.gex = { ativos: {}, dataArquivos: new Date().toISOString().slice(0, 10), geradoEm: new Date().toISOString(), avisos: [] };
     S.gex.ativos.EWZ = e;
     S.diag.ewz = `✔ ${e.nOpcoes} opções (Cboe, atraso de 15 min) · ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
     S.levels = montarNiveis(); render();
-  } catch (err) { S.diag.ewz = '⚠ a Cboe não permitiu a leitura pelo navegador (' + err.message + ')'; render(); }
+  } catch (err) { S.diag.ewz = S.gex && S.gex.ativos.EWZ ? '✔ níveis do gex.json (opções da Nasdaq)' : '⚠ a Cboe não permitiu a leitura pelo navegador (' + err.message + ')'; render(); }
   await carregarUsa();
 }
 // GEX do ES, NQ, MYM e QQQ (opcoes do SPX, NDX, DIA e QQQ na Cboe), calculado aqui no navegador

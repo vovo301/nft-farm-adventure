@@ -313,7 +313,7 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
     const bit = await gexBitcoin(posicoes, refPric, log);
     if (bit) out.ativos.BIT = bit; else out.avisos.push('BIT: sem dados de opcoes da Deribit');
   } catch (e) { out.avisos.push('BIT: Deribit indisponivel (' + e.message + ')'); }
-  for (const tk of ['ES', 'NQ', 'MNQ', 'MYM', 'QQQ']) {
+  for (const tk of ['ES', 'NQ', 'MNQ', 'MYM', 'QQQ', 'EWZ']) {
     try { const u = await gexUsNasdaq(tk); if (u) out.ativos[tk] = u; else out.avisos.push(tk + ': sem opcoes da Nasdaq'); }
     catch (e) { out.avisos.push(tk + ': Nasdaq indisponivel (' + e.message + ')'); }
   }
@@ -396,6 +396,7 @@ const US_NASDAQ = {
   MNQ: { sym: 'NDX', classe: 'index', fut: 'MNQ=F', nome: 'Nasdaq 100 (NDX)' },
   MYM: { sym: 'DIA', classe: 'etf', fut: 'MYM=F', nome: 'DIA (Dow Jones)', passo: 1 },
   QQQ: { sym: 'QQQ', classe: 'etf', fut: null, nome: 'QQQ (Nasdaq 100)', passo: 0.01 },
+  EWZ: { sym: 'EWZ', classe: 'etf', fut: null, nome: 'EWZ (Brasil)', passo: 0.01 },
 };
 const MES_US = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 export async function gexUsNasdaq(tk) {
