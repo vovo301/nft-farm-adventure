@@ -251,6 +251,56 @@ int main (int argc, char** argv)
         file.deleteFile();
     }
 
+    {   // drawn LFO: breakpoints with bends, rendered to a table, saved with the session
+        wax::LfoShape sh;
+        sh.pts = { { 0.0f, -1.0f, 0.8f }, { 0.25f, 1.0f, 0.0f }, { 0.75f, 0.2f, 0.0f }, { 1.0f, -1.0f, 0.0f } };
+        WaxXpertAudioProcessor p;
+        p.setLfoShape (0, sh);
+        const float* t = p.getLfoTable (0);
+        const float mid = wax::Lfo::shape (10, 0.125f, 0, 0, 0, t);
+        check (std::abs (wax::Lfo::shape (10, 0.25f, 0, 0, 0, t) - 1.0f) < 0.01f && std::abs (wax::Lfo::shape (10, 0.5f, 0, 0, 0, t) - 0.6f) < 0.01f
+               && mid > 0.3f, "drawn LFO follows its points and bends (" + juce::String (mid, 2) + " at 1/8)");
+        juce::MemoryBlock mb;
+        p.getStateInformation (mb);
+        WaxXpertAudioProcessor q;
+        q.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (q.getLfoShape (0).pts.size() == 4 && std::abs (q.getLfoShape (0).pts[0].curve - 0.8f) < 0.01f, "session restores the drawn LFO");
+
+        // the drawn LFO drives a destination: square drawing on Osc A level
+        q.prepareToPlay (sr, block);
+        wax::LfoShape sq = wax::LfoShape::preset (4);
+        q.setLfoShape (0, sq);
+        set (q, "l1Shape", 10); set (q, "l1Sync", 0); set (q, "l1Rate", 4.0f); set (q, "l1Mode", 1);
+        set (q, "m1Src", wax::SLfo1); set (q, "m1Dst", wax::DOscA + wax::DLevel); set (q, "m1Amt", 100);
+        juce::AudioBuffer<float> buf (2, block);
+        juce::MidiBuffer midi; midi.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0);
+        std::vector<float> rmsBlocks;
+        for (int k = 0; k < (int) (sr / block); ++k)
+        {
+            q.processBlock (buf, midi); midi.clear();
+            rmsBlocks.push_back (buf.getRMSLevel (0, 0, block));
+        }
+        const auto [lo, hi] = std::minmax_element (rmsBlocks.begin() + 10, rmsBlocks.end());
+        check (*hi > 4.0f * (*lo + 1.0e-4f), "drawn square LFO gates the level");
+    }
+
+    {   // release curve is its own control
+        auto midRelease = [] (float rc)
+        {
+            float v[wax::P::envN] {};
+            v[wax::P::Att] = 0.001f; v[wax::P::Hold] = 0.0005f; v[wax::P::Dec] = 0.01f; v[wax::P::Sus] = 100.0f;
+            v[wax::P::Rel] = 1.0f; v[wax::P::DCurve] = 0.0f; v[wax::P::RCurve] = rc;
+            wax::Env e; e.gateOn();
+            for (int i = 0; i < 100; ++i) e.step (v, 0, 0.001f);
+            e.gateOff();
+            float lvl = 0; for (int i = 0; i < 500; ++i) lvl = e.step (v, 0, 0.001f);
+            return lvl;
+        };
+        const float fast = midRelease (100.0f), lin = midRelease (0.0f), slow = midRelease (-100.0f);
+        check (fast < lin - 0.2f && slow > lin + 0.2f && std::abs (lin - 0.5f) < 0.02f,
+               "release curve bends the release (" + juce::String (fast, 2) + " / " + juce::String (lin, 2) + " / " + juce::String (slow, 2) + ")");
+    }
+
     {   // CPU: 16 voices x 16 unison x 2 oscillators + sub + noise + 2 filters + all FX
         WaxXpertAudioProcessor p;
         p.prepareToPlay (sr, block);

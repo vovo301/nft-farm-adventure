@@ -1,4 +1,4 @@
-# WaxXpert 1.1.0 — sintetizador wavetable (VST3)
+# WaxXpert 1.2.0 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
@@ -6,16 +6,22 @@ Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muit
 
 ## Interface (6 abas)
 
+Visual prata e preto: módulos em alumínio escovado, janelas pretas embutidas e knobs de alumínio em poços pretos. **Só as linhas são verde neon** (curvas, arcos dos knobs, cabos, LEDs).
+
 | Aba | O que mostra |
 |---|---|
-| **SYNTH** | Tudo na tela principal: OSC A e B (wavetable 3D animada com a posição ao vivo), Sub, Noise, Filtro 1 e 2 (curva ao vivo), Macros e as janelas agrupadas **ENVELOPES** (botões ENV 1–4) e **LFO** (botões LFO 1–4). |
-| **MIX** | Roteamento: nível, pan e envio F1/F2 de cada fonte, filtros paralelo/serial, cadeia de FX (liga/desliga) e saída, com cabos animados mostrando o caminho do sinal. |
-| **ARP** | Arpejador (Up, Down, Up/Down, Down/Up, As Played, Random, Chord; rate sincronizado, oitavas, gate, swing, latch), padrão de 16 passos (liga, transposição e velocity por passo), entrada MIDI (transpose, faixa de notas, curva de velocity) e teclado clicável. |
-| **MATRIX** | Os 16 slots com Source × Via → Destination e barra de Amount bipolar. |
+| **SYNTH** | SUB e NOISE à esquerda, OSC A, OSC B e FILTER (F1/F2 em abas, paralelo ou serial) lado a lado; embaixo MACROS, **ENV 1–4**, **LFO 1–4** e VOICING; teclado no rodapé. |
+| **MIX** | Roteamento: nível, pan e envio F1/F2 de cada fonte, filtros paralelo/serial, cadeia de FX e saída, com cabos animados. |
+| **ARP** | Arpejador (7 modos, sync, oitavas, gate, swing, latch), padrão de 16 passos, entrada MIDI e teclado. |
+| **MATRIX** | 16 slots Source × Via → Destination. |
 | **FX** | Os 9 efeitos. |
-| **OPTIONS** | Voicing, modo ECO e uso de DSP ao vivo. |
+| **OPTIONS** | Voicing, ECO e DSP ao vivo. |
 
-Knobs com visual 3D (vistos de cima). **Modular é arrastar**: puxe um chip ENV / LFO / MACRO / VEL até qualquer knob; o anel colorido mostra a rota e o ponto branco o valor ao vivo. Botão direito no knob edita ou remove as rotas.
+**Envelope com pontos:** arraste os cantos para mudar attack, hold, decay + sustain e release; arraste os pontinhos no meio das rampas para curvar attack, decay e release (cada um tem sua curva). Duplo clique no pontinho zera a curva.
+
+**LFO desenhável:** clique na tela do LFO para desenhar sua própria forma (vira "Custom"): clique adiciona ponto, arraste move, pontinhos entre pontos curvam o segmento, duplo clique apaga. Shift desliga o grid. Botão direito: formas iniciais, grid (2 a 32), espelhar e inverter. A forma desenhada é salva com a sessão.
+
+**Modular é arrastar:** puxe um chip ENV / LFO / MACRO / VEL até qualquer knob. Botão direito no knob edita as rotas.
 
 ![MIX](docs/waxxpert-mix.png)
 ![ARP](docs/waxxpert-arp.png)

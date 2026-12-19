@@ -13,6 +13,7 @@ WaxXpertAudioProcessor::WaxXpertAudioProcessor()
     ctx.v = values.data();
     for (auto& t : userTables) t.store (nullptr);
     for (auto& l : globalLfos) l.rng = &lfoRng;
+    for (int l = 0; l < wax::numLfos; ++l) setLfoShape (l, wax::LfoShape());
     noteMap.fill (-1);
     if (presetManager.getNumFactory() > 0)
         parameters.state.setProperty ("presetName", presetManager.getFactory (0).name, nullptr);
@@ -78,6 +79,20 @@ void WaxXpertAudioProcessor::readParameters()
     }
     for (int o = 0; o < wax::numOsc; ++o)
         ctx.tables[(size_t) o] = getTable (o);
+    for (int l = 0; l < wax::numLfos; ++l)
+    {
+        ctx.lfoTables[(size_t) l] = getLfoTable (l);
+        globalLfos[(size_t) l].custom = ctx.lfoTables[(size_t) l];
+    }
+}
+
+void WaxXpertAudioProcessor::setLfoShape (int l, wax::LfoShape shape)
+{
+    shape.sanitise();
+    lfoShapes[(size_t) l] = std::move (shape);
+    const int next = 1 - lfoTableIdx[(size_t) l].load();
+    lfoShapes[(size_t) l].render (lfoTables[(size_t) l][(size_t) next].data());
+    lfoTableIdx[(size_t) l].store (next);
 }
 
 void WaxXpertAudioProcessor::updateGlobalLfos (float dt, double ppq, bool synced)
@@ -465,6 +480,8 @@ void WaxXpertAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
     state.setProperty ("editorScale", editorScale.load(), nullptr);
     for (int o = 0; o < wax::numOsc; ++o)
         state.setProperty ("userWav" + juce::String (o), userPaths[(size_t) o], nullptr);
+    for (int l = 0; l < wax::numLfos; ++l)
+        state.setProperty ("lfoDraw" + juce::String (l), lfoShapes[(size_t) l].toString(), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -477,6 +494,9 @@ void WaxXpertAudioProcessor::setStateInformation (const void* data, int size)
             auto tree = juce::ValueTree::fromXml (*xml);
             editorScale.store (juce::jlimit (0.6f, 1.6f, (float) tree.getProperty ("editorScale", 1.0f)));
             parameters.replaceState (tree);
+            for (int l = 0; l < wax::numLfos; ++l)
+                if (tree.hasProperty ("lfoDraw" + juce::String (l)))
+                    setLfoShape (l, wax::LfoShape::fromString (tree.getProperty ("lfoDraw" + juce::String (l)).toString()));
             for (int o = 0; o < wax::numOsc; ++o)
             {
                 const juce::File f (tree.getProperty ("userWav" + juce::String (o)).toString());

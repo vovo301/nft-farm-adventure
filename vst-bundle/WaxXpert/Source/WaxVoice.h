@@ -21,6 +21,92 @@ namespace wax
         return x * (27.0f + x2) / (27.0f + 9.0f * x2);
     }
 
+    //==========================================================================
+    constexpr int lfoTableSize = 1024;
+
+    /** A hand-drawn LFO cycle: breakpoints (x 0..1, y -1..1) with a bend per segment. */
+    struct LfoShape
+    {
+        struct Pt { float x, y, curve; };   // curve: bend of the segment that starts here, -1..1
+        std::vector<Pt> pts { { 0.0f, -1.0f, 0.0f }, { 0.5f, 1.0f, 0.0f }, { 1.0f, -1.0f, 0.0f } };
+
+        static float bend (float t, float c) noexcept
+        {
+            if (std::abs (c) < 0.01f) return t;
+            const float e = std::pow (2.0f, std::abs (c) * 3.0f);
+            return c > 0 ? 1.0f - std::pow (1.0f - t, e) : std::pow (t, e);
+        }
+
+        float valueAt (float x) const noexcept
+        {
+            if (pts.empty()) return 0.0f;
+            if (x <= pts.front().x) return pts.front().y;
+            for (size_t i = 1; i < pts.size(); ++i)
+                if (x <= pts[i].x)
+                {
+                    const auto& a = pts[i - 1]; const auto& b = pts[i];
+                    const float w = b.x - a.x;
+                    const float t = w <= 1.0e-6f ? 1.0f : (x - a.x) / w;
+                    return a.y + (b.y - a.y) * bend (t, a.curve);
+                }
+            return pts.back().y;
+        }
+
+        void render (float* dest) const noexcept
+        {
+            for (int i = 0; i <= lfoTableSize; ++i) dest[i] = valueAt ((float) i / (float) lfoTableSize);
+        }
+
+        /** Keeps the points sorted, inside the box, with fixed ends. */
+        void sanitise()
+        {
+            if (pts.size() < 2) pts = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } };
+            std::stable_sort (pts.begin(), pts.end(), [] (const Pt& a, const Pt& b) { return a.x < b.x; });
+            for (auto& p : pts) { p.x = juce::jlimit (0.0f, 1.0f, p.x); p.y = juce::jlimit (-1.0f, 1.0f, p.y); p.curve = juce::jlimit (-1.0f, 1.0f, p.curve); }
+            pts.front().x = 0.0f; pts.back().x = 1.0f;
+            if (pts.size() > 128) pts.resize (128);
+        }
+
+        juce::String toString() const
+        {
+            juce::StringArray a;
+            for (auto& p : pts) a.add (juce::String (p.x, 4) + "," + juce::String (p.y, 4) + "," + juce::String (p.curve, 3));
+            return a.joinIntoString (";");
+        }
+        static LfoShape fromString (const juce::String& s)
+        {
+            LfoShape out;
+            out.pts.clear();
+            for (auto& item : juce::StringArray::fromTokens (s, ";", ""))
+            {
+                auto f = juce::StringArray::fromTokens (item, ",", "");
+                if (f.size() >= 2) out.pts.push_back ({ f[0].getFloatValue(), f[1].getFloatValue(), f.size() > 2 ? f[2].getFloatValue() : 0.0f });
+            }
+            out.sanitise();
+            return out;
+        }
+
+        /** Breakpoint versions of the built-in shapes, for starting a drawing. */
+        static LfoShape preset (int s)
+        {
+            LfoShape o; o.pts.clear();
+            switch (s)
+            {
+                case 0: o.pts = { { 0, 0, 0.55f }, { 0.25f, 1, -0.55f }, { 0.5f, 0, 0.55f }, { 0.75f, -1, -0.55f }, { 1, 0, 0 } }; break;
+                case 1: o.pts = { { 0, 0, 0 }, { 0.25f, 1, 0 }, { 0.75f, -1, 0 }, { 1, 0, 0 } }; break;
+                case 2: o.pts = { { 0, -1, 0 }, { 1, 1, 0 } }; break;
+                case 3: o.pts = { { 0, 1, 0 }, { 1, -1, 0 } }; break;
+                case 4: o.pts = { { 0, 1, 0 }, { 0.4999f, 1, 0 }, { 0.5f, -1, 0 }, { 1, -1, 0 } }; break;
+                case 5: for (int i = 0; i < 8; ++i) { const float y = (float) i / 3.5f - 1.0f; o.pts.push_back ({ i / 8.0f, y, 0 }); o.pts.push_back ({ (i + 1) / 8.0f - 0.0001f, y, 0 }); } break;
+                case 8: o.pts = { { 0, -1, -0.6f }, { 1, 1, 0 } }; break;
+                case 9: o.pts = { { 0, 1, 0.6f }, { 1, -1, 0 } }; break;
+                default: o.pts = { { 0, -1, 0 }, { 0.5f, 1, 0 }, { 1, -1, 0 } }; break;
+            }
+            o.sanitise();
+            return o;
+        }
+    };
+
     /** Snapshot of everything a voice needs for one audio block (filled by the processor). */
     struct Context
     {
@@ -29,6 +115,7 @@ namespace wax
         double sampleRate = 44100.0;
         float bpm = 120.0f;
         std::array<float, numLfos> globalLfo {};               // free-running LFO values
+        std::array<const float*, numLfos> lfoTables {};        // drawn LFO shapes (lfoTableSize + 1 points)
         float wheel = 0.0f, after = 0.0f, bend = 0.0f;
         struct Slot { int src, via, dst; float amt; };
         std::array<Slot, numSlots> slots {};
@@ -60,7 +147,7 @@ namespace wax
         {
             const float att = v[base + P::Att], hold = v[base + P::Hold], dec = v[base + P::Dec];
             const float sus = v[base + P::Sus] * 0.01f, rel = killing ? 0.003f : v[base + P::Rel];
-            const float ac = v[base + P::ACurve] * 0.01f, dc = v[base + P::DCurve] * 0.01f;
+            const float ac = v[base + P::ACurve] * 0.01f, dc = v[base + P::DCurve] * 0.01f, rc = v[base + P::RCurve] * 0.01f;
             switch (stage)
             {
                 case Idle: level = 0.0f; break;
@@ -82,7 +169,7 @@ namespace wax
                 case Release:
                     t += dt / juce::jmax (0.0005f, rel);
                     if (t >= 1.0f) { level = 0.0f; stage = Idle; killing = false; }
-                    else level = from * (1.0f - curve (t, dc));
+                    else level = from * (1.0f - curve (t, rc));
                     break;
             }
             return level;
@@ -95,8 +182,9 @@ namespace wax
         float phase = 0.0f, value = 0.0f, smoothed = 0.0f, held = 0.0f, prev = 0.0f, next = 0.0f, age = 0.0f;
         bool done = false;
         juce::Random* rng = nullptr;
+        const float* custom = nullptr;   // drawn shape, used when the shape is "Custom"
 
-        static float shape (int s, float p, float held, float prev, float next) noexcept
+        static float shape (int s, float p, float held, float prev, float next, const float* table = nullptr) noexcept
         {
             switch (s)
             {
@@ -110,6 +198,13 @@ namespace wax
                 case 7: { const float w = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * p); return prev + (next - prev) * w; }
                 case 8: return 2.0f * (std::exp (3.0f * p) - 1.0f) / (std::exp (3.0f) - 1.0f) - 1.0f;
                 case 9: return 2.0f * (std::exp (3.0f * (1.0f - p)) - 1.0f) / (std::exp (3.0f) - 1.0f) - 1.0f;
+                case 10:
+                {
+                    if (table == nullptr) return 0.0f;
+                    const float x = juce::jlimit (0.0f, 1.0f, p) * (float) lfoTableSize;
+                    const int i = juce::jmin ((int) x, lfoTableSize - 1);
+                    return table[i] + (x - (float) i) * (table[i + 1] - table[i]);
+                }
                 default: return 0.0f;
             }
         }
@@ -140,7 +235,7 @@ namespace wax
                 }
             }
             age += dt;
-            const float raw = shape (shapeIdx, phase, held, prev, next);
+            const float raw = shape (shapeIdx, phase, held, prev, next, custom);
             const float coef = smooth <= 0.001f ? 1.0f : 1.0f - std::exp (-dt / (0.0005f + smooth * smooth * 0.5f));
             smoothed += coef * (raw - smoothed);
             return smoothed;
@@ -373,6 +468,7 @@ namespace wax
                     const int sync = (int) v[b + P::LSync];
                     double rate = sync == 0 ? (double) v[b + P::LRate] : (double) c.bpm / 60.0 / syncBeats (sync);
                     rate *= std::pow (2.0, (double) juce::jlimit (-1.0f, 1.0f, acc[(size_t) (DLfo1Rate + l)]) * 6.0);
+                    lfos[(size_t) l].custom = c.lfoTables[(size_t) l];
                     val = lfos[(size_t) l].step ((int) v[b + P::LShape], rate, dt, mode == 2, v[b + P::LSmooth] * 0.01f);
                 }
                 const float rise = v[b + P::LRise];

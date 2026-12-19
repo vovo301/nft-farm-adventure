@@ -63,6 +63,11 @@ public:
     bool loadUserWavetable (int osc, const juce::File& file);
     juce::String getUserWavetableName (int osc) const;
 
+    /** Hand-drawn LFO shapes (message thread). Setting one re-renders the table the audio thread reads. */
+    const wax::LfoShape& getLfoShape (int l) const noexcept { return lfoShapes[(size_t) l]; }
+    void setLfoShape (int l, wax::LfoShape shape);
+    const float* getLfoTable (int l) const noexcept { return lfoTables[(size_t) l][(size_t) lfoTableIdx[(size_t) l].load()].data(); }
+
 private:
     void handleMidi (const juce::MidiMessage&);
     void noteOn (int note, float velocity);
@@ -85,6 +90,9 @@ private:
     wax::Context ctx;
     wax::FxRack fx;
     std::array<wax::Lfo, wax::numLfos> globalLfos;
+    std::array<wax::LfoShape, wax::numLfos> lfoShapes;
+    std::array<std::array<std::array<float, wax::lfoTableSize + 1>, 2>, wax::numLfos> lfoTables {};
+    std::array<std::atomic<int>, wax::numLfos> lfoTableIdx {};
     juce::Random lfoRng;
     std::array<double, wax::numLfos> globalPhase {};
 

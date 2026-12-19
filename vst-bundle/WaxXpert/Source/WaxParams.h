@@ -15,7 +15,7 @@ namespace wax
         enum SubK  { SOn, SWave, SOct, SLevel, SPan, SF1, SF2, subN };
         enum NoiseK{ NOn, NType, NColor, NLevel, NPan, NF1, NF2, noiseN };
         enum FiltK { FOn, FType, FCut, FRes, FDrive, FKey, FMix, filtN };
-        enum EnvK  { Att, Hold, Dec, Sus, Rel, ACurve, DCurve, envN };
+        enum EnvK  { Att, Hold, Dec, Sus, Rel, ACurve, DCurve, RCurve, envN };
         enum LfoK  { LShape, LRate, LSync, LMode, LRise, LPhase, LSmooth, LUni, lfoN };
         enum MtxK  { MSrc, MVia, MAmt, MDst, mtxN };
         enum VoiceK{ Poly, Mono, Legato, Glide, GlideLegato, Bend, VelAmp, Eco, Master, voiceN };
@@ -58,7 +58,7 @@ namespace wax
     inline juce::StringArray filterNames(){ return { "LP 12", "LP 24", "HP 12", "HP 24", "BP 12", "BP 24", "Notch", "Peak", "All-pass", "Comb +", "Comb -", "Formant", "Psy LP" }; }
     inline juce::StringArray subNames()   { return { "SIN", "TRI", "SAW", "SQR", "PLS" }; }
     inline juce::StringArray noiseNames() { return { "White", "Pink", "Brown", "Crackle", "Pitched" }; }
-    inline juce::StringArray lfoShapeNames() { return { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Steps", "S&H", "Smooth Rnd", "Exp Rise", "Exp Fall" }; }
+    inline juce::StringArray lfoShapeNames() { return { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Steps", "S&H", "Smooth Rnd", "Exp Rise", "Exp Fall", "Custom" }; }
     inline juce::StringArray lfoModeNames()  { return { "Free", "Retrig", "Envelope" }; }
     inline juce::StringArray syncNames()     { return { "Hz", "8 Bar", "4 Bar", "2 Bar", "1 Bar", "1/2", "1/2T", "1/4D", "1/4", "1/4T", "1/8D", "1/8", "1/8T", "1/16D", "1/16", "1/16T", "1/32", "1/64" }; }
     inline double syncBeats (int i)
@@ -225,6 +225,7 @@ namespace wax
             addF (p + "Rel", n + "Release", times, e == 0 ? 0.05f : 0.3f, secText, secFromText);
             addF (p + "ACurve", n + "Attack Curve", NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f, bipctText);
             addF (p + "DCurve", n + "Decay Curve", NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 50.0f, bipctText);
+            addF (p + "RCurve", n + "Release Curve", NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 50.0f, bipctText);
         }
 
         for (int l = 0; l < numLfos; ++l)
