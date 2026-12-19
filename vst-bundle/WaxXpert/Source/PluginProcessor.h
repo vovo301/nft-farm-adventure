@@ -46,6 +46,18 @@ public:
     float getCpuLoad() const noexcept                               { return cpuLoad.load(); }
     int getActiveVoices() const noexcept                            { return activeVoices.load(); }
 
+    /** What the newest sounding voice is doing (for animated knobs and displays). */
+    struct Live
+    {
+        std::array<std::atomic<float>, wax::dstCount> mod {};
+        std::array<std::atomic<float>, wax::numEnvs> env {};
+        std::array<std::atomic<float>, wax::numLfos> lfo {}, lfoPhase {};
+        std::atomic<bool> active { false };
+    };
+    const Live& getLive() const noexcept { return live; }
+    juce::MidiKeyboardState& getKeyboardState() noexcept { return keyboardState; }
+    int getArpStep() const noexcept { return arpStepLive.load(); }
+
     /** Table an oscillator plays now (factory or the loaded WAV). */
     const wax::Wavetable* getTable (int osc) const noexcept;
     bool loadUserWavetable (int osc, const juce::File& file);
@@ -57,6 +69,11 @@ private:
     void noteOff (int note);
     void readParameters();
     void updateGlobalLfos (float dt, double ppq, bool synced);
+    void inputNoteOn (int note, float velocity);
+    void inputNoteOff (int note);
+    void runArp (int n, double ppqStart, bool playing);
+    void triggerArpStep (long long k, double stepSamples);
+    void stopArp();
 
     juce::StringArray ids;
     juce::AudioProcessorValueTreeState parameters;
@@ -90,6 +107,20 @@ private:
     xpert::SpectrumFifo scopeFifo;
     std::atomic<float> outputPeak { 0.0f }, cpuLoad { 0.0f }, editorScale { 1.0f };
     std::atomic<int> activeVoices { 0 };
+    juce::MidiKeyboardState keyboardState;
+
+    // arpeggiator / note input
+    std::array<int, 128> noteMap {};
+    std::vector<std::pair<int, float>> arpHeld;   // played order
+    struct ArpOff { int note; double samples; };
+    std::vector<ArpOff> arpOffs;
+    int arpPhysical = 0, arpNoteIdx = 0;
+    long long arpNextStep = 0;
+    double arpPos = 0.0, arpLastEnd = 0.0;
+    bool arpWasPlaying = false, arpWasOn = false;
+    juce::Random arpRng;
+    std::atomic<int> arpStepLive { -1 };
+    Live live;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaxXpertAudioProcessor)
 };

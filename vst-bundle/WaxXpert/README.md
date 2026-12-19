@@ -1,8 +1,24 @@
-# WaxXpert 1.0.0 — sintetizador wavetable (VST3)
+# WaxXpert 1.1.0 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
-![OSC](docs/waxxpert-osc.png)
+![SYNTH](docs/waxxpert-synth.png)
+
+## Interface (6 abas)
+
+| Aba | O que mostra |
+|---|---|
+| **SYNTH** | Tudo na tela principal: OSC A e B (wavetable 3D animada com a posição ao vivo), Sub, Noise, Filtro 1 e 2 (curva ao vivo), Macros e as janelas agrupadas **ENVELOPES** (botões ENV 1–4) e **LFO** (botões LFO 1–4). |
+| **MIX** | Roteamento: nível, pan e envio F1/F2 de cada fonte, filtros paralelo/serial, cadeia de FX (liga/desliga) e saída, com cabos animados mostrando o caminho do sinal. |
+| **ARP** | Arpejador (Up, Down, Up/Down, Down/Up, As Played, Random, Chord; rate sincronizado, oitavas, gate, swing, latch), padrão de 16 passos (liga, transposição e velocity por passo), entrada MIDI (transpose, faixa de notas, curva de velocity) e teclado clicável. |
+| **MATRIX** | Os 16 slots com Source × Via → Destination e barra de Amount bipolar. |
+| **FX** | Os 9 efeitos. |
+| **OPTIONS** | Voicing, modo ECO e uso de DSP ao vivo. |
+
+Knobs com visual 3D (vistos de cima). **Modular é arrastar**: puxe um chip ENV / LFO / MACRO / VEL até qualquer knob; o anel colorido mostra a rota e o ponto branco o valor ao vivo. Botão direito no knob edita ou remove as rotas.
+
+![MIX](docs/waxxpert-mix.png)
+![ARP](docs/waxxpert-arp.png)
 
 ## Arquitetura
 
@@ -55,9 +71,8 @@ Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se exist
 
 ## Ainda não incluído (próximas versões)
 
-- arpejador e clip sequencer;
+- clip sequencer;
 - osciladores de sample, granular e espectral;
 - editor de wavetable dentro do plugin;
-- modulação por arrastar até o knob (hoje é pela matrix);
 - LFOs com forma desenhada à mão;
 - reordenar os FX.

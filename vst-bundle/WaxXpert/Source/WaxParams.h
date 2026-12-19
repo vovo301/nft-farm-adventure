@@ -44,7 +44,13 @@ namespace wax
         constexpr int slot (int s)   { return Macro + 4 + s * mtxN; }
         constexpr int Voice          = Macro + 4 + numSlots * mtxN;
         constexpr int Fx             = Voice + voiceN;
-        constexpr int count          = Fx + fxN;
+        enum ArpK  { ArpOn, ArpMode, ArpRate, ArpOct, ArpGate, ArpSwing, ArpLatch, ArpSteps, Transpose, NoteLo, NoteHi, VelCurve, arpN };
+        constexpr int numSteps       = 16;
+        constexpr int Arp            = Fx + fxN;
+        constexpr int stepOn (int i)   { return Arp + arpN + i; }
+        constexpr int stepNote (int i) { return Arp + arpN + numSteps + i; }
+        constexpr int stepVel (int i)  { return Arp + arpN + 2 * numSteps + i; }
+        constexpr int count          = Arp + arpN + 3 * numSteps;
     }
 
     //==========================================================================
@@ -60,6 +66,8 @@ namespace wax
         static const double b[] { 0, 32, 16, 8, 4, 2, 4.0 / 3, 1.5, 1, 2.0 / 3, 0.75, 0.5, 1.0 / 3, 0.375, 0.25, 1.0 / 6, 0.125, 0.0625 };
         return b[juce::jlimit (0, 17, i)];
     }
+    inline juce::StringArray arpModeNames() { return { "Up", "Down", "Up/Down", "Down/Up", "As Played", "Random", "Chord" }; }
+    inline juce::String noteName (float v, int) { return juce::MidiMessage::getMidiNoteName (juce::roundToInt (v), true, true, 4); }
     inline juce::StringArray distNames()  { return { "Tube", "Soft Clip", "Hard Clip", "Diode", "Fold", "Rectify", "Bitcrush" }; }
 
     enum Src { SNone, SEnv1, SEnv2, SEnv3, SEnv4, SLfo1, SLfo2, SLfo3, SLfo4, SVel, SNote, SWheel, SAfter, SBend,
@@ -314,6 +322,25 @@ namespace wax
         addF ("eqMidQ", "EQ Mid Q", logRange (0.3f, 10.0f), 1.0f, [] (float v, int) { return juce::String (v, 2); });
         addF ("eqHiF", "EQ High Freq", logRange (1000.0f, 20000.0f), 8000.0f, xpert::hzText, xpert::hzFromText);
         addF ("eqHiG", "EQ High Gain", NormalisableRange<float> (-18.0f, 18.0f, 0.1f), 0.0f, xpert::dbText);
+
+        // MIDI / arpeggiator
+        addB ("arpOn", "Arp On", false);
+        addC ("arpMode", "Arp Mode", arpModeNames(), 0);
+        addC ("arpRate", "Arp Rate", syncNames(), 14);
+        addF ("arpOct", "Arp Octaves", NormalisableRange<float> (1.0f, 4.0f, 1.0f), 1.0f, intText);
+        addF ("arpGate", "Arp Gate", NormalisableRange<float> (5.0f, 100.0f, 1.0f), 60.0f, xpert::pctText);
+        addF ("arpSwing", "Arp Swing", NormalisableRange<float> (0.0f, 75.0f, 1.0f), 0.0f, xpert::pctText);
+        addB ("arpLatch", "Arp Latch", false);
+        addF ("arpSteps", "Arp Steps", NormalisableRange<float> (1.0f, 16.0f, 1.0f), 16.0f, intText);
+        addF ("transpose", "Transpose", NormalisableRange<float> (-24.0f, 24.0f, 1.0f), 0.0f, stText);
+        addF ("noteLo", "Note Low", NormalisableRange<float> (0.0f, 127.0f, 1.0f), 0.0f, noteName);
+        addF ("noteHi", "Note High", NormalisableRange<float> (0.0f, 127.0f, 1.0f), 127.0f, noteName);
+        addF ("velCurve", "Velocity Curve", NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f, bipctText);
+        for (int i = 0; i < P::numSteps; ++i) addB ("st" + String (i + 1) + "On", "Step " + String (i + 1) + " On", true);
+        for (int i = 0; i < P::numSteps; ++i)
+            addF ("st" + String (i + 1) + "Note", "Step " + String (i + 1) + " Transpose", NormalisableRange<float> (-24.0f, 24.0f, 1.0f), 0.0f, stText);
+        for (int i = 0; i < P::numSteps; ++i)
+            addF ("st" + String (i + 1) + "Vel", "Step " + String (i + 1) + " Velocity", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, xpert::pctText);
 
         jassert ((int) list.size() == P::count);
         ids.clear();

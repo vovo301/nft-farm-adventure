@@ -290,12 +290,15 @@ int main (int argc, char** argv)
         set (p, "m4Src", wax::SEnv2); set (p, "m4Via", wax::SVel); set (p, "m4Dst", wax::DF1Cut); set (p, "m4Amt", 40);
         set (p, "eqLoG", 3); set (p, "eqHiG", 2);
         std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
-        auto* panel = dynamic_cast<WaxXpertPanel*> (editor->getChildComponent (0));
+        auto* ed = dynamic_cast<WaxXpertAudioProcessorEditor*> (editor.get());
+        auto* panel = ed != nullptr ? &ed->getPanel() : nullptr;
+        check (panel != nullptr, "editor exposes the panel");
         juce::AudioBuffer<float> buf (2, block);
-        const char* names[] { "osc", "mod", "matrix", "fx" };
-        for (int page = 0; page < 4; ++page)
+        const char* names[] { "synth", "mix", "arp", "matrix", "fx", "options" };
+        for (int page = 0; page < WaxXpertPanel::numPages; ++page)
         {
             if (panel != nullptr) panel->showPage (page);
+            set (p, "arpOn", page == WaxXpertPanel::Arp ? 1 : 0);
             for (int k = 0; k < 20; ++k)
             {
                 juce::MidiBuffer midi;
@@ -303,7 +306,7 @@ int main (int argc, char** argv)
                 p.processBlock (buf, midi);
                 juce::MessageManager::getInstance()->runDispatchLoopUntil (35);
             }
-            auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, (float) WaxXpertPanel::designWidth / (float) editor->getWidth());
             auto f = folder.getChildFile (juce::String ("waxxpert-") + names[page] + ".png");
             f.deleteFile();
             juce::FileOutputStream stream (f);

@@ -379,7 +379,9 @@ namespace wax
                 if (mode != 0 && rise > 0.001f) val *= juce::jmin (1.0f, lfos[(size_t) l].age / rise);
                 if (v[b + P::LUni] > 0.5f) val = 0.5f * (val + 1.0f);
                 lfo[l] = val;
+                lfoOut[l] = val;
             }
+            for (int e = 0; e < numEnvs; ++e) envOut[e] = env[e];
 
             // matrix -----------------------------------------------------------
             float src[srcCount];
@@ -513,6 +515,11 @@ namespace wax
 
         float polyAfter = 0.0f;
         float getPitch() const noexcept { return pitch; }
+        const std::array<float, dstCount>& getMods() const noexcept { return acc; }
+        float getEnv (int e) const noexcept       { return envOut[e]; }
+        float getLfo (int l) const noexcept       { return lfoOut[l]; }
+        float getLfoPhase (int l) const noexcept  { return lfos[(size_t) l].phase; }
+        float envOut[numEnvs] {}, lfoOut[numLfos] {};
 
     private:
         static inline float read1 (const float* t, float ph) noexcept

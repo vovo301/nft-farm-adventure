@@ -13,6 +13,7 @@ WaxXpertAudioProcessor::WaxXpertAudioProcessor()
     ctx.v = values.data();
     for (auto& t : userTables) t.store (nullptr);
     for (auto& l : globalLfos) l.rng = &lfoRng;
+    noteMap.fill (-1);
     if (presetManager.getNumFactory() > 0)
         parameters.state.setProperty ("presetName", presetManager.getFactory (0).name, nullptr);
     wax::Library::get();   // build factory tables now, not on the audio thread
@@ -173,10 +174,142 @@ void WaxXpertAudioProcessor::noteOff (int note)
         if (vc.isActive() && vc.gate && vc.note == note) vc.release();
 }
 
+void WaxXpertAudioProcessor::inputNoteOn (int note, float velocity)
+{
+    const float* v = values.data();
+    if (note < (int) v[wax::P::Arp + wax::P::NoteLo] || note > (int) v[wax::P::Arp + wax::P::NoteHi]) { noteMap[(size_t) note] = -1; return; }
+    const int played = juce::jlimit (0, 127, note + (int) v[wax::P::Arp + wax::P::Transpose]);
+    noteMap[(size_t) note] = played;
+    const float e = std::pow (2.0f, v[wax::P::Arp + wax::P::VelCurve] * 0.015f);
+    velocity = std::pow (juce::jlimit (0.0f, 1.0f, velocity), e);
+
+    if (v[wax::P::Arp + wax::P::ArpOn] > 0.5f)
+    {
+        const bool latch = v[wax::P::Arp + wax::P::ArpLatch] > 0.5f;
+        if (latch && arpPhysical == 0) arpHeld.clear();
+        if (arpHeld.empty()) { arpPos = 0.0; arpNextStep = 0; arpNoteIdx = 0; arpLastEnd = -10.0; }
+        arpHeld.erase (std::remove_if (arpHeld.begin(), arpHeld.end(), [played] (auto& h) { return h.first == played; }), arpHeld.end());
+        arpHeld.push_back ({ played, velocity });
+        ++arpPhysical;
+        return;
+    }
+    noteOn (played, velocity);
+}
+
+void WaxXpertAudioProcessor::inputNoteOff (int note)
+{
+    const int played = noteMap[(size_t) note];
+    noteMap[(size_t) note] = -1;
+    if (played < 0) return;
+    if (values[wax::P::Arp + wax::P::ArpOn] > 0.5f)
+    {
+        arpPhysical = juce::jmax (0, arpPhysical - 1);
+        if (values[wax::P::Arp + wax::P::ArpLatch] < 0.5f)
+            arpHeld.erase (std::remove_if (arpHeld.begin(), arpHeld.end(), [played] (auto& h) { return h.first == played; }), arpHeld.end());
+        return;
+    }
+    noteOff (played);
+}
+
+void WaxXpertAudioProcessor::stopArp()
+{
+    for (auto& o : arpOffs) noteOff (o.note);
+    arpOffs.clear();
+    arpHeld.clear();
+    arpPhysical = 0;
+    arpStepLive.store (-1);
+}
+
+void WaxXpertAudioProcessor::triggerArpStep (long long k, double stepSamples)
+{
+    const float* v = values.data();
+    const int steps = juce::jlimit (1, wax::P::numSteps, (int) v[wax::P::Arp + wax::P::ArpSteps]);
+    const int s = (int) (((k % steps) + steps) % steps);
+    arpStepLive.store (s);
+    if (v[wax::P::stepOn (s)] < 0.5f || arpHeld.empty()) return;
+
+    const int mode = (int) v[wax::P::Arp + wax::P::ArpMode];
+    const int octaves = juce::jlimit (1, 4, (int) v[wax::P::Arp + wax::P::ArpOct]);
+    std::vector<std::pair<int, float>> base = arpHeld;
+    if (mode != 4) std::sort (base.begin(), base.end());
+    std::vector<std::pair<int, float>> seq;
+    for (int o = 0; o < octaves; ++o)
+        for (auto& b : base) seq.push_back ({ b.first + 12 * o, b.second });
+
+    std::vector<std::pair<int, float>> play;
+    if (mode == 6) play = base;
+    else
+    {
+        std::vector<std::pair<int, float>> order = seq;
+        if (mode == 1 || mode == 3) std::reverse (order.begin(), order.end());
+        if ((mode == 2 || mode == 3) && seq.size() > 1)
+            for (int i = (int) order.size() - 2; i >= 1; --i) order.push_back (order[(size_t) i]);
+        const auto& pick = mode == 5 ? seq[(size_t) arpRng.nextInt ((int) seq.size())] : order[(size_t) (arpNoteIdx % (int) order.size())];
+        ++arpNoteIdx;
+        play.push_back (pick);
+    }
+
+    const int trans = (int) v[wax::P::stepNote (s)];
+    const float velScale = v[wax::P::stepVel (s)] * 0.01f;
+    const double gate = juce::jmax (16.0, stepSamples * v[wax::P::Arp + wax::P::ArpGate] * 0.01);
+    for (auto& [note, vel] : play)
+    {
+        const int nn = juce::jlimit (0, 127, note + trans);
+        for (auto it = arpOffs.begin(); it != arpOffs.end();)
+            if (it->note == nn) { noteOff (nn); it = arpOffs.erase (it); } else ++it;
+        noteOn (nn, juce::jmax (0.01f, vel * velScale));
+        arpOffs.push_back ({ nn, gate });
+    }
+}
+
+void WaxXpertAudioProcessor::runArp (int n, double ppqStart, bool playing)
+{
+    const bool on = values[wax::P::Arp + wax::P::ArpOn] > 0.5f;
+    if (! on)
+    {
+        if (arpWasOn) stopArp();
+        arpWasOn = false;
+        return;
+    }
+    arpWasOn = true;
+    if (values[wax::P::Arp + wax::P::ArpLatch] < 0.5f && arpPhysical == 0) arpHeld.clear();
+
+    const int rate = (int) values[wax::P::Arp + wax::P::ArpRate];
+    const double beats = rate == 0 ? 0.25 : wax::syncBeats (rate);
+    const double stepSamples = beats * 60.0 / ctx.bpm * sampleRate;
+
+    for (auto it = arpOffs.begin(); it != arpOffs.end();)
+    {
+        it->samples -= n;
+        if (it->samples <= 0) { noteOff (it->note); it = arpOffs.erase (it); } else ++it;
+    }
+
+    const double posStart = playing ? ppqStart / beats : arpPos;
+    const double posEnd = posStart + (double) n / stepSamples;
+    if (arpHeld.empty())
+        arpStepLive.store (-1);
+    else
+    {
+        if (playing && (! arpWasPlaying || std::abs (posStart - arpLastEnd) > 0.5))
+            arpNextStep = (long long) std::ceil (posStart - 1.0e-6);
+        const double swing = values[wax::P::Arp + wax::P::ArpSwing] * 0.01 * 0.5;
+        for (int guard = 0; guard < 8; ++guard)
+        {
+            const double t = (double) arpNextStep + ((arpNextStep & 1) ? swing : 0.0);
+            if (t >= posEnd) break;
+            triggerArpStep (arpNextStep, stepSamples);
+            ++arpNextStep;
+        }
+    }
+    arpPos = posEnd;
+    arpLastEnd = posEnd;
+    arpWasPlaying = playing;
+}
+
 void WaxXpertAudioProcessor::handleMidi (const juce::MidiMessage& m)
 {
-    if (m.isNoteOn())                 noteOn (m.getNoteNumber(), m.getFloatVelocity());
-    else if (m.isNoteOff())           noteOff (m.getNoteNumber());
+    if (m.isNoteOn())                 inputNoteOn (m.getNoteNumber(), m.getFloatVelocity());
+    else if (m.isNoteOff())           inputNoteOff (m.getNoteNumber());
     else if (m.isPitchWheel())        bend = (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
     else if (m.isChannelPressure())   after = (float) m.getChannelPressureValue() / 127.0f;
     else if (m.isAftertouch())
@@ -198,6 +331,7 @@ void WaxXpertAudioProcessor::handleMidi (const juce::MidiMessage& m)
         else if (cc == 123 || cc == 120)
         {
             heldNotes.clear();
+            arpHeld.clear(); arpPhysical = 0;
             for (auto& vc : voices) if (vc.isActive()) (cc == 120 ? vc.kill() : vc.release());
         }
     }
@@ -214,6 +348,7 @@ void WaxXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     std::fill (scratchR.begin(), scratchR.begin() + numSamples, 0.0f);
 
     readParameters();
+    keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
     double ppq = 0.0;
     bool playing = false;
@@ -239,6 +374,7 @@ void WaxXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         for (; midiIt != midi.cend() && (*midiIt).samplePosition < start + n; ++midiIt)
             handleMidi ((*midiIt).getMessage());
         ctx.wheel = wheel; ctx.after = after; ctx.bend = bend;
+        runArp (n, ppq + (double) start / sampleRate * ctx.bpm / 60.0, playing);
 
         const float dt = (float) n / (float) sampleRate;
         updateGlobalLfos (dt, ppq + (double) start / sampleRate * ctx.bpm / 60.0, playing);
@@ -258,6 +394,30 @@ void WaxXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         maxActive = juce::jmax (maxActive, active);
     }
     activeVoices.store (maxActive);
+
+    {
+        const wax::Voice* newest = nullptr;
+        for (auto& vc : voices)
+            if (vc.isActive() && (newest == nullptr || vc.age > newest->age)) newest = &vc;
+        live.active.store (newest != nullptr);
+        for (int l = 0; l < wax::numLfos; ++l)
+        {
+            const bool free = (int) values[(size_t) (wax::P::lfo (l) + wax::P::LMode)] == 0;
+            live.lfo[(size_t) l].store (newest != nullptr && ! free ? newest->getLfo (l) : ctx.globalLfo[(size_t) l]);
+            live.lfoPhase[(size_t) l].store (newest != nullptr && ! free ? newest->getLfoPhase (l) : globalLfos[(size_t) l].phase);
+        }
+        if (newest != nullptr)
+        {
+            const auto& m = newest->getMods();
+            for (size_t d = 0; d < m.size(); ++d) live.mod[d].store (m[d]);
+            for (int e = 0; e < wax::numEnvs; ++e) live.env[(size_t) e].store (newest->getEnv (e));
+        }
+        else
+        {
+            for (auto& m : live.mod) m.store (0.0f);
+            for (auto& e : live.env) e.store (0.0f);
+        }
+    }
 
     // FX destinations: from the newest voice (it sees every source); else from global sources only
     if (! voiceFxValid)
