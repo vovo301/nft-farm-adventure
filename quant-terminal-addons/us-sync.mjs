@@ -1,4 +1,4 @@
-// versao: 19
+// versao: 20
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -364,7 +364,28 @@ async function razaoComum(fSym, uSym) {
   return rs[Math.floor(rs.length / 2)];
 }
 const cacheOpcoes = {}; // NQ e MNQ usam as mesmas opcoes do NDX: baixa uma vez so
+// Niveis do Radar GEX (o mesmo gex.json que o radar online mostra), ja em pontos do futuro
+const RADAR_GEX = 'https://raw.githubusercontent.com/vovo301/nft-farm-adventure/claude/wonderful-curie-2umq45/dashboard-radar/gex.json';
+let radarGex;
+async function doRadar(A) {
+  if (radarGex === undefined) { try { radarGex = await json(RADAR_GEX + '?t=' + Date.now(), 30000); } catch (e) { radarGex = null; console.log(`Radar GEX: nao baixou (${e.message})`); } }
+  const a = radarGex && radarGex.ativos && radarGex.ativos[A], em = Date.parse((a && a.geradoEm) || (radarGex && radarGex.geradoEm) || '');
+  if (!a || !(Date.now() - em < 4 * 864e5) || !isFinite(a.cw1)) return null;
+  return { n: { ...a, spotRef: a.futRef || a.spotRef }, em: new Date(em).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' };
+}
 async function gex(A, precoFut) {
+  const rd = await doRadar(A);
+  if (rd) {
+    const fonte = `Radar GEX de ${rd.em} (${rd.n.fonte || 'radar'})`;
+    gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}.js`), indicador(A, rd.n, 1, fonte));
+    const st = indicadorStrikes(A, rd.n, 1, fonte); if (st) gravarSeguro(path.join(CUSTOM, `gex-${A.toLowerCase()}-strikes.js`), st);
+    const r = (v) => (isFinite(v) ? Math.round(Math.round(v / ATIVOS[A].tick) * ATIVOS[A].tick * 100) / 100 : undefined), n = rd.n;
+    const nv = { flip: r(n.flip), cw1: r(n.cw1), pw1: r(n.pw1), block: r(n.block), emMin: r(n.emMin), emMax: r(n.emMax), regime: n.regime, fonte, razao: +(n.escala || 1).toFixed(5) };
+    const arqH = path.join(DADOS, 'gex-historico.json'); let h = {}; try { h = JSON.parse(fs.readFileSync(arqH, 'utf8')); } catch { /* primeiro dia */ }
+    const dia = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+    (h[dia] ||= {})[A] = nv; gravarSeguro(arqH, JSON.stringify(h, null, 1));
+    return { ...nv, erroCboe: '' };
+  }
   let o = cacheOpcoes[ATIVOS[A].cboe] || null, erroCboe = '';
   if (!o) { try { o = await opcoesCboe(A); if (o.opts.length < 50) throw new Error('poucas opcoes'); } catch (e) { erroCboe = e.message; o = null; } }
   if (!o) o = await opcoesNasdaq(A);
