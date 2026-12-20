@@ -11,7 +11,7 @@ on:
       - '.github/workflows/waxxpert-windows.yml'
 
 permissions:
-  contents: read
+  contents: write   # publica a pré-release "waxxpert-teste" (download sem login)
 
 jobs:
   windows:
@@ -42,6 +42,18 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           & $iscc /Q installer\WaxXpert.iss
           Compress-Archive -Path build\WaxXpert_artefacts\Release\VST3\WaxXpert.vst3 -DestinationPath dist\WaxXpert-VST3.zip
+
+      - name: Pré-release pública (link sem login)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(WaxXpert VERSION (\d+\.\d+\.\d+)\)').Matches[0].Groups[1].Value
+          $tag = "waxxpert-teste"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { gh release delete $tag --yes --cleanup-tag }
+          $notes = "Build de teste do WaxXpert $ver para Windows (VST3, 64 bits). Rode WaxXpert-Setup-$ver.exe e faça um novo scan de VST3 na DAW. Se o Windows avisar 'O Windows protegeu o computador', clique em Mais informações > Executar assim mesmo (o instalador não tem assinatura digital)."
+          gh release create $tag "dist\WaxXpert-Setup-$ver.exe" "dist\WaxXpert-VST3.zip" --prerelease --target "${{ github.sha }}" --title "WaxXpert $ver (teste)" --notes $notes
+          $global:LASTEXITCODE = 0
 
       - uses: actions/upload-artifact@v4
         with:
