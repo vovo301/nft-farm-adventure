@@ -119,7 +119,8 @@ namespace wax
 
     inline juce::String secText (float v, int)
     {
-        if (v < 1.0f) return juce::String (v * 1000.0f, v < 0.01f ? 1 : 0) + " ms";
+        if (v < 0.01f) return juce::String (v * 1000.0f, 1) + " ms";
+        if (v < 1.0f) return juce::String (juce::roundToInt (v * 1000.0f)) + " ms";
         return juce::String (v, 2) + " s";
     }
     inline float secFromText (const juce::String& t)

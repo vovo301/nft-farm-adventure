@@ -54,48 +54,58 @@ namespace wui
         return img;
     }
 
-    /** Satin aluminium: soft vertical sheen and a fine grain, no stripes. */
+    /** Black base with a very fine grain (the page itself). */
     inline void aluminium (juce::Graphics& g, const juce::Path& area, juce::Rectangle<float> r)
     {
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3f45), 0, r.getY(), juce::Colour (0xff24282c), 0, r.getBottom(), false));
-        g.fillPath (area);
-        juce::ColourGradient sheen (juce::Colours::white.withAlpha (0.0f), r.getX(), 0, juce::Colours::white.withAlpha (0.0f), r.getRight(), 0, false);
-        sheen.addColour (0.30, juce::Colours::white.withAlpha (0.05f));
-        sheen.addColour (0.55, juce::Colours::white.withAlpha (0.0f));
-        g.setGradientFill (sheen);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff111316), 0, r.getY(), juce::Colour (0xff08090a), 0, r.getBottom(), false));
         g.fillPath (area);
         juce::Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (area);
-        g.setTiledImageFill (grainTile(), 0, 0, 0.45f);
+        g.setTiledImageFill (grainTile(), 0, 0, 0.25f);
         g.fillRect (r);
-        for (float y = r.getY(); y < r.getBottom(); y += 2.0f)   // fine horizontal brushing
-        {
-            g.setColour (juce::Colours::white.withAlpha (std::fmod (y * 0.618f, 1.0f) * 0.018f));
-            g.drawHorizontalLine (juce::roundToInt (y), r.getX(), r.getRight());
-        }
     }
 
-    /** A machined groove around a module on the faceplate. */
-    inline void groove (juce::Graphics& g, juce::Rectangle<float> r, float radius = 7.0f)
+    /** Thin brushed-metal edge: the silver is only a detail. */
+    inline void metalEdge (juce::Graphics& g, juce::Rectangle<float> r, float radius)
     {
-        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.045f), 0, r.getY(), juce::Colours::white.withAlpha (0.01f), 0, r.getBottom(), false));
-        g.fillRoundedRectangle (r, radius);
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
-        g.drawRoundedRectangle (r.translated (0.0f, 1.0f), radius, 1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.75f));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff767d85), 0, r.getY(), juce::Colour (0xff24282c), 0, r.getBottom(), false));
         g.drawRoundedRectangle (r, radius, 1.0f);
     }
 
-    /** Free-standing aluminium plate (used where the page itself is black). */
+    /** A dark module: graphite body, slightly lighter header strip, metal hairlines. */
+    inline void module (juce::Graphics& g, juce::Rectangle<float> r, float radius, float headerH)
+    {
+        juce::Path body; body.addRoundedRectangle (r, radius);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff181b1f), 0, r.getY(), juce::Colour (0xff121417), 0, r.getBottom(), false));
+        g.fillPath (body);
+        if (headerH > 0.0f)
+        {
+            juce::Path head;
+            head.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), headerH, radius, radius, true, true, false, false);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff272b31), 0, r.getY(), juce::Colour (0xff1d2025), 0, r.getY() + headerH, false));
+            g.fillPath (head);
+            g.setColour (juce::Colours::black.withAlpha (0.8f));
+            g.drawHorizontalLine (juce::roundToInt (r.getY() + headerH), r.getX() + 1.0f, r.getRight() - 1.0f);
+            g.setColour (juce::Colour (0xff3a4047));
+            g.drawHorizontalLine (juce::roundToInt (r.getY() + headerH) + 1, r.getX() + 1.0f, r.getRight() - 1.0f);
+        }
+        metalEdge (g, r, radius);
+        g.setColour (juce::Colours::white.withAlpha (0.12f));   // light catching the top edge
+        g.drawLine (r.getX() + radius, r.getY() + 1.0f, r.getRight() - radius, r.getY() + 1.0f, 1.0f);
+    }
+
+    /** A frame around something on the page (keyboard, guide). */
+    inline void groove (juce::Graphics& g, juce::Rectangle<float> r, float radius = 7.0f)
+    {
+        module (g, r, radius, 0.0f);
+    }
+
+    /** Free-standing module with a soft shadow (used on the black pages). */
     inline void silverPanel (juce::Graphics& g, juce::Rectangle<float> r, float radius = 10.0f)
     {
         juce::Path slab; slab.addRoundedRectangle (r, radius);
-        juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 8, { 0, 2 }).drawForPath (g, slab);
-        aluminium (g, slab, r);
-        g.setColour (juce::Colours::white.withAlpha (0.14f));
-        g.drawLine (r.getX() + radius, r.getY() + 0.8f, r.getRight() - radius, r.getY() + 0.8f, 1.0f);
-        g.setColour (juce::Colours::black);
-        g.strokePath (slab, juce::PathStrokeType (1.0f));
+        juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 10, { 0, 3 }).drawForPath (g, slab);
+        module (g, r, radius, 30.0f);
     }
 
     /** The whole page as one faceplate. */
@@ -633,16 +643,17 @@ namespace wui
         {
             const auto r = getLocalBounds().toFloat().reduced (2.0f);
             const bool onPlate = getParentComponent() != nullptr && (bool) getParentComponent()->getProperties()["plate"];
-            if (onPlate) groove (g, r, 7.0f);
+            if (onPlate) module (g, r, 7.0f, (float) headerH - 4.0f);
             else silverPanel (g, r, 8.0f);
             if (dark) blackWindow (g, bodyRect().toFloat(), 5.0f, false);
             const bool on = onButton == nullptr || onButton->getToggleState();
             g.setFont (font (11.0f, true, 0.24f));
             const float tx = onButton != nullptr ? 38.0f : 14.0f;
             g.setColour (juce::Colours::black.withAlpha (0.8f));     // engraved title
-            g.drawText (title, (int) tx, 10, 220, 18, juce::Justification::centredLeft, false);
+            const int tw = juce::jmax (120, getWidth() - (int) tx - 160);
+            g.drawText (title, (int) tx, 10, tw, 18, juce::Justification::centredLeft, false);
             g.setColour (on ? col::ink : juce::Colour (0xff6e757c));
-            g.drawText (title, (int) tx, 9, 220, 18, juce::Justification::centredLeft, false);
+            g.drawText (title, (int) tx, 9, tw, 18, juce::Justification::centredLeft, false);
             paintOverlay (g);
         }
 

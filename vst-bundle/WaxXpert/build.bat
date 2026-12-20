@@ -105,7 +105,7 @@ if errorlevel 1 goto :fail
 
 echo.
 echo ==== PRONTO ====
-echo Instalador: dist\WaxXpert-Setup-1.0.0.exe
+echo Instalador: dist\WaxXpert-Setup-1.3.0.exe
 start "" explorer "%~dp0dist"
 goto :done
 

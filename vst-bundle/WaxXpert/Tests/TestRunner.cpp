@@ -301,6 +301,72 @@ int main (int argc, char** argv)
                "release curve bends the release (" + juce::String (fast, 2) + " / " + juce::String (lin, 2) + " / " + juce::String (slow, 2) + ")");
     }
 
+    {   // prompt engine: words -> patch
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        auto laser = p.generateFromPrompt ("quero um som de lazer", 0);
+        auto* st = &p.getValueTreeState();
+        auto plain = [&] (const char* id) { auto* q = st->getParameter (id); return q->convertFrom0to1 (q->getValue()); };
+        bool pitchRoute = false;
+        for (int s = 1; s <= wax::numSlots; ++s)
+            if ((int) plain (("m" + juce::String (s) + "Src").toRawUTF8()) == wax::SEnv2 && (int) plain (("m" + juce::String (s) + "Dst").toRawUTF8()) == wax::DPitchAll) pitchRoute = true;
+        auto r = play (p, { 60 }, 12000, 2000);
+        check (laser.sound == "Laser" && pitchRoute && sane (r) && rms (r.l, 0, 4000) > 0.01f, "prompt 'som de lazer' builds a laser (pitch-drop envelope, audible)");
+
+        auto strings = p.generateFromPrompt (juce::String::fromUTF8 ("som de corda org\xc3\xa2nica"), 0);
+        r = play (p, { 57 }, (int) sr, 0);
+        check (strings.sound == "Strings" && strings.tags.contains ("organic") && plain ("e1Att") > 0.1f
+                   && rms (r.l, 0, 960) < 0.5f * rms (r.l, 24000, 30000),
+               "prompt 'corda organica' builds bowed strings with a slow attack (tags: " + strings.tags.joinIntoString (",") + ")");
+
+        auto pad = p.generateFromPrompt ("dark evolving pad, huge", 0);
+        check (pad.sound == "Pad" && pad.tags.contains ("dark") && pad.tags.contains ("evolving") && pad.tags.contains ("huge"),
+               "prompt reads several descriptors (" + pad.tags.joinIntoString (",") + ")");
+        auto v1 = p.generateFromPrompt ("dark evolving pad, huge", 3);
+        bool differs = false;
+        for (auto& kv : v1.preset.values) for (auto& k2 : pad.preset.values) if (kv.first == k2.first && std::abs (kv.second - k2.second) > 1.0e-3f) differs = true;
+        check (v1.sound == pad.sound && differs, "VARIATE keeps the sound type and changes the details");
+        check (p.getValueTreeState().state.getProperty ("presetName").toString().startsWith ("GEN:"), "generated patch shows as the current preset");
+    }
+
+    {   // voice engine: text -> speaking wavetable
+        const auto ph = wax::gen::phonemes (juce::String::fromUTF8 ("Ol\xc3\xa1 mundo"));
+        check (ph.joinIntoString (" ") == "O L A   M U N _B D O", "text to phonemes ('Ola mundo' -> " + ph.joinIntoString (" ") + ")");
+        auto ai = wax::gen::speak ("ai", 16);
+        auto band = [] (const std::vector<float>& c, int h0, int h1)   // harmonic energy in [h0, h1]
+        {
+            double e = 0;
+            for (int h = h0; h <= h1; ++h)
+            {
+                double re = 0, im = 0;
+                for (int i = 0; i < wax::tableSize; ++i) { const double ph = juce::MathConstants<double>::twoPi * h * i / wax::tableSize; re += c[(size_t) i] * std::cos (ph); im += c[(size_t) i] * std::sin (ph); }
+                e += re * re + im * im;
+            }
+            return e;
+        };
+        // second formant: about 1100 Hz for 'a' (harmonics 8-10), about 2300 Hz for 'i' (harmonics 18-20)
+        const double aRatio = band (ai.cycles.front(), 18, 20) / band (ai.cycles.front(), 8, 10);
+        const double iRatio = band (ai.cycles.back(), 18, 20) / band (ai.cycles.back(), 8, 10);
+        check (ai.cycles.size() == 16 && iRatio > 4.0 * aRatio, "speech frames follow the vowels (second formant moves up from 'a' to 'i')");
+        auto ss = wax::gen::speak ("asa", 32);
+        check (brightness (ss.cycles[16], 0, wax::tableSize) > 3.0f * brightness (ss.cycles[2], 0, wax::tableSize), "fricative 's' gives a hiss frame in the middle");
+
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        check (p.loadVoiceWavetable (0, "wax expert", true), "voice wavetable loads into OSC A");
+        auto* st = &p.getValueTreeState();
+        auto plain = [&] (const char* id) { auto* q = st->getParameter (id); return q->convertFrom0to1 (q->getValue()); };
+        bool route = false;
+        for (int s = 1; s <= wax::numSlots; ++s)
+            if ((int) plain (("m" + juce::String (s) + "Src").toRawUTF8()) == wax::SEnv3 && (int) plain (("m" + juce::String (s) + "Dst").toRawUTF8()) == wax::DOscA + wax::DPos) route = true;
+        check (route && (int) plain ("aTable") == wax::numBuiltinTables && p.getUserWavetableName (0).startsWith ("Voice"), "auto-speak routes Env 3 to WT Pos");
+        auto r = play (p, { 48 }, (int) sr, 0);
+        check (sane (r) && rms (r.l, 2000, 40000) > 0.01f, "voice wavetable plays");
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        WaxXpertAudioProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (q.getVoiceText (0) == "wax expert" && q.getUserWavetableName (0).startsWith ("Voice"), "session restores the voice wavetable");
+    }
+
     {   // CPU: 16 voices x 16 unison x 2 oscillators + sub + noise + 2 filters + all FX
         WaxXpertAudioProcessor p;
         p.prepareToPlay (sr, block);
@@ -344,9 +410,14 @@ int main (int argc, char** argv)
         auto* panel = ed != nullptr ? &ed->getPanel() : nullptr;
         check (panel != nullptr, "editor exposes the panel");
         juce::AudioBuffer<float> buf (2, block);
-        const char* names[] { "synth", "mix", "arp", "matrix", "fx", "options" };
-        for (int page = 0; page < WaxXpertPanel::numPages; ++page)
+        const char* names[] { "synth", "gen", "mix", "arp", "matrix", "fx", "options" };
+        for (int page : { WaxXpertPanel::Synth, WaxXpertPanel::Mix, WaxXpertPanel::Arp, WaxXpertPanel::Matrix, WaxXpertPanel::Fx, WaxXpertPanel::Options, WaxXpertPanel::Gen })
         {
+            if (page == WaxXpertPanel::Gen)
+            {
+                p.generateFromPrompt (juce::String::fromUTF8 ("som de corda org\xc3\xa2nica, wide"), 0);
+                p.loadVoiceWavetable (0, "wax expert", true);
+            }
             if (panel != nullptr) panel->showPage (page);
             set (p, "arpOn", page == WaxXpertPanel::Arp ? 1 : 0);
             for (int k = 0; k < 20; ++k)
@@ -362,6 +433,26 @@ int main (int argc, char** argv)
             juce::FileOutputStream stream (f);
             juce::PNGImageFormat().writeImageToStream (image, stream);
             std::printf ("Snapshot: %s\n", f.getFullPathName().toRawUTF8());
+            if (page == WaxXpertPanel::Fx && panel != nullptr)   // the lower half of the rack
+            {
+                std::function<juce::Component* (juce::Component*)> find = [&] (juce::Component* c) -> juce::Component*
+                {
+                    if (c->getComponentID() == "fxView") return c;
+                    for (auto* ch : c->getChildren()) if (auto* r = find (ch)) return r;
+                    return nullptr;
+                };
+                if (auto* vp = dynamic_cast<juce::Viewport*> (find (panel)))
+                {
+                    vp->setViewPosition (0, 100000);
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (80);
+                    auto img2 = editor->createComponentSnapshot (editor->getLocalBounds(), true, (float) WaxXpertPanel::designWidth / (float) editor->getWidth());
+                    auto f2 = folder.getChildFile ("waxxpert-fx2.png");
+                    f2.deleteFile();
+                    juce::FileOutputStream s2 (f2);
+                    juce::PNGImageFormat().writeImageToStream (img2, s2);
+                    vp->setViewPosition (0, 0);
+                }
+            }
         }
     }
 

@@ -5,6 +5,7 @@
 #include "WaxTables.h"
 #include "WaxVoice.h"
 #include "WaxFx.h"
+#include "WaxGen.h"
 #include <array>
 #include <atomic>
 
@@ -63,6 +64,14 @@ public:
     bool loadUserWavetable (int osc, const juce::File& file);
     juce::String getUserWavetableName (int osc) const;
 
+    // generators (offline)
+    wax::gen::PromptResult generateFromPrompt (const juce::String& prompt, int variation);
+    bool loadVoiceWavetable (int osc, const juce::String& text, bool autoSpeak);
+    juce::String getVoiceText (int osc) const { return voiceText[(size_t) osc]; }
+    juce::StringArray getVoicePhones (int osc) const { return voicePhones[(size_t) osc]; }
+    const wax::gen::PromptResult& getLastPrompt() const noexcept { return lastPrompt; }
+    juce::String getLastPromptText() const { return lastPromptText; }
+
     /** Hand-drawn LFO shapes (message thread). Setting one re-renders the table the audio thread reads. */
     const wax::LfoShape& getLfoShape (int l) const noexcept { return lfoShapes[(size_t) l]; }
     void setLfoShape (int l, wax::LfoShape shape);
@@ -109,7 +118,11 @@ private:
 
     std::array<std::atomic<const wax::Wavetable*>, wax::numOsc> userTables {};
     std::vector<std::unique_ptr<wax::Wavetable>> ownedTables;   // kept alive while the plugin lives
-    std::array<juce::String, wax::numOsc> userPaths;
+    std::array<juce::String, wax::numOsc> userPaths, voiceText;
+    std::array<juce::StringArray, wax::numOsc> voicePhones;
+    wax::gen::PromptResult lastPrompt;
+    juce::String lastPromptText;
+    bool installTable (int osc, std::unique_ptr<wax::Wavetable> t);
     juce::CriticalSection loadLock;
 
     xpert::SpectrumFifo scopeFifo;

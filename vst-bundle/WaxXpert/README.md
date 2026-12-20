@@ -1,20 +1,21 @@
-# WaxXpert 1.2.0 — sintetizador wavetable (VST3)
+# WaxXpert 1.3.0 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
 ![SYNTH](docs/waxxpert-synth.png)
 
-## Interface (6 abas)
+## Interface (7 abas)
 
-Visual prata e preto: módulos em alumínio escovado, janelas pretas embutidas e knobs de alumínio em poços pretos. **Só as linhas são verde neon** (curvas, arcos dos knobs, cabos, LEDs).
+Visual preto e grafite: o preto domina; o metal (chumbo/prata) aparece só nos detalhes — bordas dos módulos, faixas de título e tampas dos knobs. **Só as linhas são verde neon** (curvas, arcos dos knobs, cabos, LEDs).
 
 | Aba | O que mostra |
 |---|---|
 | **SYNTH** | SUB e NOISE à esquerda, OSC A, OSC B e FILTER (F1/F2 em abas, paralelo ou serial) lado a lado; embaixo MACROS, **ENV 1–4**, **LFO 1–4** e VOICING; teclado no rodapé. |
+| **GEN** | **Motor de prompt** (descreva o som) e **motor de voz** (texto vira wavetable que fala). |
 | **MIX** | Roteamento: nível, pan e envio F1/F2 de cada fonte, filtros paralelo/serial, cadeia de FX e saída, com cabos animados. |
 | **ARP** | Arpejador (7 modos, sync, oitavas, gate, swing, latch), padrão de 16 passos, entrada MIDI e teclado. |
 | **MATRIX** | 16 slots Source × Via → Destination. |
-| **FX** | Os 9 efeitos. |
+| **FX** | Rack vertical: lista da cadeia à esquerda (liga/desliga e pular para o efeito) e uma linha por efeito com bloco de nome e ícone, tela de análise e knobs. Cada tela mostra o que o efeito faz: campo de unison e radar estéreo do Hyper; transferência, forma de onda e harmônicos da distorção; resposta em pente do flanger e notches do phaser (com grade de frequência); atraso modulado e campo estéreo do chorus; ecos L/R, régua de tempo e filtro do feedback do delay; curva de ganho e medidores de redução do Squash; espectrograma de decaimento do reverb (RT60); curva paramétrica do EQ com nós numerados. |
 | **OPTIONS** | Voicing, ECO e DSP ao vivo. |
 
 **Envelope com pontos:** arraste os cantos para mudar attack, hold, decay + sustain e release; arraste os pontinhos no meio das rampas para curvar attack, decay e release (cada um tem sua curva). Duplo clique no pontinho zera a curva.
@@ -23,6 +24,15 @@ Visual prata e preto: módulos em alumínio escovado, janelas pretas embutidas e
 
 **Modular é arrastar:** puxe um chip ENV / LFO / MACRO / VEL até qualquer knob. Botão direito no knob edita as rotas.
 
+## GEN: prompt e voz (tudo offline, sem internet)
+
+**Motor de prompt:** escreva o som em português ou inglês — "som de lazer", "corda orgânica", "pad escuro evoluindo", "acid bass", "sino de vidro" — e aperte GENERATE. As palavras escolhem um tipo de som (laser, kick, snare, hat, riser, impacto, sirene, água, vento/mar, robô, espacial, cordas, coro, pad, wobble, baixo, pluck, sino, teclas, órgão, metais, flauta, lead) e descritores que mudam o patch (brilhante, escuro, quente, orgânico, largo, mono, curto, longo, lento, rápido, agressivo, suave, metálico, vidro, evolutivo, enorme, lo-fi, 8-bit, psy, acid, reverb, eco, agudo, grave, desafinado, arp, vibrato, ruído). VARIATE gera outra versão do mesmo pedido. O patch vira o preset atual e pode ser salvo.
+
+**Motor de voz (texto → wavetable):** digite palavras e aperte GENERATE VOICE. Cada som da fala (vogais, nasais, chiados, plosivas) vira quadros do wavetable com os formantes da voz; ao percorrer o WT Pos de 0 a 100 % o oscilador "fala" o texto. Com AUTO-SPEAK ligado, o Env 3 já é roteado para o WT Pos e cada nota fala a frase (aumente o attack do Env 3 para falar mais devagar). O texto é salvo com a sessão e a voz é recriada ao abrir.
+
+![GEN](docs/waxxpert-gen.png)
+![FX](docs/waxxpert-fx.png)
+![FX (parte de baixo do rack)](docs/waxxpert-fx2.png)
 ![MIX](docs/waxxpert-mix.png)
 ![ARP](docs/waxxpert-arp.png)
 
@@ -73,12 +83,11 @@ Os presets do usuário ficam em `%APPDATA%\YourCompany\WaxXpert\Presets`.
 
 ## Compilar no Windows
 
-Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.0.0.exe`.
+Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.3.0.exe`.
 
 ## Ainda não incluído (próximas versões)
 
 - clip sequencer;
 - osciladores de sample, granular e espectral;
 - editor de wavetable dentro do plugin;
-- LFOs com forma desenhada à mão;
 - reordenar os FX.
