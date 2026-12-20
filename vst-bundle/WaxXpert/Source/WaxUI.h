@@ -1,5 +1,5 @@
 #pragma once
-// WaxXpert look: silver and black panels, neon-green lines, drag-to-modulate.
+// WaxXpert look: gunmetal and black panels, neon-green lines, drag-to-modulate.
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 
@@ -16,8 +16,9 @@ namespace wui
         const juce::Colour muted    { 0xff80878e };   // soft text on black
         const juce::Colour silverHi { 0xffd9dde0 };
         const juce::Colour silverLo { 0xff9ca2a8 };
-        const juce::Colour ink      { 0xff15181b };   // text on silver
-        const juce::Colour inkSoft  { 0xff4c5258 };
+        const juce::Colour ink      { 0xffd4d9dd };   // text on the gunmetal plate
+        const juce::Colour inkSoft  { 0xff858c93 };
+        const juce::Colour pointer  { 0xff15181b };   // knob pointer on the metal cap
         const juce::Colour neon     { 0xff2bff8a };   // the only accent: every line and curve
         const juce::Colour neonDeep { 0xff0b7a40 };
         const juce::Colour cyan     { 0xff38e1ff };
@@ -56,25 +57,32 @@ namespace wui
     /** Satin aluminium: soft vertical sheen and a fine grain, no stripes. */
     inline void aluminium (juce::Graphics& g, const juce::Path& area, juce::Rectangle<float> r)
     {
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffe4e7e9), 0, r.getY(), juce::Colour (0xffb4b9be), 0, r.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3f45), 0, r.getY(), juce::Colour (0xff24282c), 0, r.getBottom(), false));
         g.fillPath (area);
         juce::ColourGradient sheen (juce::Colours::white.withAlpha (0.0f), r.getX(), 0, juce::Colours::white.withAlpha (0.0f), r.getRight(), 0, false);
-        sheen.addColour (0.35, juce::Colours::white.withAlpha (0.16f));
+        sheen.addColour (0.30, juce::Colours::white.withAlpha (0.05f));
         sheen.addColour (0.55, juce::Colours::white.withAlpha (0.0f));
         g.setGradientFill (sheen);
         g.fillPath (area);
         juce::Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (area);
-        g.setTiledImageFill (grainTile(), 0, 0, 0.55f);
+        g.setTiledImageFill (grainTile(), 0, 0, 0.45f);
         g.fillRect (r);
+        for (float y = r.getY(); y < r.getBottom(); y += 2.0f)   // fine horizontal brushing
+        {
+            g.setColour (juce::Colours::white.withAlpha (std::fmod (y * 0.618f, 1.0f) * 0.018f));
+            g.drawHorizontalLine (juce::roundToInt (y), r.getX(), r.getRight());
+        }
     }
 
     /** A machined groove around a module on the faceplate. */
     inline void groove (juce::Graphics& g, juce::Rectangle<float> r, float radius = 7.0f)
     {
-        g.setColour (juce::Colours::white.withAlpha (0.75f));
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.045f), 0, r.getY(), juce::Colours::white.withAlpha (0.01f), 0, r.getBottom(), false));
+        g.fillRoundedRectangle (r, radius);
+        g.setColour (juce::Colours::white.withAlpha (0.07f));
         g.drawRoundedRectangle (r.translated (0.0f, 1.0f), radius, 1.0f);
-        g.setColour (juce::Colour (0xff7d838a));
+        g.setColour (juce::Colours::black.withAlpha (0.75f));
         g.drawRoundedRectangle (r, radius, 1.0f);
     }
 
@@ -84,9 +92,9 @@ namespace wui
         juce::Path slab; slab.addRoundedRectangle (r, radius);
         juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 8, { 0, 2 }).drawForPath (g, slab);
         aluminium (g, slab, r);
-        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.setColour (juce::Colours::white.withAlpha (0.14f));
         g.drawLine (r.getX() + radius, r.getY() + 0.8f, r.getRight() - radius, r.getY() + 0.8f, 1.0f);
-        g.setColour (juce::Colour (0xff50565c));
+        g.setColour (juce::Colours::black);
         g.strokePath (slab, juce::PathStrokeType (1.0f));
     }
 
@@ -112,7 +120,7 @@ namespace wui
         g.fillRoundedRectangle (r.withHeight (10.0f), radius);
         g.setColour (juce::Colours::black);
         g.drawRoundedRectangle (r, radius, 1.2f);
-        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.setColour (juce::Colours::white.withAlpha (0.08f));
         g.drawLine (r.getX() + radius, r.getBottom() + 0.8f, r.getRight() - radius, r.getBottom() + 0.8f, 1.0f);
     }
 
@@ -272,7 +280,7 @@ namespace wui
             }
             // every other button is a black key set into the panel
             const float rad = juce::jmin (6.0f, r.getHeight() * 0.35f);
-            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
             g.drawRoundedRectangle (r.translated (0.0f, 0.8f), rad, 1.0f);
             g.setGradientFill (juce::ColourGradient (juce::Colour (down ? 0xff050607 : 0xff0d0f11), 0, r.getY(), juce::Colour (over ? 0xff23272b : 0xff1a1d20), 0, r.getBottom(), false));
             g.fillRoundedRectangle (r, rad);
@@ -311,7 +319,7 @@ namespace wui
         void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override
         {
             const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h).reduced (1.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.3f));
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
             g.drawRoundedRectangle (r.translated (0.0f, 0.8f), 5.0f, 1.0f);
             g.setColour (juce::Colour (box.isMouseOver (true) ? 0xff0a0c0d : 0xff030404));
             g.fillRoundedRectangle (r, 5.0f);
@@ -400,7 +408,7 @@ namespace wui
 
             // recessed well cut into the panel
             const float wr = r + 5.0f;
-            g.setColour (juce::Colours::white.withAlpha (onDark ? 0.08f : 0.55f));
+            g.setColour (juce::Colours::white.withAlpha (onDark ? 0.06f : 0.07f));
             g.fillEllipse (c.x - wr, c.y - wr + 1.0f, wr * 2.0f, wr * 2.0f);
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xff000000), c.x, c.y - wr, juce::Colour (0xff16191c), c.x, c.y + wr, false));
             g.fillEllipse (c.x - wr, c.y - wr, wr * 2.0f, wr * 2.0f);
@@ -443,7 +451,7 @@ namespace wui
                 juce::Path cap; cap.addEllipse (c.x - cr, c.y - cr, cr * 2.0f, cr * 2.0f);
                 juce::DropShadow (juce::Colours::black.withAlpha (0.9f), juce::roundToInt (cr * 0.6f), { 0, juce::roundToInt (cr * 0.25f) }).drawForPath (g, cap);
             }
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffeef1f3), c.x - cr * 0.6f, c.y - cr, juce::Colour (0xff70777e), c.x + cr * 0.5f, c.y + cr, false));
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffc9ced3), c.x - cr * 0.6f, c.y - cr, juce::Colour (0xff4a5056), c.x + cr * 0.5f, c.y + cr, false));
             g.fillEllipse (c.x - cr, c.y - cr, cr * 2.0f, cr * 2.0f);
             g.setColour (juce::Colours::black.withAlpha (0.28f));
             for (int i = 0; i < 40; ++i)   // knurled rim
@@ -454,8 +462,8 @@ namespace wui
             }
             const float fr = cr * 0.80f;
             {
-                juce::ColourGradient face (juce::Colour (hot ? 0xfff4f6f7 : 0xffdfe3e6), c.x - fr * 0.4f, c.y - fr * 0.5f,
-                                           juce::Colour (0xff8a9197), c.x + fr * 0.7f, c.y + fr * 0.9f, true);
+                juce::ColourGradient face (juce::Colour (hot ? 0xffd6dbdf : 0xffb7bdc2), c.x - fr * 0.4f, c.y - fr * 0.5f,
+                                           juce::Colour (0xff6a7177), c.x + fr * 0.7f, c.y + fr * 0.9f, true);
                 g.setGradientFill (face);
                 g.fillEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f);
                 g.setColour (juce::Colours::black.withAlpha (0.25f));
@@ -463,7 +471,7 @@ namespace wui
             }
             const juce::Point<float> dir (std::sin (to), -std::cos (to));
             const auto p1 = c + dir * (fr * 0.25f), p2 = c + dir * (fr * 0.92f);
-            g.setColour (col::ink);
+            g.setColour (col::pointer);
             g.drawLine (p1.x, p1.y, p2.x, p2.y, small ? 1.8f : 2.2f);
             {   // LED at the end of the value arc
                 const juce::Point<float> e (c.x + std::sin (to) * r, c.y - std::cos (to) * r);
@@ -631,9 +639,9 @@ namespace wui
             const bool on = onButton == nullptr || onButton->getToggleState();
             g.setFont (font (11.0f, true, 0.24f));
             const float tx = onButton != nullptr ? 38.0f : 14.0f;
-            g.setColour (juce::Colours::white.withAlpha (0.7f));     // engraved title
+            g.setColour (juce::Colours::black.withAlpha (0.8f));     // engraved title
             g.drawText (title, (int) tx, 10, 220, 18, juce::Justification::centredLeft, false);
-            g.setColour (on ? col::ink : col::inkSoft.withAlpha (0.7f));
+            g.setColour (on ? col::ink : juce::Colour (0xff6e757c));
             g.drawText (title, (int) tx, 9, 220, 18, juce::Justification::centredLeft, false);
             paintOverlay (g);
         }

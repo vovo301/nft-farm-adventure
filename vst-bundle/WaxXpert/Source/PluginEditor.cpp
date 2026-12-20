@@ -1279,13 +1279,13 @@ namespace
 
     void styleKeyboard (juce::MidiKeyboardComponent& k, float width)
     {
-        k.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffe9ecee));
+        k.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffc4c9cd));
         k.setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff0d0f11));
         k.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff6d7379));
         k.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, col::neon.withAlpha (0.85f));
         k.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, col::neon.withAlpha (0.25f));
         k.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::black.withAlpha (0.6f));
-        k.setColour (juce::MidiKeyboardComponent::textLabelColourId, col::inkSoft);
+        k.setColour (juce::MidiKeyboardComponent::textLabelColourId, col::pointer);
         k.setAvailableRange (24, 108);
         k.setLowestVisibleKey (24);
         k.setKeyWidth (width / 50.0f);
@@ -1981,7 +1981,7 @@ namespace
                               "Voices sleep when silent; switched-off oscillators, filters and FX cost nothing.",
                               juce::Rectangle<int> (20, 86, getWidth() - 40, 60), juce::Justification::topLeft, 4, 1.0f);
             g.setFont (mono (22.0f));
-            g.setColour (col::neonDeep);
+            g.setColour (col::neon);
             g.drawText (juce::String (proc.getCpuLoad() * 100.0f, 1) + " % DSP   " + juce::String (proc.getActiveVoices()) + " VOICES",
                         20, getHeight() - 50, getWidth() - 40, 30, juce::Justification::centredLeft, false);
         }
