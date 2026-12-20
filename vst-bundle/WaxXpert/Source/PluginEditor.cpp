@@ -274,7 +274,8 @@ namespace
             auto& s = proc.getValueTreeState();
             const auto& live = proc.getLive();
             const int d0 = index == 0 ? wax::DF1Cut : wax::DF2Cut;
-            const float cutN = wax::normFromCutoff (pv (s, pre + "Cut")) + (live.active.load() ? live.mod[(size_t) d0].load() : 0.0f);
+            const float cutN = wax::normFromCutoff (pv (s, pre + "Cut"))
+                               + (live.active.load() ? live.mod[(size_t) d0].load() + live.env[1].load() * pv (s, pre + "Env") * 0.01f : 0.0f);
             const std::array<float, 5> k { pv (s, pre + "Type"), wax::cutoffFromNorm (cutN), pv (s, pre + "Res"), pv (s, pre + "Mix"), pv (s, pre + "On") };
             if (k != key) { key = k; repaint(); }
         }
@@ -1134,6 +1135,52 @@ namespace
         int current = 0, tabWidth;
     };
 
+    /** Env 2 -> cutoff shortcut: a thin bipolar bar above the cutoff knob. Drag, double-click resets. */
+    class EnvAmountBar final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        EnvAmountBar (WaxXpertAudioProcessor& p, const juce::String& id)
+            : param (*p.getValueTreeState().getParameter (id)),
+              att (param, [this] (float v) { value = v; repaint(); }, nullptr)
+        {
+            att.sendInitialUpdate();
+            setTooltip ("Env 2 > Cutoff: how far the filter envelope opens (+) or closes (-) the cutoff");
+            setRepaintsOnMouseActivity (true);
+        }
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat();
+            g.setFont (font (8.4f, true, 0.16f));
+            g.setColour (col::inkSoft);
+            g.drawText ("ENV 2 > CUT", r.removeFromLeft (74.0f), juce::Justification::centredLeft, false);
+            auto val = r.removeFromRight (46.0f);
+            auto bar = r.reduced (2.0f, 5.0f);
+            g.setColour (juce::Colour (0xff050607)); g.fillRoundedRectangle (bar, 3.0f);
+            g.setColour (juce::Colours::white.withAlpha (isMouseOverOrDragging() ? 0.25f : 0.12f)); g.drawRoundedRectangle (bar, 3.0f, 1.0f);
+            const float cx = bar.getCentreX(), amt = value / 100.0f;
+            g.setColour (juce::Colours::white.withAlpha (0.3f)); g.drawVerticalLine ((int) cx, bar.getY() + 1.0f, bar.getBottom() - 1.0f);
+            auto fill = amt >= 0 ? juce::Rectangle<float> (cx, bar.getY() + 2.0f, (bar.getWidth() * 0.5f - 2.0f) * amt, bar.getHeight() - 4.0f)
+                                 : juce::Rectangle<float> (cx + (bar.getWidth() * 0.5f - 2.0f) * amt, bar.getY() + 2.0f, -(bar.getWidth() * 0.5f - 2.0f) * amt, bar.getHeight() - 4.0f);
+            g.setColour (juce::Colour (0xffff8f3a)); g.fillRect (fill);   // envelope colour
+            g.setFont (mono (10.0f));
+            g.setColour (std::abs (value) > 0.05f ? juce::Colour (0xffff8f3a) : col::inkSoft);
+            g.drawText ((value > 0.05f ? "+" : "") + juce::String (value, 0) + "%", val, juce::Justification::centredRight, false);
+        }
+        void mouseDown (const juce::MouseEvent& e) override { att.beginGesture(); startValue = value; startX = e.x; }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            const float scale = e.mods.isShiftDown() ? 0.2f : 1.0f;
+            att.setValueAsPartOfGesture (juce::jlimit (-100.0f, 100.0f, startValue + (float) (e.x - startX) * scale * 200.0f / juce::jmax (40.0f, (float) getWidth() - 120.0f)));
+        }
+        void mouseUp (const juce::MouseEvent&) override { att.endGesture(); }
+        void mouseDoubleClick (const juce::MouseEvent&) override { att.setValueAsCompleteGesture (0.0f); }
+    private:
+        juce::RangedAudioParameter& param;
+        juce::ParameterAttachment att;
+        float value = 0.0f, startValue = 0.0f;
+        int startX = 0;
+    };
+
     class FilterWindow final : public TabbedModSection
     {
     public:
@@ -1154,6 +1201,9 @@ namespace
                 set.push_back (v);
                 for (auto [id, l] : { std::pair<const char*, const char*> { "Cut", "Cutoff" }, { "Res", "Reso" }, { "Drive", "Drive" }, { "Key", "Key Track" }, { "Mix", "Mix" } })
                     set.push_back (knob (q + id, l));
+                auto* envBar = bars.add (new EnvAmountBar (p, q + "Env"));
+                addAndMakeVisible (envBar);
+                set.push_back (envBar);
                 sets.push_back (set);
             }
             select (0);
@@ -1168,7 +1218,8 @@ namespace
             {
                 set[0]->setBounds (12, 38, 52, 24);
                 set[1]->setBounds (68, 38, w - 80, 24);
-                set[2]->setBounds (12, 68, w - 24, 126);
+                set[2]->setBounds (12, 68, w - 24, 104);
+                set[8]->setBounds (14, 176, w - 28, 22);   // Env 2 > cutoff shortcut, right above the cutoff knob
                 for (int i = 0; i < 3; ++i) set[(size_t) i + 3]->setBounds (12 + i * kw, 200, kw, 80);
                 for (int i = 0; i < 2; ++i) set[(size_t) i + 6]->setBounds (12 + kw / 2 + i * kw, 280, kw, 76);
             }
@@ -1176,6 +1227,7 @@ namespace
     private:
         juce::TextButton* serial = nullptr;
         juce::OwnedArray<FilterView> views;
+        juce::OwnedArray<EnvAmountBar> bars;
     };
 
     class MacroSection final : public Section

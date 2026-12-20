@@ -608,7 +608,7 @@ namespace wax
                 const bool on = v[b + P::FOn] > 0.5f;
                 filterOn[(size_t) f] = on;
                 if (! on) continue;
-                const float cutN = normFromCutoff (v[b + P::FCut]) + acc[(size_t) d0];
+                const float cutN = normFromCutoff (v[b + P::FCut]) + acc[(size_t) d0] + env[1] * v[P::FEnv + f] * 0.01f;
                 const float cutHz = cutoffFromNorm (cutN) * std::pow (2.0f, keyOffset * v[b + P::FKey] * 0.01f / 12.0f);
                 filters[(size_t) f].update ((int) v[b + P::FType], cutHz,
                                             juce::jlimit (0.0f, 1.0f, v[b + P::FRes] * 0.01f + acc[(size_t) (d0 + 1)]),

@@ -52,7 +52,9 @@ namespace wax
         constexpr int stepVel (int i)  { return Arp + arpN + 2 * numSteps + i; }
         enum KickK { KOn, KOffset, KTrim, kickN };
         constexpr int Kick           = Arp + arpN + 3 * numSteps;
-        constexpr int count          = Kick + kickN;
+        enum FEnvK { F1Env, F2Env, fenvN };              // Env 2 -> cutoff shortcut (above each cutoff knob)
+        constexpr int FEnv           = Kick + kickN;
+        constexpr int count          = FEnv + fenvN;
     }
 
     //==========================================================================
@@ -350,6 +352,9 @@ namespace wax
         addB ("kickOn", "Kick Lock", false);
         addF ("kickOffset", "Kick Offset", NormalisableRange<float> (-50.0f, 50.0f, 0.1f), 0.0f, [] (float v, int) { return String (v, 1) + " ms"; });
         addF ("kickTrim", "Kick Phase Trim", NormalisableRange<float> (-180.0f, 180.0f, 1.0f), 0.0f, [] (float v, int) { return String (juce::roundToInt (v)) + juce::String::fromUTF8 ("\xc2\xb0"); });
+        // filter envelope shortcut: Env 2 -> cutoff, 100 % = the whole 20 Hz - 20 kHz range
+        addF ("f1Env", "F1 Env 2 > Cutoff", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, bipctText);
+        addF ("f2Env", "F2 Env 2 > Cutoff", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, bipctText);
 
         jassert ((int) list.size() == P::count);
         ids.clear();

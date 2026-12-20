@@ -23,6 +23,8 @@ Visual preto e grafite: o preto domina; o metal (chumbo/prata) aparece só nos d
 
 **LFO desenhável:** clique na tela do LFO para desenhar sua própria forma (vira "Custom"): clique adiciona ponto, arraste move, pontinhos entre pontos curvam o segmento, duplo clique apaga. Shift desliga o grid. Botão direito: formas iniciais, grid (2 a 32), espelhar e inverter. A forma desenhada é salva com a sessão.
 
+**Atalho do envelope do filtro:** logo acima do Cutoff (F1 e F2) fica a barra **ENV 2 > CUT**: arraste para a direita para o Env 2 abrir o filtro, para a esquerda para fechar. Duplo clique zera; Shift para ajuste fino. 100 % = faixa inteira de 20 Hz a 20 kHz.
+
 **Modular é arrastar:** puxe um chip ENV / LFO / MACRO / VEL até qualquer knob. Botão direito no knob edita as rotas.
 
 ## KICK LOCK: o baixo já nasce em fase com o kick

@@ -537,6 +537,17 @@ int main (int argc, char** argv)
                "session restores the kick loop analysis");
     }
 
+    {   // filter envelope shortcut: Env 2 -> cutoff opens a closed filter
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        set (p, "f1On", 1); set (p, "f1Type", 0); set (p, "f1Cut", 150); set (p, "aF1", 1); set (p, "aTable", 0); set (p, "aPos", 67);
+        set (p, "e2Att", 0.001f); set (p, "e2Dec", 2.0f); set (p, "e2Sus", 100);
+        const auto closed = play (p, { 48 }, 24000, 0);
+        set (p, "f1Env", 80);
+        const auto open = play (p, { 48 }, 24000, 0);
+        check (brightness (open.l, 4000, 20000) > 1.5f * brightness (closed.l, 4000, 20000), "ENV 2 > CUT shortcut opens the filter");
+    }
+
     {   // CPU: 16 voices x 16 unison x 2 oscillators + sub + noise + 2 filters + all FX
         WaxXpertAudioProcessor p;
         p.prepareToPlay (sr, block);
