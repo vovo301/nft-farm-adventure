@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title WaxXpert - build 1.0.0
+title WaxXpert - build 1.3.0
 
 echo.
-echo ==== WaxXpert 1.0.0 - compilacao e instalador ====
+echo ==== WaxXpert 1.3.0 - compilacao e instalador ====
 echo.
 
 rem ---------------------------------------------------------------- Visual Studio

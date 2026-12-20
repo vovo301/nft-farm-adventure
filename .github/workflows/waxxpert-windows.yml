@@ -1,0 +1,59 @@
+# Compila o WaxXpert para Windows (VST3 + instalador) e roda os testes offline.
+# O instalador fica em "Artifacts" na página da execução (Actions > WaxXpert Windows build).
+name: WaxXpert Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/gracious-galileo-eorcoz]
+    paths:
+      - 'vst-bundle/WaxXpert/**'
+      - '.github/workflows/waxxpert-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: vst-bundle/WaxXpert
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JUCE 8.0.4
+        run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+
+      - name: Configurar
+        run: cmake -B build -A x64 -DWAXXPERT_BUILD_TESTS=ON
+
+      - name: Compilar VST3 e testes
+        run: cmake --build build --config Release --target WaxXpert_VST3 WaxXpertTests --parallel
+
+      - name: Testes offline
+        continue-on-error: true
+        run: .\build\WaxXpertTests_artefacts\Release\WaxXpertTests.exe "$PWD\shots"
+
+      - name: Instalador (Inno Setup)
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q installer\WaxXpert.iss
+          Compress-Archive -Path build\WaxXpert_artefacts\Release\VST3\WaxXpert.vst3 -DestinationPath dist\WaxXpert-VST3.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WaxXpert-Windows
+          path: |
+            vst-bundle/WaxXpert/dist/*.exe
+            vst-bundle/WaxXpert/dist/*.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: WaxXpert-prints-windows
+          path: vst-bundle/WaxXpert/shots/*.png
+          if-no-files-found: ignore
