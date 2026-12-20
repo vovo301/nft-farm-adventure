@@ -4,6 +4,7 @@
 // the inner loops only read tables, filter and mix. That is what keeps many
 // voices x unison cheap.
 #include <JuceHeader.h>
+#include <complex>
 #include "WaxParams.h"
 #include "WaxTables.h"
 #include <array>
@@ -385,6 +386,34 @@ namespace wax
         }
     };
 
+    /** Steady-state response of a filter slot at hz (start values, no modulation or drive). */
+    inline std::complex<double> filterResponse (int type, float cutoffHz, float res, float mixAmt, double hz, double sr)
+    {
+        const double fc0 = juce::jlimit (16.0, sr * 0.45, (double) cutoffHz);
+        const double g = std::tan (juce::MathConstants<double>::pi * fc0 / sr);
+        const std::complex<double> s (0.0, std::tan (juce::MathConstants<double>::pi * juce::jmin (hz, sr * 0.49) / sr) / g);
+        const double kRes = 2.0 - 1.97 * res;
+        auto lp = [&] (double k) { return 1.0 / (s * s + k * s + 1.0); };
+        auto bp = [&] (double k) { return s / (s * s + k * s + 1.0); };
+        auto hp = [&] (double k) { return s * s / (s * s + k * s + 1.0); };
+        std::complex<double> y (1.0, 0.0);
+        switch (type)
+        {
+            case 0:  y = lp (kRes); break;
+            case 1:  y = lp (1.41421) * lp (kRes); break;
+            case 12: y = lp (1.41421) * lp (2.0 - 1.6 * res); break;
+            case 2:  y = hp (kRes); break;
+            case 3:  y = hp (1.41421) * hp (kRes); break;
+            case 4:  y = bp (kRes) * kRes; break;
+            case 5:  y = bp (1.41421) * 1.41421 * bp (kRes) * kRes; break;
+            case 6:  y = lp (kRes) + hp (kRes); break;
+            case 7:  y = 1.0 + (0.5 + 3.5 * res) * bp (kRes) * kRes; break;
+            case 8:  y = 1.0 - 2.0 * kRes * bp (kRes); break;
+            default: y = 1.0; break;   // comb / formant: not modelled
+        }
+        return 1.0 + (double) mixAmt * (y - 1.0);
+    }
+
     //==========================================================================
     class Voice
     {
@@ -436,6 +465,14 @@ namespace wax
             isActiveBefore = true;
             lastAmp = 0.0f;
         }
+
+        /** KICK LOCK: every unison voice of the oscillator starts at the locked phase
+            (Phase / Random Phase are overridden; detune spreads them afterwards). */
+        void lockOscPhase (int o, float p) noexcept
+        {
+            for (auto& ph : phases[(size_t) o]) ph = wrap (p);
+        }
+        void lockSubPhase (float p) noexcept { subPhase = wrap (p); }
 
         void release() { gate = false; amp.gateOff(); for (auto& e : envs) e.gateOff(); }
         void kill()    { gate = false; amp.kill(); }

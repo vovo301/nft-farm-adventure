@@ -77,11 +77,80 @@ namespace
         for (size_t i = from + 1; i < to; ++i) { const double dd = x[i] - x[i - 1]; d += dd * dd; e += (double) x[i] * x[i]; }
         return (float) std::sqrt (d / juce::jmax (1.0e-12, e));
     }
+
+    /** Host transport for the KICK LOCK tests. */
+    struct TestHead final : public juce::AudioPlayHead
+    {
+        double bpm = 125.0, ppq = 0.0;
+        bool playing = true;
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo i;
+            i.setBpm (bpm); i.setPpqPosition (ppq); i.setIsPlaying (playing);
+            return i;
+        }
+    };
+
+    /** Synthetic kick: 200 -> 50 Hz sweep, 250 ms decay, a small click. */
+    float kickSample (double t)
+    {
+        if (t < 0.0) return 0.0f;
+        const double ph = juce::MathConstants<double>::twoPi * (50.0 * t + 150.0 * 0.03 * (1.0 - std::exp (-t / 0.03))) + 0.7;
+        const double click = t < 0.002 ? 0.4 * (1.0 - t / 0.002) : 0.0;
+        return (float) (0.9 * std::exp (-t / 0.25) * std::sin (ph) + click);
+    }
+
+    /** Normalised correlation of two segments. */
+    double corr (const float* a, const float* b, int n)
+    {
+        double ab = 0, aa = 0, bb = 0;
+        for (int i = 0; i < n; ++i) { ab += (double) a[i] * b[i]; aa += (double) a[i] * a[i]; bb += (double) b[i] * b[i]; }
+        return ab / std::sqrt (juce::jmax (1.0e-20, aa * bb));
+    }
 }
 
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+
+    if (argc > 1 && juce::String (argv[1]) == "--uibench")
+    {
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        const int preset = [&] { for (int i = 0; i < p.getNumPrograms(); ++i) if (p.getProgramName (i) == "Supersaw Wax Lead") return i; return 0; }();
+        p.setCurrentProgram (preset);
+        set (p, "m3Src", wax::SLfo1); set (p, "m3Dst", wax::DOscA + wax::DPos); set (p, "m3Amt", 35);
+        for (auto fx : { "hypOn", "dlyOn", "revOn", "eqOn", "dstOn" }) set (p, fx, 1);
+        std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        auto* panel = &dynamic_cast<WaxXpertAudioProcessorEditor*> (editor.get())->getPanel();
+        juce::AudioBuffer<float> buf (2, block);
+        const char* names[] { "synth", "gen", "kick", "mix", "arp", "matrix", "fx", "options" };
+        for (int page = 0; page < WaxXpertPanel::numPages; ++page)
+        {
+            panel->showPage (page);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            double audio = 0.0;
+            const auto c0 = std::clock();
+            const auto w0 = juce::Time::getHighResolutionTicks();
+            for (int k = 0; k < 90; ++k)
+            {
+                juce::MidiBuffer midi;
+                if (k == 0) for (int nt : { 45, 57, 64 }) midi.addEvent (juce::MidiMessage::noteOn (1, nt, (juce::uint8) 100), 0);
+                const auto a0 = juce::Time::getHighResolutionTicks();
+                for (int b = 0; b < 3; ++b) { p.processBlock (buf, midi); midi.clear(); }
+                audio += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - a0);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (33);
+            }
+            const double cpu = (double) (std::clock() - c0) / CLOCKS_PER_SEC - audio;
+            const double wall = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - w0);
+            std::printf ("UI %-8s message thread busy %.0f %% (%.2f s cpu in %.2f s)\n", names[page], 100.0 * cpu / wall, cpu, wall);
+            juce::MidiBuffer off; for (int nt : { 45, 57, 64 }) off.addEvent (juce::MidiMessage::noteOff (1, nt), 0);
+            p.processBlock (buf, off);
+        }
+        return 0;
+    }
     std::printf ("WaxXpert offline tests\n");
 
     {
@@ -367,6 +436,107 @@ int main (int argc, char** argv)
         check (q.getVoiceText (0) == "wax expert" && q.getUserWavetableName (0).startsWith ("Voice"), "session restores the voice wavetable");
     }
 
+
+    {   // KICK LOCK: 8-hit loop analysis and phase alignment of the bass with the kick tail
+        const double bpm = 125.0, beat = 60.0 / bpm;
+        const int loopLen = (int) std::round (8.0 * beat * sr);
+        juce::AudioBuffer<float> loop (2, loopLen);
+        for (int i = 0; i < loopLen; ++i)
+        {
+            const double t = (double) i / sr;
+            const float s = kickSample (std::fmod (t, beat));
+            loop.setSample (0, i, s); loop.setSample (1, i, s);
+        }
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        check (p.loadKickLoop (loop, sr, "test kick"), "kick loop loads");
+        const auto* ref = p.getKickRef();
+        check (ref != nullptr && ref->hits() == 8 && std::abs (ref->loopBpm - bpm) < 0.5,
+               "finds the 8 hits and the loop tempo (" + juce::String (ref != nullptr ? ref->hits() : 0) + " hits, "
+               + juce::String (ref != nullptr ? ref->loopBpm : 0.0, 2) + " BPM)");
+        check (ref != nullptr && ref->kickPeak > 0.7f && ref->kickPeak < 1.4f && ref->peakAmp > 0.6f && ref->peakAmp < 1.2f, "reference keeps the kick's level (peak " + juce::String (ref != nullptr ? ref->kickPeak : 0.0f, 2) + ")");
+        check (ref != nullptr && ref->tailHz > 49.0f && ref->tailHz < 56.0f, "reads the kick tail pitch (" + juce::String (ref != nullptr ? ref->tailHz : 0.0f, 1) + " Hz)");
+        bool onBeat = ref != nullptr;
+        if (ref != nullptr) for (int i = 0; i < ref->hits(); ++i) onBeat = onBeat && std::abs (ref->onsetBeats[(size_t) i] - i) < 0.01;
+        check (onBeat, "hits sit on the beats");
+
+        // pure sine bass, no filter: compare locked and free-running starts at several points of the tail
+        TestHead head; head.bpm = bpm;
+        p.setPlayHead (&head);
+        set (p, "aTable", 0); set (p, "aPos", 0); set (p, "aRand", 0); set (p, "f1On", 0); set (p, "f2On", 0); set (p, "subOn", 0); set (p, "noiseOn", 0);
+        set (p, "e1Att", 0.0005f); set (p, "e1Sus", 100); set (p, "e1Rel", 0.005f);
+        for (auto fx : { "hypOn", "dstOn", "flgOn", "phsOn", "choOn", "dlyOn", "cmpOn", "revOn", "eqOn" }) set (p, fx, 0);
+
+        auto bassCorr = [&] (bool lock, double tb, float phaseDeg)
+        {
+            set (p, "kickOn", lock ? 1.0f : 0.0f);
+            set (p, "aPhase", phaseDeg);
+            const int noteAt = (int) std::round ((2.0 * beat + tb) * sr);
+            const int total = noteAt + (int) (0.15 * sr);
+            std::vector<float> out;
+            juce::AudioBuffer<float> buf (2, block);
+            for (int start = 0; start < total; start += block)
+            {
+                const int n = juce::jmin (block, total - start);
+                buf.setSize (2, n, false, false, true);
+                head.ppq = (double) start / sr * bpm / 60.0;
+                juce::MidiBuffer midi;
+                if (noteAt >= start && noteAt < start + n) midi.addEvent (juce::MidiMessage::noteOn (1, 31, (juce::uint8) 100), noteAt - start);
+                p.processBlock (buf, midi);
+                for (int i = 0; i < n; ++i) out.push_back (buf.getSample (0, i));
+            }
+            const int a = noteAt + (int) (0.003 * sr), len = (int) (0.06 * sr);
+            std::vector<float> k ((size_t) len);
+            for (int i = 0; i < len; ++i) k[(size_t) i] = kickSample (std::fmod ((double) (a + i) / sr, beat));
+            juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, 31), 0);
+            buf.setSize (2, block, false, false, true);
+            for (int i = 0; i < 40; ++i) { p.processBlock (buf, off); off.clear(); }
+            return corr (out.data() + a, k.data(), len);
+        };
+        double worstLocked = 1.0, meanFree = 0.0;
+        int nFree = 0;
+        for (double tb : { 0.10, 0.137, 0.19, 0.26 })
+        {
+            worstLocked = juce::jmin (worstLocked, bassCorr (true, tb, 0.0f));
+            for (float ph : { 0.0f, 90.0f, 180.0f, 270.0f }) { meanFree += bassCorr (false, tb, ph); ++nFree; }
+        }
+        meanFree /= nFree;
+        std::printf ("    kick lock: worst locked correlation %.3f, free-running mean %.3f\n", worstLocked, meanFree);
+        check (worstLocked > 0.85, "KICK LOCK starts the bass in phase with the kick tail (corr " + juce::String (worstLocked, 3) + ")");
+        check (meanFree < 0.4, "without the lock the phase relation is luck (mean corr " + juce::String (meanFree, 3) + ")");
+        check (p.getKickLive().locks.load() >= 4, "lock readout counts the notes");
+
+        // the filter's phase shift is compensated: LP24 at 110 Hz on the bass
+        set (p, "aF1", 1); set (p, "f1On", 1); set (p, "f1Type", 1); set (p, "f1Cut", 110); set (p, "f1Res", 0); set (p, "f1Key", 0);
+        double worstFilt = 1.0;
+        for (double tb : { 0.11, 0.21 }) worstFilt = juce::jmin (worstFilt, bassCorr (true, tb, 0.0f));
+        check (worstFilt > 0.8, "lock compensates the filter phase (LP24 at 110 Hz, corr " + juce::String (worstFilt, 3) + ")");
+
+        // trim 180 flips the bass against the kick
+        set (p, "kickTrim", 180.0f);
+        const double flipped = bassCorr (true, 0.137, 0.0f);
+        set (p, "kickTrim", 0.0f);
+        check (flipped < -0.8, "phase trim 180 deg inverts the relation (corr " + juce::String (flipped, 3) + ")");
+
+        // stopped transport: no lock, no crash
+        head.playing = false;
+        const int before = p.getKickLive().locks.load();
+        bassCorr (true, 0.137, 0.0f);
+        check (p.getKickLive().locks.load() == before, "lock waits for the transport");
+        head.playing = true;
+
+        // presets keep the lock settings; sessions keep the loop
+        set (p, "kickOn", 1.0f); set (p, "kickOffset", 3.5f);
+        p.setCurrentProgram (2);
+        auto plainK = [&] (const char* id) { auto* q = p.getValueTreeState().getParameter (id); return q->convertFrom0to1 (q->getValue()); };
+        check (plainK ("kickOn") > 0.5f && std::abs (plainK ("kickOffset") - 3.5f) < 0.05f, "factory presets leave KICK LOCK settings alone");
+        p.setPlayHead (nullptr);
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        WaxXpertAudioProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (q.getKickRef() != nullptr && q.getKickRef()->hits() == 8 && std::abs (q.getKickRef()->tailHz - ref->tailHz) < 0.5f,
+               "session restores the kick loop analysis");
+    }
+
     {   // CPU: 16 voices x 16 unison x 2 oscillators + sub + noise + 2 filters + all FX
         WaxXpertAudioProcessor p;
         p.prepareToPlay (sr, block);
@@ -410,29 +580,59 @@ int main (int argc, char** argv)
         auto* panel = ed != nullptr ? &ed->getPanel() : nullptr;
         check (panel != nullptr, "editor exposes the panel");
         juce::AudioBuffer<float> buf (2, block);
-        const char* names[] { "synth", "gen", "mix", "arp", "matrix", "fx", "options" };
-        for (int page : { WaxXpertPanel::Synth, WaxXpertPanel::Mix, WaxXpertPanel::Arp, WaxXpertPanel::Matrix, WaxXpertPanel::Fx, WaxXpertPanel::Options, WaxXpertPanel::Gen })
+        const char* names[] { "synth", "gen", "kick", "mix", "arp", "matrix", "fx", "options" };
+        for (int page : { WaxXpertPanel::Synth, WaxXpertPanel::Mix, WaxXpertPanel::Arp, WaxXpertPanel::Matrix, WaxXpertPanel::Fx, WaxXpertPanel::Options, WaxXpertPanel::Gen, WaxXpertPanel::Kick })
         {
             if (page == WaxXpertPanel::Gen)
             {
                 p.generateFromPrompt (juce::String::fromUTF8 ("som de corda org\xc3\xa2nica, wide"), 0);
                 p.loadVoiceWavetable (0, "wax expert", true);
             }
+            TestHead head; head.bpm = 125.0;
+            if (page == WaxXpertPanel::Kick && panel != nullptr)   // the empty drop window first
+            {
+                panel->showPage (page);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+                auto img = editor->createComponentSnapshot (editor->getLocalBounds(), true, (float) WaxXpertPanel::designWidth / (float) editor->getWidth());
+                auto f = folder.getChildFile ("waxxpert-kick-empty.png");
+                f.deleteFile();
+                juce::FileOutputStream st (f);
+                juce::PNGImageFormat().writeImageToStream (img, st);
+            }
+            if (page == WaxXpertPanel::Kick)
+            {
+                const double beat = 60.0 / head.bpm;
+                const int loopLen = (int) std::round (8.0 * beat * sr);
+                juce::AudioBuffer<float> loop (1, loopLen);
+                for (int i = 0; i < loopLen; ++i) loop.setSample (0, i, kickSample (std::fmod ((double) i / sr, beat)) * (i < (int) (beat * sr) ? 1.0f : 0.97f));
+                p.loadKickLoop (loop, sr, "Kick Loop 125 - Techno");
+                set (p, "kickOn", 1); set (p, "kickOffset", 0);
+                p.setPlayHead (&head);
+            }
             if (panel != nullptr) panel->showPage (page);
             set (p, "arpOn", page == WaxXpertPanel::Arp ? 1 : 0);
             for (int k = 0; k < 20; ++k)
             {
                 juce::MidiBuffer midi;
-                if (k == 0) { midi.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0); }
+                head.ppq = 4.0 + (double) (k * block) / sr * head.bpm / 60.0;
+                if (page == WaxXpertPanel::Kick)
+                {
+                    if (k == 9) midi.addEvent (juce::MidiMessage::noteOn (1, 33, (juce::uint8) 100), 300);
+                }
+                else if (k == 0) { midi.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0); }
                 p.processBlock (buf, midi);
                 juce::MessageManager::getInstance()->runDispatchLoopUntil (35);
             }
+            const auto tp = juce::Time::getHighResolutionTicks();
+            for (int rep = 0; rep < 5; ++rep) editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            std::printf ("    paint %s: %.1f ms per frame\n", names[page], juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - tp) * 1000.0 / 5.0);
             auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, (float) WaxXpertPanel::designWidth / (float) editor->getWidth());
             auto f = folder.getChildFile (juce::String ("waxxpert-") + names[page] + ".png");
             f.deleteFile();
             juce::FileOutputStream stream (f);
             juce::PNGImageFormat().writeImageToStream (image, stream);
             std::printf ("Snapshot: %s\n", f.getFullPathName().toRawUTF8());
+            p.setPlayHead (nullptr);
             if (page == WaxXpertPanel::Fx && panel != nullptr)   // the lower half of the rack
             {
                 std::function<juce::Component* (juce::Component*)> find = [&] (juce::Component* c) -> juce::Component*

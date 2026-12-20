@@ -8,7 +8,7 @@ class WaxXpertPanel final : public juce::Component, public juce::DragAndDropCont
 {
 public:
     static constexpr int designWidth = 1440, designHeight = 900;
-    enum Page { Synth, Gen, Mix, Arp, Matrix, Fx, Options, numPages };
+    enum Page { Synth, Gen, Kick, Mix, Arp, Matrix, Fx, Options, numPages };
 
     explicit WaxXpertPanel (WaxXpertAudioProcessor&);
     ~WaxXpertPanel() override;

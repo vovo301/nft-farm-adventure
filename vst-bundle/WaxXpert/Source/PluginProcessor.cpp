@@ -15,6 +15,7 @@ WaxXpertAudioProcessor::WaxXpertAudioProcessor()
     for (auto& l : globalLfos) l.rng = &lfoRng;
     for (int l = 0; l < wax::numLfos; ++l) setLfoShape (l, wax::LfoShape());
     noteMap.fill (-1);
+    presetManager.keepParameter = [] (const juce::String& id) { return id.startsWith ("kick"); };
     if (presetManager.getNumFactory() > 0)
         parameters.state.setProperty ("presetName", presetManager.getFactory (0).name, nullptr);
     wax::Library::get();   // build factory tables now, not on the audio thread
@@ -108,7 +109,8 @@ wax::gen::PromptResult WaxXpertAudioProcessor::generateFromPrompt (const juce::S
     auto res = wax::gen::Prompt::build (prompt, variation);
     for (auto* p : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
-            rp->setValueNotifyingHost (rp->getDefaultValue());
+            if (! rp->getParameterID().startsWith ("kick"))   // KICK LOCK belongs to the track, not the patch
+                rp->setValueNotifyingHost (rp->getDefaultValue());
     for (const auto& [id, value] : res.preset.values)
         if (auto* p = parameters.getParameter (id))
             p->setValueNotifyingHost (p->convertTo0to1 (value));
@@ -120,6 +122,129 @@ wax::gen::PromptResult WaxXpertAudioProcessor::generateFromPrompt (const juce::S
     lastPrompt = res;
     lastPromptText = prompt.trim();
     return res;
+}
+
+//==============================================================================
+bool WaxXpertAudioProcessor::loadKickLoop (const juce::File& file)
+{
+    auto r = wax::kick::Reference::fromFile (file);
+    if (r == nullptr) return false;
+    const juce::ScopedLock sl (loadLock);
+    kickRef.store (r.get());
+    ownedKicks.push_back (std::move (r));
+    kickPath = file.getFullPathName();
+    return true;
+}
+
+bool WaxXpertAudioProcessor::loadKickLoop (const juce::AudioBuffer<float>& buffer, double sr, const juce::String& name)
+{
+    auto r = wax::kick::Reference::fromBuffer (buffer, sr, name);
+    if (r == nullptr) return false;
+    const juce::ScopedLock sl (loadLock);
+    kickRef.store (r.get());
+    ownedKicks.push_back (std::move (r));
+    kickPath = {};
+    return true;
+}
+
+void WaxXpertAudioProcessor::clearKickLoop()
+{
+    kickRef.store (nullptr);
+    kickPath = {};
+}
+
+/** Starts the new voice's oscillators in phase with the kick tail sounding at this moment. */
+void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
+{
+    const float* v = values.data();
+    if (v[wax::P::Kick + wax::P::KOn] < 0.5f) return;
+    const auto* ref = kickRef.load();
+    if (ref == nullptr) return;
+    if (! blockPlaying) { kickLive.skipped.fetch_add (1); return; }
+
+    const double bpm = ctx.bpm;
+    const double beats = blockPpq + (double) eventOffset / sampleRate * bpm / 60.0
+                         - (double) v[wax::P::Kick + wax::P::KOffset] * 0.001 * bpm / 60.0;
+    const double tb = ref->secondsSinceHit (beats, bpm);
+    if (tb < 0.0 || tb > ref->lengthSeconds() - 0.02 || ref->ampAt (tb) < ref->peakAmp * 0.02f)
+    {
+        kickLive.sinceHit.store ((float) tb); kickLive.skipped.fetch_add (1);
+        return;
+    }
+    const double trim = juce::degreesToRadians ((double) v[wax::P::Kick + wax::P::KTrim]);
+    const float startPitch = vc.getPitch();
+    const bool serial = v[wax::P::FRoute] > 0.5f;
+    const double window = 0.12;
+
+    auto filterPath = [&] (bool f1, bool f2, double hz)
+    {
+        auto resp = [&] (int f)
+        {
+            const int b = wax::P::filt (f);
+            if (v[b + wax::P::FOn] < 0.5f) return std::complex<double> (1.0, 0.0);
+            const float cut = wax::cutoffFromNorm (wax::normFromCutoff (v[b + wax::P::FCut]))
+                              * std::pow (2.0f, ((float) vc.note - 60.0f) * v[b + wax::P::FKey] * 0.01f / 12.0f);
+            return wax::filterResponse ((int) v[b + wax::P::FType], cut, v[b + wax::P::FRes] * 0.01f, v[b + wax::P::FMix] * 0.01f, hz, sampleRate);
+        };
+        if (f1 && serial) return resp (1) * resp (0);
+        if (f1 && f2) return resp (0) + resp (1);
+        if (f1) return serial ? resp (1) * resp (0) : resp (0);
+        if (f2) return resp (1);
+        return std::complex<double> (1.0, 0.0);
+    };
+
+    // returns the start phase (cycles) and fills the readout
+    auto solve = [&] (double hz, std::complex<double> sys, float defaultBase, bool report, float& out) -> bool
+    {
+        if (std::abs (sys) < 1.0e-6 || hz <= 0.0) return false;
+        double w = 0.0;
+        const auto S = ref->correlate (tb, hz, window, &w);
+        if (w <= 0.0 || std::abs (S) < 1.0e-9) return false;
+        const double psi = std::arg (S) + trim;                     // wanted phase of the bass fundamental
+        const double p = (psi - std::arg (sys)) / wax::kick::twoPi;
+        out = (float) (p - std::floor (p));
+        if (report)
+        {
+            const double defPsi = wax::kick::twoPi * defaultBase + std::arg (sys);
+            kickLive.noteHz.store ((float) hz);
+            kickLive.lockedPsi.store ((float) psi);
+            kickLive.defaultPsi.store ((float) defPsi);
+            double d = std::remainder (psi - defPsi, wax::kick::twoPi);
+            kickLive.corrDeg.store ((float) juce::radiansToDegrees (d));
+            kickLive.matchAfter.store ((float) (std::real (S * std::polar (1.0, -psi)) / w));
+            kickLive.matchBefore.store ((float) (std::real (S * std::polar (1.0, -defPsi)) / w));
+        }
+        return true;
+    };
+
+    bool reported = false, any = false;
+    for (int o = 0; o < wax::numOsc; ++o)
+    {
+        const int b = wax::P::osc (o);
+        if (v[b + wax::P::On] < 0.5f || ctx.tables[(size_t) o] == nullptr) continue;
+        const auto* t = ctx.tables[(size_t) o];
+        const float fpos = juce::jlimit (0.0f, 1.0f, v[b + wax::P::Pos] * 0.01f) * (float) (t->frames - 1);
+        const int f0 = (int) fpos, f1 = juce::jmin (t->frames - 1, f0 + 1);
+        const float ft = fpos - (float) f0;
+        const auto h = wax::kick::firstHarmonic (t->get (f0, 0), wax::tableSize) * (1.0 - ft)
+                     + wax::kick::firstHarmonic (t->get (f1, 0), wax::tableSize) * (double) ft;
+        const float semis = startPitch + 12.0f * v[b + wax::P::Oct] + v[b + wax::P::Semi] + v[b + wax::P::Fine] * 0.01f;
+        const double hz = 440.0 * std::pow (2.0, (semis - 69.0) / 12.0);
+        const auto sys = h * filterPath (v[b + wax::P::ToF1] > 0.5f, v[b + wax::P::ToF2] > 0.5f, hz);
+        const float base = v[b + wax::P::Phase] / 360.0f;
+        float p = 0.0f;
+        if (solve (hz, sys, base, ! reported, p)) { vc.lockOscPhase (o, p); reported = true; any = true; }
+    }
+    if (v[wax::P::Sub + wax::P::SOn] > 0.5f)
+    {
+        const auto h = wax::kick::firstHarmonic (wax::Library::get().sub()->get ((int) v[wax::P::Sub + wax::P::SWave], 0), wax::tableSize);
+        const double hz = 440.0 * std::pow (2.0, (startPitch + 12.0f * v[wax::P::Sub + wax::P::SOct] - 69.0) / 12.0);
+        const auto sys = h * filterPath (v[wax::P::Sub + wax::P::SF1] > 0.5f, v[wax::P::Sub + wax::P::SF2] > 0.5f, hz);
+        float p = 0.0f;
+        if (solve (hz, sys, 0.0f, ! reported, p)) { vc.lockSubPhase (p); reported = true; any = true; }
+    }
+    kickLive.sinceHit.store ((float) tb);
+    if (any) kickLive.locks.fetch_add (1);
 }
 
 juce::String WaxXpertAudioProcessor::getUserWavetableName (int osc) const
@@ -200,7 +325,9 @@ void WaxXpertAudioProcessor::noteOn (int note, float velocity)
             if (voices[i].isActive()) voices[i].kill();
         const bool glide = glideOn && vc.isActive() && (overlapping || ! glideLegatoOnly);
         vc.age = ++noteCounter;
-        vc.start (note, velocity, ctx, legato && overlapping && vc.isActive(), glide, vc.getPitch());
+        const bool keep = legato && overlapping && vc.isActive();
+        vc.start (note, velocity, ctx, keep, glide, vc.getPitch());
+        if (! keep) applyKickLock (vc);
         lastPitch = (float) note;
         return;
     }
@@ -227,6 +354,7 @@ void WaxXpertAudioProcessor::noteOn (int note, float velocity)
     const bool glide = glideOn && (! glideLegatoOnly || gated > 0);
     target->age = ++noteCounter;
     target->start (note, velocity, ctx, false, glide, lastPitch);
+    applyKickLock (*target);
     lastPitch = (float) note;
 }
 
@@ -439,6 +567,15 @@ void WaxXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             if (auto p = pos->getPpqPosition()) ppq = *p;
             playing = pos->getIsPlaying();
         }
+    blockPpq = ppq; blockPlaying = playing;
+    kickLive.playing.store (playing);
+    kickLive.bpm.store (ctx.bpm);
+    if (const auto* kr = kickRef.load(); kr != nullptr && playing)
+    {
+        double lp = std::fmod (ppq - (double) values[wax::P::Kick + wax::P::KOffset] * 0.001 * ctx.bpm / 60.0, (double) kr->loopBeats);
+        kickLive.loopPos.store ((float) (lp < 0.0 ? lp + kr->loopBeats : lp));
+    }
+    else kickLive.loopPos.store (-1.0f);
     ctx.wheel = wheel; ctx.after = after; ctx.bend = bend;
 
     const float glideT = values[wax::P::Voice + wax::P::Glide];
@@ -452,7 +589,11 @@ void WaxXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     {
         const int n = juce::jmin (wax::ctrlBlock, numSamples - start);
         for (; midiIt != midi.cend() && (*midiIt).samplePosition < start + n; ++midiIt)
+        {
+            eventOffset = (*midiIt).samplePosition;
             handleMidi ((*midiIt).getMessage());
+        }
+        eventOffset = start;
         ctx.wheel = wheel; ctx.after = after; ctx.bend = bend;
         runArp (n, ppq + (double) start / sampleRate * ctx.bpm / 60.0, playing);
 
@@ -550,6 +691,12 @@ void WaxXpertAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
     }
     for (int l = 0; l < wax::numLfos; ++l)
         state.setProperty ("lfoDraw" + juce::String (l), lfoShapes[(size_t) l].toString(), nullptr);
+    if (const auto* kr = kickRef.load())
+    {
+        state.setProperty ("kickPath", kickPath, nullptr);
+        state.setProperty ("kickRef", kr->toString(), nullptr);
+    }
+    else { state.removeProperty ("kickPath", nullptr); state.removeProperty ("kickRef", nullptr); }
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -577,6 +724,13 @@ void WaxXpertAudioProcessor::setStateInformation (const void* data, int size)
                     if (auto* p = parameters.getParameter (ids[wax::P::osc (o) + wax::P::Table]))
                         p->setValueNotifyingHost (p->convertTo0to1 ((float) table));
                 }
+            }
+            if (auto r = wax::kick::Reference::fromString (tree.getProperty ("kickRef").toString()))
+            {
+                const juce::ScopedLock sl (loadLock);
+                kickRef.store (r.get());
+                ownedKicks.push_back (std::move (r));
+                kickPath = tree.getProperty ("kickPath").toString();
             }
             presetManager.syncFromState();
         }

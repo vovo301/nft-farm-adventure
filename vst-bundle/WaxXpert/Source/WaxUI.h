@@ -58,11 +58,7 @@ namespace wui
     inline void aluminium (juce::Graphics& g, const juce::Path& area, juce::Rectangle<float> r)
     {
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff111316), 0, r.getY(), juce::Colour (0xff08090a), 0, r.getBottom(), false));
-        g.fillPath (area);
-        juce::Graphics::ScopedSaveState ss (g);
-        g.reduceClipRegion (area);
-        g.setTiledImageFill (grainTile(), 0, 0, 0.25f);
-        g.fillRect (r);
+        g.fillPath (area);   // (the grain overlay was dropped: invisible on black and costly to redraw)
     }
 
     /** Thin brushed-metal edge: the silver is only a detail. */
@@ -111,8 +107,8 @@ namespace wui
     /** The whole page as one faceplate. */
     inline void faceplate (juce::Graphics& g, juce::Rectangle<float> r)
     {
-        juce::Path p; p.addRectangle (r);
-        aluminium (g, p, r);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff111316), 0, r.getY(), juce::Colour (0xff08090a), 0, r.getBottom(), false));
+        g.fillRect (r);
     }
 
     /** Black window cut into the panel: inner shadow at the top, light lip at the bottom. */

@@ -1,10 +1,10 @@
-# WaxXpert 1.3.0 — sintetizador wavetable (VST3)
+# WaxXpert 1.4.0 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
 ![SYNTH](docs/waxxpert-synth.png)
 
-## Interface (7 abas)
+## Interface (8 abas)
 
 Visual preto e grafite: o preto domina; o metal (chumbo/prata) aparece só nos detalhes — bordas dos módulos, faixas de título e tampas dos knobs. **Só as linhas são verde neon** (curvas, arcos dos knobs, cabos, LEDs).
 
@@ -12,7 +12,8 @@ Visual preto e grafite: o preto domina; o metal (chumbo/prata) aparece só nos d
 |---|---|
 | **SYNTH** | SUB e NOISE à esquerda, OSC A, OSC B e FILTER (F1/F2 em abas, paralelo ou serial) lado a lado; embaixo MACROS, **ENV 1–4**, **LFO 1–4** e VOICING; teclado no rodapé. |
 | **GEN** | **Motor de prompt** (descreva o som) e **motor de voz** (texto vira wavetable que fala). |
-| **MIX** | Roteamento: nível, pan e envio F1/F2 de cada fonte, filtros paralelo/serial, cadeia de FX e saída, com cabos animados. |
+| **KICK** | **KICK LOCK**: janela para soltar o loop de kick de 8 batidas; o baixo nasce em fase com o kick. |
+| **MIX** | Só endereçamento: nível, pan e envio F1/F2 de cada fonte, filtros paralelo/serial, cadeia de FX e saída. Sem animação. |
 | **ARP** | Arpejador (7 modos, sync, oitavas, gate, swing, latch), padrão de 16 passos, entrada MIDI e teclado. |
 | **MATRIX** | 16 slots Source × Via → Destination. |
 | **FX** | Rack vertical: lista da cadeia à esquerda (liga/desliga e pular para o efeito) e uma linha por efeito com bloco de nome e ícone, tela de análise e knobs. Cada tela mostra o que o efeito faz: campo de unison e radar estéreo do Hyper; transferência, forma de onda e harmônicos da distorção; resposta em pente do flanger e notches do phaser (com grade de frequência); atraso modulado e campo estéreo do chorus; ecos L/R, régua de tempo e filtro do feedback do delay; curva de ganho e medidores de redução do Squash; espectrograma de decaimento do reverb (RT60); curva paramétrica do EQ com nós numerados. |
@@ -23,6 +24,19 @@ Visual preto e grafite: o preto domina; o metal (chumbo/prata) aparece só nos d
 **LFO desenhável:** clique na tela do LFO para desenhar sua própria forma (vira "Custom"): clique adiciona ponto, arraste move, pontinhos entre pontos curvam o segmento, duplo clique apaga. Shift desliga o grid. Botão direito: formas iniciais, grid (2 a 32), espelhar e inverter. A forma desenhada é salva com a sessão.
 
 **Modular é arrastar:** puxe um chip ENV / LFO / MACRO / VEL até qualquer knob. Botão direito no knob edita as rotas.
+
+## KICK LOCK: o baixo já nasce em fase com o kick
+
+Em vez de corrigir a fase depois (com o PhaseXpert), o WaxXpert lê o kick antes e ajusta a fase de cada nota no momento em que ela começa.
+
+1. Na aba **KICK**, arraste o loop do kick (WAV / AIFF / FLAC, 8 batidas, uma por tempo, cortado nos 2 compassos) ou clique em LOAD KICK LOOP.
+2. O plugin acha as 8 batidas e o BPM do loop, tira a média das batidas (um kick de referência limpo) e extrai a fundamental: fase, envelope e curva de pitch. Mostra a nota do rabo do kick e a nota de baixo que casa melhor.
+3. Ligue **KICK LOCK**. A cada nota, com o transporte da DAW rodando, o WaxXpert vê em que ponto do kick a nota cai e começa OSC A, OSC B e SUB com a fase que acompanha o rabo do kick pelos próximos 120 ms. A fase da wavetable e o atraso de fase do filtro entram na conta.
+4. **OFFSET** (ms) desloca a grade se o kick estiver adiantado ou atrasado na DAW; **PHASE TRIM** gira o resultado (180° = invertido).
+
+A tela de alinhamento mostra o rabo do kick, o baixo travado, o baixo livre e a correção em graus. O loop analisado fica salvo na sessão. Os presets de fábrica não mexem nos ajustes do KICK LOCK.
+
+![KICK](docs/waxxpert-kick.png)
 
 ## GEN: prompt e voz (tudo offline, sem internet)
 
@@ -55,6 +69,10 @@ Visual preto e grafite: o preto domina; o metal (chumbo/prata) aparece só nos d
 
 ## Por que é leve
 
+**Interface (1.4.0):** nada redesenha a tela à toa. Cada parte só redesenha quando o valor muda; o MIX é estático; as telas do FX só animam com o efeito ligado e a 15 fps; a wavetable 3D guarda o fundo em imagem; os visores animados são opacos (não forçam o redesenho do painel por trás). Medido com a janela aberta e notas tocando: a thread de interface ficou entre 9 % e 22 % em todas as abas (antes: MIX 88 %, GEN 66 %, FX 63 %, o que travava a DAW).
+
+**Áudio:**
+
 - **Wavetables já filtradas por oitava.** Cada frame é guardado em 11 versões, cada uma sem os harmônicos que passariam de Nyquist naquela região. O oscilador só lê a versão certa, sem precisar de oversampling.
 - **Modulação a cada 16 amostras.** Envelopes, LFOs, matrix, pitch e coeficientes dos filtros rodam a cada 16 amostras. O laço de áudio só lê a tabela, filtra e soma. Os 16 slots da matrix custam praticamente o mesmo que 1.
 - **Unison somado antes do filtro.** Os 16 unisons de uma voz passam pelo mesmo filtro estéreo, em vez de um filtro por unison.
@@ -83,7 +101,7 @@ Os presets do usuário ficam em `%APPDATA%\YourCompany\WaxXpert\Presets`.
 
 ## Compilar no Windows
 
-Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.3.0.exe`.
+Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.4.0.exe`.
 
 ## Ainda não incluído (próximas versões)
 

@@ -167,6 +167,9 @@ namespace xpert
         PresetManager (juce::AudioProcessorValueTreeState& s, std::vector<FactoryPreset> factoryList, juce::String plugin)
             : state (s), factory (std::move (factoryList)), pluginName (std::move (plugin)) {}
 
+        /** Parameters a factory preset leaves alone (track settings rather than sound). */
+        std::function<bool (const juce::String&)> keepParameter;
+
         int getNumFactory() const noexcept                         { return (int) factory.size(); }
         const FactoryPreset& getFactory (int i) const              { return factory[(size_t) juce::jlimit (0, getNumFactory() - 1, i)]; }
         int getCurrentFactoryIndex() const noexcept                { return currentFactory.load(); }
@@ -179,7 +182,8 @@ namespace xpert
             index = juce::jlimit (0, getNumFactory() - 1, index);
             for (auto* p : state.processor.getParameters())
                 if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
-                    rp->setValueNotifyingHost (rp->getDefaultValue());
+                    if (keepParameter == nullptr || ! keepParameter (rp->getParameterID()))
+                        rp->setValueNotifyingHost (rp->getDefaultValue());
             for (const auto& [id, value] : factory[(size_t) index].values)
                 if (auto* p = state.getParameter (id))
                     p->setValueNotifyingHost (p->convertTo0to1 (value));

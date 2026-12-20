@@ -22,7 +22,7 @@ namespace
     class WavetableView final : public juce::Component
     {
     public:
-        WavetableView (WaxXpertAudioProcessor& p, int o) : proc (p), osc (o), pre (o == 0 ? "a" : "b") {}
+        WavetableView (WaxXpertAudioProcessor& p, int o) : proc (p), osc (o), pre (o == 0 ? "a" : "b") { setOpaque (true); }
 
         void refresh()
         {
@@ -37,7 +37,54 @@ namespace
                                            juce::jlimit (0.0f, 100.0f, pv (s, pre + "Detune") + lm (wax::DDetune) * 100.0f),
                                            juce::jlimit (0.0f, 100.0f, pv (s, pre + "Blend") + lm (wax::DBlend) * 100.0f),
                                            juce::jlimit (0.0f, 100.0f, pv (s, pre + "Width") + lm (wax::DWidth) * 100.0f), act ? 1.0f : 0.0f };
-            if (t != table || k != key) { table = t; key = k; repaint(); }
+            // a moving WT position (LFO / envelope) is drawn at 15 fps; any other change at once
+            bool onlyPos = t == table;
+            for (size_t i = 1; i < k.size() && onlyPos; ++i) onlyPos = k[i] == key[i];
+            if (t != table || k != key)
+                if (! onlyPos || (++tick & 1) == 0) { table = t; key = k; repaint(); }
+        }
+
+        template <typename PF>
+        void paintStatic (juce::Graphics& g, juce::Rectangle<float> r, bool on, juce::Colour ac, int F, PF P, float floorV) const
+        {
+            g.fillAll (juce::Colour (0xff15181b));   // plate colour behind the rounded corners (the view is opaque)
+            screen (g, r);
+            for (int i = 0; i <= 10; ++i)
+            {
+                const float t = (float) i / 10.0f;
+                g.setColour (ac.withAlpha (0.05f + 0.07f * (1.0f - t)));
+                g.drawLine (juce::Line<float> (P (0.0f, floorV, t), P (1.0f, floorV, t)), 0.8f);
+            }
+            for (int i = 0; i <= 12; ++i)
+            {
+                const float ph = (float) i / 12.0f;
+                g.setColour (ac.withAlpha (i % 3 == 0 ? 0.12f : 0.06f));
+                g.drawLine (juce::Line<float> (P (ph, floorV, 0.0f), P (ph, floorV, 1.0f)), 0.8f);
+            }
+            auto wave = [&] (int frame, float t, bool closed)
+            {
+                juce::Path path;
+                const float* d = table->get (frame, 0);
+                for (int i = 0; i <= 128; ++i)
+                {
+                    const float ph = (float) i / 128.0f;
+                    const auto pt = P (ph, d[(int) (ph * wax::tableSize) & wax::tableMask], t);
+                    if (i == 0) path.startNewSubPath (pt); else path.lineTo (pt);
+                }
+                if (closed) { path.lineTo (P (1.0f, floorV, t)); path.lineTo (P (0.0f, floorV, t)); path.closeSubPath(); }
+                return path;
+            };
+            const int layers = juce::jmin (F, 30);
+            for (int j = layers - 1; j >= 0; --j)
+            {
+                const float t = layers > 1 ? (float) j / (float) (layers - 1) : 0.0f;
+                const int frame = juce::roundToInt (t * (float) (F - 1));
+                const float near = 1.0f - t;
+                g.setColour (col::bg0.withAlpha (0.82f));               // occlude the layers behind
+                g.fillPath (wave (frame, t, true));
+                g.setColour (ac.withAlpha ((on ? 0.10f : 0.05f) + 0.22f * near));
+                g.strokePath (wave (frame, t, false), juce::PathStrokeType (0.9f + 0.4f * near));
+            }
         }
 
         float warpPhase (float p) const
@@ -62,8 +109,7 @@ namespace
         void paint (juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat();
-            screen (g, r);
-            if (table == nullptr) return;
+            if (table == nullptr) { g.fillAll (juce::Colour (0xff15181b)); screen (g, r); return; }
             const bool on = key[3] > 0.5f;
             const auto ac = on ? col::neon : col::muted;
             const int F = table->frames;
@@ -83,20 +129,18 @@ namespace
                                            cy0 - t * depthY - v * amp * s);
             };
 
-            // floor grid
+            // static part (screen, floor, frame stack) rendered once into an image
             const float floorV = -1.12f;
-            for (int i = 0; i <= 10; ++i)
+            const float sc = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+            if (cacheTable != table || cacheOn != on || cacheW != getWidth() || cacheH != getHeight() || std::abs (cacheScale - sc) > 0.01f)
             {
-                const float t = (float) i / 10.0f;
-                g.setColour (ac.withAlpha (0.05f + 0.07f * (1.0f - t)));
-                g.drawLine (juce::Line<float> (P (0.0f, floorV, t), P (1.0f, floorV, t)), 0.8f);
+                cacheTable = table; cacheOn = on; cacheW = getWidth(); cacheH = getHeight(); cacheScale = sc;
+                cache = juce::Image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * sc)), juce::jmax (1, juce::roundToInt ((float) getHeight() * sc)), true);
+                juce::Graphics cg (cache);
+                cg.addTransform (juce::AffineTransform::scale (sc));
+                paintStatic (cg, r, on, ac, F, P, floorV);
             }
-            for (int i = 0; i <= 12; ++i)
-            {
-                const float ph = (float) i / 12.0f;
-                g.setColour (ac.withAlpha (i % 3 == 0 ? 0.12f : 0.06f));
-                g.drawLine (juce::Line<float> (P (ph, floorV, 0.0f), P (ph, floorV, 1.0f)), 0.8f);
-            }
+            g.drawImage (cache, r);
 
             auto wavePath = [&] (int frame, float t, bool warped, bool closed)
             {
@@ -143,17 +187,7 @@ namespace
                 curDrawn = true;
             };
 
-            for (int j = layers - 1; j >= 0; --j)
-            {
-                const float t = layers > 1 ? (float) j / (float) (layers - 1) : 0.0f;
-                const int frame = juce::roundToInt (t * (float) (F - 1));
-                const float near = 1.0f - t;
-                const float dist = std::abs (t - tCur);
-                g.setColour (col::bg0.withAlpha (0.82f));               // occlude the layers behind
-                g.fillPath (wavePath (frame, t, false, true));
-                g.setColour (ac.withAlpha ((on ? 0.10f : 0.05f) + 0.22f * near * (dist < 0.12f ? 1.4f : 1.0f)));
-                g.strokePath (wavePath (frame, t, false, false), juce::PathStrokeType (0.9f + 0.4f * near));
-            }
+            juce::ignoreUnused (layers);
             if (! curDrawn) drawCurrent();
 
             // frame ruler along the depth axis
@@ -220,6 +254,12 @@ namespace
         int osc;
         juce::String pre;
         const wax::Wavetable* table = nullptr;
+        juce::Image cache;
+        unsigned tick = 0;
+        const wax::Wavetable* cacheTable = nullptr;
+        bool cacheOn = false;
+        int cacheW = 0, cacheH = 0;
+        float cacheScale = 0.0f;
         std::array<float, 9> key { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
     };
 
@@ -846,20 +886,23 @@ namespace
     class ScopeView final : public juce::Component
     {
     public:
-        explicit ScopeView (WaxXpertAudioProcessor& p) : proc (p) { ring.assign (4096, 0.0f); }
+        explicit ScopeView (WaxXpertAudioProcessor& p) : proc (p) { ring.assign (4096, 0.0f); setOpaque (true); }
 
         void refresh()
         {
             float tmp[2048];
             int got;
+            bool fresh = false;
             while ((got = proc.getScopeFifo().pull (tmp, 2048)) > 0)
-                for (int i = 0; i < got; ++i) { ring[(size_t) writePos] = tmp[i]; writePos = (writePos + 1) & 4095; }
-            repaint();
+                for (int i = 0; i < got; ++i) { ring[(size_t) writePos] = tmp[i]; writePos = (writePos + 1) & 4095; fresh = true; }
+            const int k = juce::roundToInt (proc.getCpuLoad() * 1000.0f) * 64 + proc.getActiveVoices();
+            if (fresh || k != lastKey) { lastKey = k; repaint(); }
         }
 
         void paint (juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat();
+            g.fillAll (juce::Colour (0xff0f1113));
             screen (g, r);
             auto plot = r.reduced (8.0f, 6.0f).withTrimmedRight (74.0f);
             const int span = 768;
@@ -890,7 +933,7 @@ namespace
     private:
         WaxXpertAudioProcessor& proc;
         std::vector<float> ring;
-        int writePos = 0;
+        int writePos = 0, lastKey = -1;
     };
 
     class OutMeter final : public juce::Component
@@ -904,8 +947,10 @@ namespace
             const float db = pk > 1.0e-5f ? 20.0f * std::log10 (pk) : -80.0f;
             level = juce::jmax (db, level - 1.5f);
             if (db > hold) { hold = db; holdFrames = 40; } else if (--holdFrames < 0) hold = juce::jmax (level, hold - 0.8f);
-            repaint();
+            const int k = juce::roundToInt (juce::jmax (-60.0f, level) * 2.0f) * 1000 + juce::roundToInt (juce::jmax (-60.0f, hold) * 2.0f);
+            if (k != lastKey) { lastKey = k; repaint(); }
         }
+        int lastKey = -99999;
         void paint (juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat();
@@ -1396,7 +1441,7 @@ namespace
     class MixPage final : public PageBase
     {
     public:
-        explicit MixPage (WaxXpertAudioProcessor& p) : state (p.getValueTreeState()), meterView (p, true)
+        explicit MixPage (WaxXpertAudioProcessor& p) : state (p.getValueTreeState())
         {
             const juce::Colour cs[] { col::neon, col::neon, col::neon, col::neon };
             strips.add (new MixStrip (p, "OSC A", "a", cs[0]));
@@ -1422,8 +1467,7 @@ namespace
                 fxAtt.push_back (std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, juce::String (fxIds[i]) + "On", *b));
             }
             master = std::make_unique<ModKnob> (p, "master", "Master", false);
-            addAndMakeVisible (*master);
-            addAndMakeVisible (meterView);
+            addAndMakeVisible (*master);   // (no level meter here: routing only; the header has the meter)
         }
 
         void refresh() override
@@ -1431,10 +1475,12 @@ namespace
             for (auto* s : strips) s->refresh();
             for (auto* f : filters) f->refresh();
             master->refresh();
-            meterView.refresh();
-            phase += 0.012f;
-            if (phase > 1.0f) phase -= 1.0f;
-            repaint();
+            // the cables only change with the routing: no per-frame page repaint
+            int k = pv (state, "fRoute") > 0.5f ? 1 : 0;
+            for (auto* pre : { "a", "b", "sub", "noise" })
+                for (auto* suf : { "On", "F1", "F2" })
+                    k = k * 2 + (pv (state, juce::String (pre) + suf) > 0.5f ? 1 : 0);
+            if (k != routeKey) { routeKey = k; repaint(); }
         }
 
         void resized() override
@@ -1445,7 +1491,6 @@ namespace
             route->setBounds (600, 334, 300, 28);
             for (int i = 0; i < 9; ++i) fxButtons[i]->setBounds (1042, 84 + i * 64, 150, 38);
             master->setBounds (1262, 250, 120, 130);
-            meterView.setBounds (1290, 400, 64, 270);
         }
 
         void paint (juce::Graphics& g) override
@@ -1488,17 +1533,9 @@ namespace
                     const float dx = std::abs (b.x - a.x) * 0.5f + 30.0f;
                     p.cubicTo (a.x + dx, a.y, b.x - dx, b.y, b.x, b.y);
                 }
-                if (! active) { g.setColour (c.withAlpha (0.14f)); g.strokePath (p, juce::PathStrokeType (1.2f)); return; }
-                glowPath (g, p, c.withAlpha (0.85f), 1.6f);
-                const float len = p.getLength();
-                for (int k = 0; k < 4; ++k)   // flowing particles
-                {
-                    float t = phase + offset + (float) k * 0.25f;
-                    t -= std::floor (t);
-                    const auto pt = p.getPointAlongPath (t * len);
-                    g.setColour (c.withAlpha (0.35f)); g.fillEllipse (pt.x - 5.0f, pt.y - 5.0f, 10.0f, 10.0f);
-                    g.setColour (juce::Colours::white); g.fillEllipse (pt.x - 2.0f, pt.y - 2.0f, 4.0f, 4.0f);
-                }
+                juce::ignoreUnused (offset);
+                g.setColour (active ? c.withAlpha (0.8f) : c.withAlpha (0.14f));   // plain routing line, no animation
+                g.strokePath (p, juce::PathStrokeType (1.4f));
             };
             const char* pre[] { "a", "b", "sub", "noise" };
             bool anyF1 = false, anyF2 = false, anyFx = false;
@@ -1532,8 +1569,7 @@ namespace
         juce::OwnedArray<juce::TextButton> fxButtons;
         std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> fxAtt;
         std::unique_ptr<ModKnob> master;
-        OutMeter meterView;
-        float phase = 0.0f;
+        int routeKey = -1;
     };
 
     //==========================================================================
@@ -1987,13 +2023,30 @@ namespace
     {
     public:
         enum Kind { Hyper, Dist, Flanger, Phaser, Chorus, Delay, Squash, Reverb, Eq };
-        FxDisplay (WaxXpertAudioProcessor& p, Kind k, juce::String onParam) : st (p.getValueTreeState()), kind (k), onId (std::move (onParam)) {}
+        FxDisplay (WaxXpertAudioProcessor& p, Kind k, juce::String onParam) : st (p.getValueTreeState()), kind (k), onId (std::move (onParam))
+        {
+            setOpaque (true);
+            for (auto* prm : p.getParameters())
+                if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+                    params.push_back (st.getRawParameterValue (rp->getParameterID()));
+        }
 
-        void refresh() { repaint(); }
+        /** Repaints when a parameter moved; animated pictures run at 15 fps and only while the effect is on. */
+        void refresh()
+        {
+            double k = 0.0;
+            for (int i = wax::P::Fx; i < wax::P::Fx + wax::P::fxN && i < (int) params.size(); ++i)
+                k = k * 1.000003 + (double) params[(size_t) i]->load() * (double) (i + 1);
+            const bool isOn = st.getRawParameterValue (onId)->load() > 0.5f;
+            const bool animated = isOn && kind != Eq && kind != Squash;
+            if (k != lastKey || isOn != lastOn) { lastKey = k; lastOn = isOn; repaint(); return; }
+            if (animated && (++tick & 1) == 0) repaint();
+        }
 
         void paint (juce::Graphics& g) override
         {
             const auto full = getLocalBounds().toFloat();
+            g.fillAll (juce::Colour (0xff121417));
             screen (g, full, false);
             hud::scan (g, full.reduced (2.0f));
             on = v (onId) > 0.5f;
@@ -2503,6 +2556,10 @@ namespace
         juce::AudioProcessorValueTreeState& st;
         Kind kind;
         juce::String onId, info;
+        std::vector<std::atomic<float>*> params;
+        double lastKey = -1.0;
+        bool lastOn = false;
+        unsigned tick = 0;
         bool on = true;
         float t = 0.0f;
         juce::Colour col = col::neon;
@@ -2949,11 +3006,13 @@ namespace
     class PhonemeStrip final : public juce::Component
     {
     public:
+        PhonemeStrip() { setOpaque (true); }
         void setPhones (const juce::StringArray& p) { if (p != phones) { phones = p; repaint(); } }
         void setPosition (float pos01) { if (std::abs (pos01 - pos) > 0.002f) { pos = pos01; repaint(); } }
         void paint (juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat();
+            g.fillAll (juce::Colour (0xff15181b));
             screen (g, r, false);
             r = r.withTrimmedTop (40.0f).withTrimmedBottom (10.0f).reduced (10.0f, 0.0f);
             g.setFont (font (9.0f, true, 0.2f)); g.setColour (col::muted);
@@ -3106,6 +3165,543 @@ namespace
         VoicePanel voice;
     };
 
+    //==========================================================================
+    // KICK LOCK page
+    //==========================================================================
+    bool isAudioFile (const juce::String& path)
+    {
+        return juce::File (path).hasFileExtension ("wav;aif;aiff;flac");
+    }
+
+    void readout (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& label, const juce::String& value, juce::Colour c)
+    {
+        g.setColour (juce::Colour (0xff070809));
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.08f));
+        g.drawRoundedRectangle (r, 4.0f, 1.0f);
+        g.setColour (c.withAlpha (0.9f));
+        g.fillRect (r.getX(), r.getY() + 6.0f, 2.0f, r.getHeight() - 12.0f);
+        g.setFont (font (8.4f, true, 0.2f));
+        g.setColour (col::muted);
+        g.drawText (label.toUpperCase(), r.reduced (10.0f, 5.0f).withHeight (12.0f).toNearestInt(), juce::Justification::centredLeft, false);
+        g.setFont (mono (r.getHeight() > 50.0f ? 20.0f : 15.0f));
+        g.setColour (c);
+        g.drawText (value, r.reduced (10.0f, 4.0f).withTrimmedTop (14.0f).toNearestInt(), juce::Justification::centredLeft, true);
+    }
+
+    class KickLoopPanel final : public Section, public juce::FileDragAndDropTarget
+    {
+    public:
+        explicit KickLoopPanel (WaxXpertAudioProcessor& p) : Section (p, "KICK LOOP  -  8 BEATS")
+        {
+            load.setButtonText ("LOAD KICK LOOP"); primary (load);
+            load.onClick = [this] { choose(); };
+            addAndMakeVisible (load);
+            clear.setButtonText ("CLEAR");
+            clear.getProperties().set ("small", true);
+            clear.onClick = [this] { proc.clearKickLoop(); repaint(); };
+            addAndMakeVisible (clear);
+        }
+        void resized() override
+        {
+            load.setBounds (getWidth() - 340, 6, 190, 24);
+            clear.setBounds (getWidth() - 142, 6, 120, 24);
+        }
+        void refresh() override
+        {
+            Section::refresh();
+            const auto* r = proc.getKickRef();
+            const float lp = proc.getKickLive().loopPos.load(), bpm = proc.getKickLive().bpm.load();
+            if (r != shown || std::abs (lp - lastPos) > 0.004f || bpm != lastBpm) { shown = r; lastPos = lp; lastBpm = bpm; repaint(); }
+        }
+
+        bool isInterestedInFileDrag (const juce::StringArray& files) override
+        {
+            for (auto& f : files) if (isAudioFile (f)) return true;
+            return false;
+        }
+        void fileDragEnter (const juce::StringArray&, int, int) override { hover = true; repaint(); }
+        void fileDragExit (const juce::StringArray&) override              { hover = false; repaint(); }
+        void filesDropped (const juce::StringArray& files, int, int) override
+        {
+            hover = false;
+            for (auto& f : files)
+                if (isAudioFile (f)) { open (juce::File (f)); break; }
+            repaint();
+        }
+
+        void paintOverlay (juce::Graphics& g) override
+        {
+            const auto* ref = proc.getKickRef();
+            const auto& live = proc.getKickLive();
+            auto view = juce::Rectangle<float> (16.0f, 44.0f, (float) getWidth() - 32.0f, (float) getHeight() - 44.0f - 74.0f);
+            screen (g, view, false);
+            auto plot = view.reduced (14.0f, 10.0f).withTrimmedTop (18.0f).withTrimmedBottom (14.0f);
+
+            if (ref == nullptr)
+            {
+                const float dl[] { 6.0f, 5.0f };
+                auto box = view.reduced (26.0f, 22.0f);
+                g.setColour ((hover ? col::neon : juce::Colours::white).withAlpha (hover ? 0.9f : 0.22f));
+                juce::Path rr; rr.addRoundedRectangle (box, 10.0f);
+                juce::Path dash; juce::PathStrokeType (1.4f).createDashedStroke (dash, rr, dl, 2);
+                g.fillPath (dash);
+                // tray + arrow icon
+                const float cx = box.getCentreX(), cy = box.getCentreY() - 34.0f;
+                juce::Path ic;
+                ic.startNewSubPath (cx, cy - 26.0f); ic.lineTo (cx, cy + 8.0f);
+                ic.startNewSubPath (cx - 12.0f, cy - 4.0f); ic.lineTo (cx, cy + 8.0f); ic.lineTo (cx + 12.0f, cy - 4.0f);
+                ic.startNewSubPath (cx - 30.0f, cy + 4.0f); ic.lineTo (cx - 30.0f, cy + 20.0f); ic.lineTo (cx + 30.0f, cy + 20.0f); ic.lineTo (cx + 30.0f, cy + 4.0f);
+                glowPath (g, ic, col::neon, 2.0f);
+                g.setColour (col::text);
+                g.setFont (font (17.0f, true, 0.16f));
+                g.drawText ("DROP A KICK LOOP HERE", box.withTrimmedTop (box.getHeight() * 0.5f + 6.0f).withHeight (24.0f).toNearestInt(), juce::Justification::centred, false);
+                g.setColour (col::muted);
+                g.setFont (font (11.5f, false, 0.03f));
+                g.drawText ("WAV / AIFF / FLAC  -  8 hits, one per beat, trimmed to the 2 bars  -  or click LOAD KICK LOOP",
+                            box.withTrimmedTop (box.getHeight() * 0.5f + 34.0f).withHeight (18.0f).toNearestInt(), juce::Justification::centred, false);
+                g.drawText ("The 8 hits are averaged into one clean reference kick. Its tail phase drives every bass note.",
+                            box.withTrimmedTop (box.getHeight() * 0.5f + 54.0f).withHeight (18.0f).toNearestInt(), juce::Justification::centred, false);
+                paintStats (g, nullptr);
+                return;
+            }
+
+            // header line
+            g.setFont (mono (11.0f));
+            g.setColour (col::text);
+            g.drawText (ref->name.toUpperCase(), (int) view.getX() + 14, (int) view.getY() + 6, 400, 14, juce::Justification::centredLeft, true);
+            g.setColour (col::muted);
+            g.drawText (juce::String (ref->hits()) + " HITS  |  LOOP " + juce::String (ref->loopBpm, 2) + " BPM  |  PROJECT " + juce::String (live.bpm.load(), 2)
+                        + " BPM  |  " + juce::String (ref->loopSeconds, 3) + " s",
+                        (int) view.getRight() - 470, (int) view.getY() + 6, 456, 14, juce::Justification::centredRight, false);
+
+            // beat grid
+            const int L = ref->loopBeats;
+            for (int b = 0; b <= L * 4; ++b)
+            {
+                const float x = plot.getX() + plot.getWidth() * (float) b / (float) (L * 4);
+                const bool beat = b % 4 == 0, bar = b % 16 == 0;
+                g.setColour (juce::Colours::white.withAlpha (bar ? 0.2f : (beat ? 0.11f : 0.035f)));
+                g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
+                if (beat && b < L * 4)
+                {
+                    g.setFont (mono (9.0f)); g.setColour (col::muted);
+                    g.drawText (juce::String (b / 16 + 1) + "." + juce::String ((b / 4) % 4 + 1), (int) x + 3, (int) plot.getBottom() + 1, 40, 12, juce::Justification::left, false);
+                }
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
+            g.drawHorizontalLine (juce::roundToInt (plot.getCentreY()), plot.getX(), plot.getRight());
+
+            // waveform (scaled by the loop length vs the grid)
+            const float span = (float) (ref->loopSeconds / (ref->beatSeconds * L));
+            juce::Path wave;
+            const int nb = (int) ref->overMax.size();
+            for (int i = 0; i < nb; ++i)
+            {
+                const float x = plot.getX() + plot.getWidth() * span * (float) i / (float) nb;
+                const float y = plot.getCentreY() - ref->overMax[(size_t) i] * plot.getHeight() * 0.46f;
+                if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+            }
+            for (int i = nb - 1; i >= 0; --i)
+                wave.lineTo (plot.getX() + plot.getWidth() * span * (float) i / (float) nb, plot.getCentreY() - ref->overMin[(size_t) i] * plot.getHeight() * 0.46f);
+            wave.closeSubPath();
+            g.setGradientFill (juce::ColourGradient (col::neon.withAlpha (0.55f), 0, plot.getY(), col::neonDeep.withAlpha (0.35f), 0, plot.getCentreY(), true));
+            g.fillPath (wave);
+            g.setColour (col::neon.withAlpha (0.9f));
+            g.strokePath (wave, juce::PathStrokeType (0.8f));
+
+            // detected hits
+            for (int i = 0; i < ref->hits(); ++i)
+            {
+                const float x = plot.getX() + plot.getWidth() * (float) (ref->onsetBeats[(size_t) i] / L);
+                g.setColour (juce::Colours::white.withAlpha (0.55f));
+                g.drawVerticalLine (juce::roundToInt (x), plot.getY() + 12.0f, plot.getBottom());
+                juce::Path d; d.addTriangle (x - 6.0f, plot.getY() - 1.0f, x + 6.0f, plot.getY() - 1.0f, x, plot.getY() + 8.0f);
+                g.setColour (col::neon); g.fillPath (d);
+                g.setFont (mono (9.5f)); g.setColour (col::text);
+                g.drawText (juce::String (i + 1), (int) x + 6, (int) plot.getY() - 2, 20, 12, juce::Justification::left, false);
+            }
+
+            // host playhead
+            if (live.loopPos.load() >= 0.0f)
+            {
+                const float x = plot.getX() + plot.getWidth() * live.loopPos.load() / (float) L;
+                g.setColour (juce::Colours::white.withAlpha (0.12f));
+                g.fillRect (x - 6.0f, plot.getY(), 6.0f, plot.getHeight());
+                g.setColour (juce::Colours::white);
+                g.drawVerticalLine (juce::roundToInt (x), plot.getY() - 6.0f, plot.getBottom() + 2.0f);
+            }
+            hud::brackets (g, view.reduced (4.0f), juce::Colours::white.withAlpha (0.25f), 10.0f);
+            if (hover)
+            {
+                g.setColour (col::neon.withAlpha (0.12f)); g.fillRoundedRectangle (view, 6.0f);
+                g.setColour (col::neon); g.drawRoundedRectangle (view, 6.0f, 1.5f);
+            }
+            paintStats (g, ref);
+        }
+
+    private:
+        void paintStats (juce::Graphics& g, const wax::kick::Reference* ref)
+        {
+            const float y = (float) getHeight() - 64.0f, w = ((float) getWidth() - 32.0f - 7.0f * 6.0f) / 8.0f;
+            for (int i = 0; i < 8; ++i)
+            {
+                const auto r = juce::Rectangle<float> (16.0f + (float) i * (w + 6.0f), y, w, 50.0f);
+                juce::String v = "--";
+                juce::Colour c = col::muted;
+                if (ref != nullptr && i < ref->hits())
+                {
+                    const double b = ref->onsetBeats[(size_t) i];
+                    const double ms = (b - std::round (b)) * ref->beatSeconds * 1000.0;
+                    v = (ms >= 0 ? "+" : "") + juce::String (ms, 1) + " ms";
+                    c = std::abs (ms) < 3.0 ? col::neon : col::lime;
+                }
+                readout (g, r, "HIT " + juce::String (i + 1) + "  vs grid", v, c);
+            }
+        }
+        void choose()
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Load a kick loop (8 beats)", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) open (fc.getResult()); });
+        }
+        void open (const juce::File& f)
+        {
+            if (! proc.loadKickLoop (f))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "WaxXpert", "No kick hits found in " + f.getFileName());
+            repaint();
+        }
+
+        juce::TextButton load, clear;
+        std::unique_ptr<juce::FileChooser> chooser;
+        const wax::kick::Reference* shown = nullptr;
+        float lastPos = -2.0f, lastBpm = 0.0f;
+        bool hover = false;
+    };
+
+    class KickRefPanel final : public Section
+    {
+    public:
+        explicit KickRefPanel (WaxXpertAudioProcessor& p) : Section (p, "REFERENCE KICK  -  AVERAGE OF THE HITS") {}
+        void refresh() override
+        {
+            Section::refresh();
+            const auto* r = proc.getKickRef();
+            const float tb = proc.getKickLive().sinceHit.load();
+            if (r != shown || tb != lastTb) { shown = r; lastTb = tb; repaint(); }
+        }
+        void paintOverlay (juce::Graphics& g) override
+        {
+            const auto* ref = proc.getKickRef();
+            const float side = 230.0f;
+            auto view = juce::Rectangle<float> (16.0f, 44.0f, (float) getWidth() - 32.0f - side - 10.0f, (float) getHeight() - 60.0f);
+            screen (g, view, false);
+            auto plot = view.reduced (40.0f, 16.0f).withTrimmedBottom (10.0f).withTrimmedTop (10.0f);
+            const float maxT = ref != nullptr ? (float) juce::jmin (0.6, ref->lengthSeconds()) : 0.5f;
+
+            // grid: time in ms
+            hud::hLines (g, plot, 4);
+            for (int ms = 0; ms <= (int) (maxT * 1000.0f); ms += 50)
+            {
+                const float x = plot.getX() + plot.getWidth() * (float) ms * 0.001f / maxT;
+                g.setColour (juce::Colours::white.withAlpha (ms % 100 == 0 ? 0.10f : 0.04f));
+                g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
+                if (ms % 100 == 0) { g.setFont (mono (8.5f)); g.setColour (col::muted); g.drawText (juce::String (ms) + " ms", (int) x + 3, (int) plot.getBottom() + 2, 50, 10, juce::Justification::left, false); }
+            }
+            // pitch axis (right, log 30..300 Hz)
+            auto hzY = [&] (float hz) { return plot.getBottom() - plot.getHeight() * std::log (juce::jlimit (30.0f, 300.0f, hz) / 30.0f) / std::log (10.0f); };
+            g.setFont (mono (8.5f));
+            for (int hz : { 40, 60, 100, 200 })
+            {
+                g.setColour (col::cyan.withAlpha (0.5f));
+                g.drawText (juce::String (hz), (int) plot.getRight() + 4, (int) hzY ((float) hz) - 5, 30, 10, juce::Justification::left, false);
+            }
+            g.setColour (col::muted);
+            g.drawText ("AMP", (int) view.getX() + 6, (int) plot.getY() - 4, 30, 10, juce::Justification::left, false);
+            g.setColour (col::cyan.withAlpha (0.6f));
+            g.drawText ("HZ", (int) plot.getRight() + 4, (int) plot.getY() - 14, 30, 10, juce::Justification::left, false);
+
+            if (ref == nullptr)
+            {
+                g.setColour (col::muted);
+                g.setFont (font (12.0f, false, 0.03f));
+                g.drawText ("Load a kick loop: its averaged hit, fundamental, envelope and pitch curve appear here.", plot.toNearestInt(), juce::Justification::centred, false);
+                paintSide (g, nullptr, view.getRight() + 10.0f, side);
+                return;
+            }
+            const int n0 = ref->pre, n1 = juce::jmin ((int) ref->kick.size(), ref->pre + (int) (maxT * wax::kick::refRate));
+            const float ys = plot.getHeight() * 0.46f / juce::jmax (1.0e-6f, ref->kickPeak);
+            auto tx = [&] (int i) { return plot.getX() + plot.getWidth() * (float) (i - n0) / (float) (n1 - n0); };
+            juce::Path k, f, envU, envL, pitch;
+            bool pitchOn = false;
+            for (int i = n0; i < n1; ++i)
+            {
+                const float x = tx (i);
+                const float kv = plot.getCentreY() - ref->kick[(size_t) i] * ys;
+                const float fv = plot.getCentreY() - ref->fund[(size_t) i] * ys;
+                const float au = plot.getCentreY() - ref->amp[(size_t) i] * ys, al = plot.getCentreY() + ref->amp[(size_t) i] * ys;
+                if (i == n0) { k.startNewSubPath (x, kv); f.startNewSubPath (x, fv); envU.startNewSubPath (x, au); envL.startNewSubPath (x, al); }
+                else { k.lineTo (x, kv); f.lineTo (x, fv); envU.lineTo (x, au); envL.lineTo (x, al); }
+                if (i % 4 != 0) continue;
+                if (ref->amp[(size_t) i] > ref->peakAmp * 0.06f && i < (int) ref->kick.size() - 80)   // skip the edge of the segment
+                {
+                    const float py = hzY (ref->hz[(size_t) i]);
+                    if (! pitchOn) { pitch.startNewSubPath (x, py); pitchOn = true; } else pitch.lineTo (x, py);
+                }
+                else pitchOn = false;
+            }
+            g.setColour (juce::Colour (0xffaab1b7).withAlpha (0.55f));
+            g.strokePath (k, juce::PathStrokeType (1.0f));
+            const float dl[] { 4.0f, 3.0f };
+            for (auto* e : { &envU, &envL })
+            {
+                juce::Path d; juce::PathStrokeType (1.0f).createDashedStroke (d, *e, dl, 2);
+                g.setColour (col::neon.withAlpha (0.45f)); g.fillPath (d);
+            }
+            glowPath (g, f, col::neon, 1.8f);
+            glowPath (g, pitch, col::cyan, 1.3f);
+
+            // where the last bass note started on the kick
+            const float tb = proc.getKickLive().sinceHit.load();
+            if (tb >= 0.0f && tb < maxT)
+            {
+                const float x = plot.getX() + plot.getWidth() * tb / maxT;
+                g.setColour (col::magenta.withAlpha (0.18f));
+                g.fillRect (x, plot.getY(), plot.getWidth() * juce::jmin (0.12f, maxT - tb) / maxT, plot.getHeight());
+                g.setColour (col::magenta);
+                g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
+                g.setFont (mono (9.0f));
+                g.drawText ("LAST NOTE +" + juce::String (juce::roundToInt (tb * 1000.0f)) + " ms", (int) x + 4, (int) plot.getY() + 2, 140, 12, juce::Justification::left, false);
+            }
+            // legend
+            g.setFont (font (8.6f, true, 0.16f));
+            int lx = (int) plot.getRight() - 380;
+            for (auto [c, t] : { std::pair<juce::Colour, const char*> { juce::Colour (0xffaab1b7), "KICK" }, { col::neon, "FUNDAMENTAL" }, { col::cyan, "PITCH" }, { col::magenta, "LOCK WINDOW" } })
+            {
+                g.setColour (c); g.fillRect ((float) lx, view.getY() + 10.0f, 12.0f, 2.0f);
+                g.setColour (col::muted); g.drawText (t, lx + 16, (int) view.getY() + 5, 90, 12, juce::Justification::left, false);
+                lx += 96;
+            }
+            hud::brackets (g, view.reduced (4.0f), juce::Colours::white.withAlpha (0.25f), 10.0f);
+            paintSide (g, ref, view.getRight() + 10.0f, side);
+        }
+    private:
+        void paintSide (juce::Graphics& g, const wax::kick::Reference* ref, float x, float w)
+        {
+            float y = 44.0f;
+            const float h = ((float) getHeight() - 60.0f - 4.0f * 8.0f) / 5.0f;
+            auto next = [&] { auto r = juce::Rectangle<float> (x, y, w - 16.0f, h); y += h + 8.0f; return r; };
+            const bool ok = ref != nullptr;
+            readout (g, next(), "tail pitch", ok ? juce::String (ref->tailHz, 1) + " Hz" : "--", col::cyan);
+            readout (g, next(), "tail note", ok ? wax::kick::noteName (ref->tailHz) : "--", col::cyan);
+            juce::String tune = "--";
+            if (ok && ref->tailHz > 0.0f)
+            {
+                const int nn = juce::roundToInt (69.0 + 12.0 * std::log2 (ref->tailHz / 440.0));
+                tune = juce::MidiMessage::getMidiNoteName (nn, true, false, 3) + "  or  " + juce::MidiMessage::getMidiNoteName (nn + 7, true, false, 3);
+            }
+            readout (g, next(), "bass root that sits best", tune, col::neon);
+            readout (g, next(), "kick length", ok ? juce::String (juce::roundToInt (ref->lengthSeconds() * 1000.0)) + " ms" : "--", col::text);
+            readout (g, next(), "hits averaged", ok ? juce::String (ref->hits()) : "--", col::text);
+        }
+        const wax::kick::Reference* shown = nullptr;
+        float lastTb = -9.0f;
+    };
+
+    class KickLockPanel final : public Section
+    {
+    public:
+        explicit KickLockPanel (WaxXpertAudioProcessor& p) : Section (p, "PHASE LOCK", "kickOn")
+        {
+            offset = knob ("kickOffset", "Offset", true);
+            trim = knob ("kickTrim", "Phase Trim", true, col::magenta);
+            lockBtn = toggle ("kickOn", "KICK LOCK");
+            lockBtn->getProperties().remove ("small");
+        }
+        void resized() override
+        {
+            placeOn();
+            lockBtn->setBounds (20, 50, 150, 40);
+            offset->setBounds (186, 44, 104, 116);
+            trim->setBounds (296, 44, 104, 116);
+        }
+        void refresh() override
+        {
+            Section::refresh();
+            const auto& l = proc.getKickLive();
+            const int c = l.locks.load() * 7919 + l.skipped.load();
+            const bool pl = l.playing.load();
+            if (c != lastCount || pl != lastPlaying || proc.getKickRef() != shown) { lastCount = c; lastPlaying = pl; shown = proc.getKickRef(); repaint(); }
+        }
+        void paintOverlay (juce::Graphics& g) override
+        {
+            const auto* ref = proc.getKickRef();
+            const auto& l = proc.getKickLive();
+            const bool on = pv (state, "kickOn") > 0.5f;
+            const int locks = l.locks.load();
+
+            // status
+            juce::String status = "OFF"; juce::Colour sc = col::muted;
+            if (on && ref == nullptr) { status = "LOAD A KICK LOOP"; sc = col::lime; }
+            else if (on && ! l.playing.load()) { status = "WAITING FOR PLAY"; sc = col::lime; }
+            else if (on) { status = "LOCKED"; sc = col::neon; }
+            readout (g, { 20.0f, 104.0f, 150.0f, 52.0f }, "status", status, sc);
+
+            // alignment scope: kick tail vs bass, 120 ms from the last note-on
+            auto view = juce::Rectangle<float> (16.0f, 176.0f, (float) getWidth() - 32.0f, 300.0f);
+            screen (g, view, false);
+            auto plot = view.reduced (14.0f, 26.0f);
+            hud::hLines (g, plot, 4); hud::vLines (g, plot, 6);
+            g.setFont (font (8.6f, true, 0.18f)); g.setColour (col::muted);
+            g.drawText ("ALIGNMENT AT NOTE START  -  120 MS", (int) view.getX() + 12, (int) view.getY() + 6, 300, 12, juce::Justification::left, false);
+
+            float tb = l.sinceHit.load(), hz = l.noteHz.load();
+            double psiL = l.lockedPsi.load(), psiD = l.defaultPsi.load();
+            const bool have = ref != nullptr && locks > 0 && tb >= 0.0f;
+            if (ref != nullptr && ! have)   // preview: a note on the tail pitch 100 ms after the hit
+            {
+                tb = 0.1f; hz = juce::jmax (30.0f, ref->tailHz);
+                double w = 0; const auto S = ref->correlate (tb, hz, 0.12, &w);
+                psiL = std::arg (S); psiD = psiL + 2.3;
+            }
+            if (ref != nullptr)
+            {
+                const int n = 240;
+                const float A = juce::jmax (1.0e-6f, ref->peakAmp);
+                juce::Path kick, bassL, bassD, sum;
+                for (int i = 0; i <= n; ++i)
+                {
+                    const double t = 0.12 * i / n;
+                    const int idx = ref->pre + (int) ((tb + t) * wax::kick::refRate);
+                    const float kv = idx >= 0 && idx < (int) ref->fund.size() ? ref->fund[(size_t) idx] / A : 0.0f;
+                    const float ka = idx >= 0 && idx < (int) ref->amp.size() ? ref->amp[(size_t) idx] / A : 0.0f;
+                    const float bl = 0.6f * (float) std::cos (psiL + wax::kick::twoPi * hz * t);
+                    const float bd = 0.6f * (float) std::cos (psiD + wax::kick::twoPi * hz * t);
+                    juce::ignoreUnused (ka);
+                    const float x = plot.getX() + plot.getWidth() * (float) i / (float) n;
+                    auto y = [&] (float v) { return plot.getCentreY() - v * plot.getHeight() * 0.42f; };
+                    if (i == 0) { kick.startNewSubPath (x, y (kv)); bassL.startNewSubPath (x, y (bl)); bassD.startNewSubPath (x, y (bd)); sum.startNewSubPath (x, y ((kv + bl) * 0.6f)); }
+                    else { kick.lineTo (x, y (kv)); bassL.lineTo (x, y (bl)); bassD.lineTo (x, y (bd)); sum.lineTo (x, y ((kv + bl) * 0.6f)); }
+                }
+                const float dl[] { 4.0f, 3.0f };
+                juce::Path d; juce::PathStrokeType (1.2f).createDashedStroke (d, bassD, dl, 2);
+                g.setColour (col::magenta.withAlpha (0.7f)); g.fillPath (d);
+                g.setColour (juce::Colours::white.withAlpha (0.25f)); g.strokePath (sum, juce::PathStrokeType (3.0f));
+                g.setColour (juce::Colour (0xffd4d9dd)); g.strokePath (kick, juce::PathStrokeType (1.6f));
+                glowPath (g, bassL, col::neon, 1.8f);
+            }
+            int lx = (int) view.getX() + 14;
+            g.setFont (font (8.6f, true, 0.16f));
+            for (auto [c, t] : { std::pair<juce::Colour, const char*> { juce::Colour (0xffd4d9dd), "KICK TAIL" }, { col::neon, "BASS LOCKED" }, { col::magenta, "BASS FREE" }, { juce::Colours::white.withAlpha (0.4f), "SUM" } })
+            {
+                g.setColour (c); g.fillRect ((float) lx, view.getBottom() - 14.0f, 12.0f, 2.0f);
+                g.setColour (col::muted); g.drawText (t, lx + 16, (int) view.getBottom() - 19, 90, 12, juce::Justification::left, false);
+                lx += 100;
+            }
+            if (ref != nullptr && ! have)
+            {
+                g.setColour (col::lime); g.setFont (mono (9.0f));
+                g.drawText ("PREVIEW  -  play a note with the transport running", (int) view.getRight() - 320, (int) view.getY() + 6, 306, 12, juce::Justification::right, false);
+            }
+            hud::brackets (g, view.reduced (4.0f), juce::Colours::white.withAlpha (0.25f), 10.0f);
+
+            // phase dial
+            const float dialY = 492.0f, R = 92.0f;
+            const juce::Point<float> c (20.0f + R + 18.0f, dialY + R + 18.0f);
+            g.setColour (juce::Colour (0xff070809)); g.fillEllipse (c.x - R - 12.0f, c.y - R - 12.0f, (R + 12.0f) * 2.0f, (R + 12.0f) * 2.0f);
+            for (int a = 0; a < 360; a += 15)
+            {
+                const float an = juce::degreesToRadians ((float) a), r0 = a % 90 == 0 ? R - 12.0f : R - 5.0f;
+                g.setColour (juce::Colours::white.withAlpha (a % 90 == 0 ? 0.45f : 0.15f));
+                g.drawLine (c.x + std::sin (an) * r0, c.y - std::cos (an) * r0, c.x + std::sin (an) * R, c.y - std::cos (an) * R, 1.0f);
+            }
+            g.setFont (mono (8.5f)); g.setColour (col::muted);
+            g.drawText ("0", (int) c.x - 10, (int) (c.y - R - 12.0f) - 2, 20, 10, juce::Justification::centred, false);
+            g.drawText ("180", (int) c.x - 15, (int) (c.y + R + 3.0f), 30, 10, juce::Justification::centred, false);
+            const float corr = have ? l.corrDeg.load() : (float) juce::radiansToDegrees (std::remainder (psiL - psiD, wax::kick::twoPi));
+            juce::Path arc; arc.addCentredArc (c.x, c.y, R * 0.7f, R * 0.7f, 0.0f, 0.0f, juce::degreesToRadians (corr), true);
+            glowPath (g, arc, col::neon, 2.4f);
+            auto needle = [&] (float deg, juce::Colour cc, float len)
+            {
+                const float an = juce::degreesToRadians (deg);
+                g.setColour (cc); g.drawLine (c.x, c.y, c.x + std::sin (an) * len, c.y - std::cos (an) * len, 2.0f);
+            };
+            needle (0.0f, col::magenta, R - 16.0f);
+            needle (corr, col::neon, R - 4.0f);
+            hud::dot (g, c, col::neon, 2.4f);
+            g.setFont (mono (18.0f)); g.setColour (col::neon);
+            g.drawText ((corr >= 0 ? "+" : "") + juce::String (juce::roundToInt (corr)) + juce::String::fromUTF8 ("\xc2\xb0"), (int) c.x - 50, (int) c.y + 18, 100, 22, juce::Justification::centred, false);
+            g.setFont (font (8.4f, true, 0.18f)); g.setColour (col::muted);
+            g.drawText ("CORRECTION", (int) c.x - 50, (int) c.y + 40, 100, 12, juce::Justification::centred, false);
+
+            // match meters and counters
+            const float mx = c.x + R + 36.0f, mw = (float) getWidth() - mx - 20.0f;
+            auto meter = [&] (float y, const juce::String& t, float v, juce::Colour cc)
+            {
+                g.setFont (font (8.6f, true, 0.18f)); g.setColour (col::muted);
+                g.drawText (t, (int) mx, (int) y, (int) mw, 12, juce::Justification::left, false);
+                auto bar = juce::Rectangle<float> (mx, y + 16.0f, mw, 14.0f);
+                g.setColour (juce::Colour (0xff070809)); g.fillRoundedRectangle (bar, 3.0f);
+                const float pct = juce::jlimit (-1.0f, 1.0f, v);
+                const float cx = bar.getCentreX();
+                g.setColour (cc);
+                if (pct >= 0) g.fillRect (cx, bar.getY() + 2.0f, bar.getWidth() * 0.5f * pct, bar.getHeight() - 4.0f);
+                else g.fillRect (cx + bar.getWidth() * 0.5f * pct, bar.getY() + 2.0f, -bar.getWidth() * 0.5f * pct, bar.getHeight() - 4.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.3f)); g.drawVerticalLine ((int) cx, bar.getY(), bar.getBottom());
+                g.setFont (mono (11.0f)); g.setColour (cc);
+                g.drawText ((pct >= 0 ? "+" : "") + juce::String (juce::roundToInt (pct * 100.0f)) + " %", (int) mx, (int) y, (int) mw, 12, juce::Justification::right, false);
+            };
+            double w = 0;
+            float before = l.matchBefore.load(), after = l.matchAfter.load();
+            if (! have && ref != nullptr)
+            {
+                const auto S = ref->correlate (tb, hz, 0.12, &w);
+                after = (float) (std::abs (S) / juce::jmax (1.0e-9, w));
+                before = (float) (std::real (S * std::polar (1.0, -psiD)) / juce::jmax (1.0e-9, w));
+            }
+            meter (dialY + 8.0f, "MATCH WITHOUT LOCK", before, col::magenta);
+            meter (dialY + 52.0f, "MATCH WITH LOCK", after, col::neon);
+            readout (g, { mx, dialY + 100.0f, mw * 0.5f - 4.0f, 46.0f }, "locked", juce::String (locks), col::neon);
+            readout (g, { mx + mw * 0.5f + 4.0f, dialY + 100.0f, mw * 0.5f - 4.0f, 46.0f }, "skipped", juce::String (l.skipped.load()), col::text);
+            readout (g, { mx, dialY + 154.0f, mw, 46.0f }, "bass fundamental", have ? juce::String (hz, 1) + " Hz  " + wax::kick::noteName (hz) : "--", col::cyan);
+
+            g.setColour (col::inkSoft);
+            g.setFont (font (10.5f, false, 0.03f));
+            g.drawFittedText ("At every note-on WaxXpert reads where the kick is on the timeline and starts OSC A, OSC B and SUB so their fundamental follows the kick tail "
+                              "for the next 120 ms (filter phase included). OFFSET moves the kick grid if your kick is nudged; TRIM rotates the result (180 = inverted).",
+                              juce::Rectangle<int> (20, getHeight() - 92, getWidth() - 40, 80), juce::Justification::topLeft, 5, 1.0f);
+        }
+    private:
+        ModKnob* offset = nullptr;
+        ModKnob* trim = nullptr;
+        juce::TextButton* lockBtn = nullptr;
+        int lastCount = -1;
+        bool lastPlaying = false;
+        const wax::kick::Reference* shown = nullptr;
+    };
+
+    class KickPage final : public PageBase
+    {
+    public:
+        explicit KickPage (WaxXpertAudioProcessor& p) : loop (p), ref (p), lock (p)
+        {
+            getProperties().set ("plate", true);
+            addAndMakeVisible (loop); addAndMakeVisible (ref); addAndMakeVisible (lock);
+        }
+        void refresh() override { loop.refresh(); ref.refresh(); lock.refresh(); }
+        void resized() override
+        {
+            loop.setBounds (10, 6, 940, 420);
+            ref.setBounds (10, 432, 940, 390);
+            lock.setBounds (958, 6, 472, 816);
+        }
+        void paint (juce::Graphics& g) override { faceplate (g, getLocalBounds().toFloat()); }
+    private:
+        KickLoopPanel loop;
+        KickRefPanel ref;
+        KickLockPanel lock;
+    };
+
     class VoicingSection final : public Section
     {
     public:
@@ -3135,7 +3731,13 @@ namespace
             eco = toggle ("eco", "ECO MODE");
         }
         void resized() override { eco->setBounds (20, 44, 130, 30); }
-        void refresh() override { Section::refresh(); repaint(); }
+        void refresh() override
+        {
+            Section::refresh();
+            const int k = juce::roundToInt (proc.getCpuLoad() * 1000.0f) * 100 + proc.getActiveVoices();
+            if (k != lastKey && ++tick % 8 == 0) { lastKey = k; repaint (0, getHeight() - 56, getWidth(), 40); }
+        }
+        int lastKey = -1; unsigned tick = 0;
         void paintOverlay (juce::Graphics& g) override
         {
             g.setColour (col::ink);
@@ -3180,6 +3782,7 @@ namespace
             g.drawFittedText (
                 "SYNTH - oscillators, sub, noise, filters, macros, envelopes and LFOs on one screen.\n"
                 "Modulate: drag the ENV / LFO / MACRO / VEL chips onto any knob. Coloured rings show each route; the white dot shows the live value while a note plays. Right-click a knob to edit routes.\n"
+                "KICK - drop your 8-beat kick loop; KICK LOCK starts every bass note in phase with the kick tail (no more cancelling lows).\n"
                 "GEN - prompt engine (describe a sound: 'som de lazer', 'corda organica', 'dark evolving pad') and voice engine (type text, it becomes a speaking wavetable).\n"
                 "MIX - signal flow: level, pan and filter routing per source, filter routing (parallel / serial), FX chain and output.\n"
                 "ARP - arpeggiator with a 16-step pattern (on / transpose / velocity), note input settings and a playable keyboard.\n"
@@ -3197,7 +3800,7 @@ WaxXpertPanel::WaxXpertPanel (WaxXpertAudioProcessor& p)
     : processor (p), presetBar (p.getPresetManager())
 {
     addAndMakeVisible (presetBar);
-    const char* names[] { "SYNTH", "GEN", "MIX", "ARP", "MATRIX", "FX", "OPTIONS" };
+    const char* names[] { "SYNTH", "GEN", "KICK", "MIX", "ARP", "MATRIX", "FX", "OPTIONS" };
     for (int i = 0; i < numPages; ++i)
     {
         tabs[(size_t) i].setButtonText (names[i]);
@@ -3207,6 +3810,7 @@ WaxXpertPanel::WaxXpertPanel (WaxXpertAudioProcessor& p)
     }
     pages[Synth]   = std::make_unique<SynthPage> (p, [this] (int o) { chooseWav (o); });
     pages[Gen]     = std::make_unique<GenPage> (p);
+    pages[Kick]    = std::make_unique<KickPage> (p);
     pages[Mix]     = std::make_unique<MixPage> (p);
     pages[Arp]     = std::make_unique<ArpPage> (p);
     pages[Matrix]  = std::make_unique<MatrixPage> (p);
@@ -3249,7 +3853,7 @@ void WaxXpertPanel::chooseWav (int osc)
 
 void WaxXpertPanel::resized()
 {
-    for (int i = 0; i < numPages; ++i) tabs[(size_t) i].setBounds (258 + i * 80, 14, 76, 36);
+    for (int i = 0; i < numPages; ++i) tabs[(size_t) i].setBounds (258 + i * 70, 14, 66, 36);
     presetBar.setBounds (826, 16, 300, 32);
     scope->setBounds (1136, 9, 196, 48);
     meter->setBounds (1340, 9, 88, 48);

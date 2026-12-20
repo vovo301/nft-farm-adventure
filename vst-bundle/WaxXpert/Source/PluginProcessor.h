@@ -6,6 +6,7 @@
 #include "WaxVoice.h"
 #include "WaxFx.h"
 #include "WaxGen.h"
+#include "WaxKick.h"
 #include <array>
 #include <atomic>
 
@@ -72,6 +73,21 @@ public:
     const wax::gen::PromptResult& getLastPrompt() const noexcept { return lastPrompt; }
     juce::String getLastPromptText() const { return lastPromptText; }
 
+    // KICK LOCK
+    bool loadKickLoop (const juce::File& file);
+    bool loadKickLoop (const juce::AudioBuffer<float>& buffer, double sr, const juce::String& name);
+    void clearKickLoop();
+    const wax::kick::Reference* getKickRef() const noexcept { return kickRef.load(); }
+    juce::String getKickPath() const { return kickPath; }
+    struct KickLive
+    {
+        std::atomic<float> sinceHit { -1.0f }, noteHz { 0.0f }, lockedPsi { 0.0f }, defaultPsi { 0.0f }, corrDeg { 0.0f },
+                           matchBefore { 0.0f }, matchAfter { 0.0f }, loopPos { -1.0f }, bpm { 120.0f };
+        std::atomic<int> locks { 0 }, skipped { 0 };
+        std::atomic<bool> playing { false };
+    };
+    const KickLive& getKickLive() const noexcept { return kickLive; }
+
     /** Hand-drawn LFO shapes (message thread). Setting one re-renders the table the audio thread reads. */
     const wax::LfoShape& getLfoShape (int l) const noexcept { return lfoShapes[(size_t) l]; }
     void setLfoShape (int l, wax::LfoShape shape);
@@ -88,6 +104,7 @@ private:
     void runArp (int n, double ppqStart, bool playing);
     void triggerArpStep (long long k, double stepSamples);
     void stopArp();
+    void applyKickLock (wax::Voice& vc);
 
     juce::StringArray ids;
     juce::AudioProcessorValueTreeState parameters;
@@ -124,6 +141,14 @@ private:
     juce::String lastPromptText;
     bool installTable (int osc, std::unique_ptr<wax::Wavetable> t);
     juce::CriticalSection loadLock;
+
+    std::atomic<const wax::kick::Reference*> kickRef { nullptr };
+    std::vector<std::unique_ptr<wax::kick::Reference>> ownedKicks;   // kept alive while the plugin lives
+    juce::String kickPath;
+    KickLive kickLive;
+    double blockPpq = 0.0;
+    bool blockPlaying = false;
+    int eventOffset = 0;
 
     xpert::SpectrumFifo scopeFifo;
     std::atomic<float> outputPeak { 0.0f }, cpuLoad { 0.0f }, editorScale { 1.0f };

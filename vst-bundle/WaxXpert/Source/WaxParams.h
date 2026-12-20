@@ -50,7 +50,9 @@ namespace wax
         constexpr int stepOn (int i)   { return Arp + arpN + i; }
         constexpr int stepNote (int i) { return Arp + arpN + numSteps + i; }
         constexpr int stepVel (int i)  { return Arp + arpN + 2 * numSteps + i; }
-        constexpr int count          = Arp + arpN + 3 * numSteps;
+        enum KickK { KOn, KOffset, KTrim, kickN };
+        constexpr int Kick           = Arp + arpN + 3 * numSteps;
+        constexpr int count          = Kick + kickN;
     }
 
     //==========================================================================
@@ -343,6 +345,11 @@ namespace wax
             addF ("st" + String (i + 1) + "Note", "Step " + String (i + 1) + " Transpose", NormalisableRange<float> (-24.0f, 24.0f, 1.0f), 0.0f, stText);
         for (int i = 0; i < P::numSteps; ++i)
             addF ("st" + String (i + 1) + "Vel", "Step " + String (i + 1) + " Velocity", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, xpert::pctText);
+
+        // KICK LOCK
+        addB ("kickOn", "Kick Lock", false);
+        addF ("kickOffset", "Kick Offset", NormalisableRange<float> (-50.0f, 50.0f, 0.1f), 0.0f, [] (float v, int) { return String (v, 1) + " ms"; });
+        addF ("kickTrim", "Kick Phase Trim", NormalisableRange<float> (-180.0f, 180.0f, 1.0f), 0.0f, [] (float v, int) { return String (juce::roundToInt (v)) + juce::String::fromUTF8 ("\xc2\xb0"); });
 
         jassert ((int) list.size() == P::count);
         ids.clear();
