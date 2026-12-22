@@ -1,4 +1,4 @@
-// versao: 19
+// versao: 20
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -266,6 +266,7 @@ export default {
     { key: 'minNQ', label: 'Manual: minimo de contratos no NQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.NQ, min: 1 },
     { key: 'minMNQ', label: 'Manual: minimo de contratos no MNQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MNQ, min: 1 },
     { key: 'pctMNQ', label: 'Automatico MNQ: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: PADRAO_EUA.pct.MNQ, min: 90, max: 99.9999, step: 0.01 },
+    { key: 'maxDiaEua', label: 'EUA: no maximo N bolhas por dia (as maiores; 0 = sem limite)', type: 'int', default: 25, min: 0, max: 500 },
     { key: 'ativoEua', label: 'Grafico do Nasdaq: dados do', type: 'select', default: 'MNQ', options: ['MNQ', 'NQ'] },
     { key: 'minMYM', label: 'Manual: minimo de contratos no MYM (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MYM, min: 1 },
     { key: 'minQQQ', label: 'Manual: minimo de acoes no QQQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.QQQ, min: 1 },
@@ -312,6 +313,18 @@ export default {
     { key: 'dmin', label: 'Preso a partir de (contratos no pavio)', kind: 'line', color: '#00000000' },
   ],
   calc(bars, p) {
+    // o terminal chama a cada tick: com o mesmo numero de velas, os mesmos dados e os mesmos parametros, devolve o
+    // calculo anterior (as bolhas so mudam quando chega vela nova ou ordens novas, a cada 15 s)
+    const nB = bars.length, chave = nB + '|' + (nB ? bars[0].time + '|' + bars[nB - 1].time : '') + '|' + JSON.stringify(p);
+    const M = globalThis.__btMemo;
+    if (M && M.dados === DADOS && M.fp === (globalThis.QT_FP && globalThis.QT_FP.versao) && M.chave === chave) return M.r;
+    const r = calcBT(bars, p);
+    globalThis.__btMemo = { dados: DADOS, fp: globalThis.QT_FP && globalThis.QT_FP.versao, chave, r };
+    return r;
+  },
+};
+function calcBT(bars, p) {
+  {
     const n = bars.length, corte = new Array(n).fill(NaN), itens = [];
     const dmin = new Array(n).fill(NaN);
     const vazio = { corte, dmin, bolhas: { itens } };
@@ -408,6 +421,12 @@ export default {
     for (const g of grupos.values()) (porVela.get(g.b) || porVela.set(g.b, []).get(g.b)).push(g);
     const escolhidos = [];
     for (const L of porVela.values()) escolhidos.push(...L.sort((x, y) => y.q - x.q).slice(0, p.porvela));
+    if (EUA.has(A.nome) && p.maxDiaEua > 0) { // EUA: so as N maiores de cada dia (milhares de bolhas travam o grafico)
+      const porDia = {};
+      for (const g of escolhidos) (porDia[diaDe(bars[g.b].time)] ||= []).push(g);
+      escolhidos.length = 0;
+      for (const L of Object.values(porDia)) escolhidos.push(...L.sort((x, y) => y.q / y.c - x.q / x.c).slice(0, p.maxDiaEua));
+    }
     if (ctxOn) { // so os N primeiros sinais de cada dia
       escolhidos.sort((x, y) => x.b - y.b); const porDia = {}, fica = [];
       for (const g of escolhidos) { const d = diaDe(bars[g.b].time); if ((porDia[d] = (porDia[d] || 0) + 1) <= p.maxDia) fica.push(g); }
@@ -421,5 +440,5 @@ export default {
       });
     }
     return { corte, dmin, markers, bolhas: { itens, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta: p.cores === 'Verde e roxo' ? 'verde' : String(p.cores).startsWith('Azul') ? 'bookmap' : 'ciano' } };
-  },
-};
+  }
+}
