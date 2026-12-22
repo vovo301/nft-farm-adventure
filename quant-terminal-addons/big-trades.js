@@ -1,4 +1,4 @@
-// versao: 18
+// versao: 19
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -38,9 +38,20 @@
 // PADRAO (v11): ABSORCAO NO TOPO/FUNDO - so a ordem grande que NAO moveu o preco, e so no extremo:
 // comprador agredindo no TOPO das ultimas velas e o preco nao sobe; vendedor agredindo no FUNDO e o preco nao cai.
 // Minimo manual: WIN 1.000 contratos, WDO 300 (estudo 24/11 a 01/12 no WIN: ~1 a 20 por dia).
-const ATIVOS_PADRAO = { WIN: 1000, WDO: 600, BIT: 10, ES: 40, NQ: 20, MYM: 30, QQQ: 8000 };
-// EUA (BlackArrow, ordens = cada leitura de 0,25 s da ponte RTD): minimos iniciais; ajuste em "Manual: minimo" de cada ativo
-const PADRAO_EUA = { p: { ES: 400, NQ: 200, MYM: 300, QQQ: 80000 } };
+const ATIVOS_PADRAO = { WIN: 1000, WDO: 600, BIT: 10, ES: 40, NQ: 20, MNQ: 60, MYM: 30, QQQ: 8000 };
+// EUA (BlackArrow, ordens = cada leitura de 0,25 s da ponte RTD): percentis do automatico (antes caiam no do WIN, 99,998%,
+// e o minimo do MNQ caia no do WIN, 1.000 contratos: quase nenhuma bolha no MNQ)
+const PADRAO_EUA = { pct: { ES: 99.9, NQ: 99.9, MNQ: 99.9, MYM: 99.9, QQQ: 99.9 }, prPct: { ES: 99.5, NQ: 99.5, MNQ: 99.5, MYM: 99.5, QQQ: 99.5 } };
+const EUA = new Set(['ES', 'NQ', 'MNQ', 'MYM', 'QQQ']);
+// "tick de leitura": as folgas em ticks foram estudadas no WIN (~20 ticks por vela de 1 min). No MNQ a vela de 1 min tem
+// ~60 a 100 ticks de 0,25: 4 ticks de folga = 1 ponto, nada. Nos EUA a folga vira uma fracao do range normal da vela
+// (range mediano de 1 min / 20), nunca menor que o tick do ativo.
+function tickLeitura(bars, A) {
+  if (!EUA.has(A.nome)) return A.tick;
+  const r = bars.slice(-600).map((b) => b.high - b.low).filter((x) => x > 0).sort((a, b) => a - b);
+  if (r.length < 30) return A.tick;
+  return Math.max(A.tick, Math.round(r[Math.floor(r.length / 2)] / 20 / A.tick) * A.tick);
+}
 const deAtivo = (p, base, nome) => p[base + nome] ?? (base === 'min' ? ATIVOS_PADRAO[nome] : PADRAO_EUA[base] && PADRAO_EUA[base][nome]) ?? p[base + 'WIN']; // parametro do ativo
 let DADOS = null;
 let _fpVer = null, _ativos = null;
@@ -62,6 +73,12 @@ if (typeof window !== 'undefined') setInterval(carregar, 15000); // EUA ao vivo:
 
 const pct = (lista, p) => lista.length ? lista[Math.min(lista.length - 1, Math.floor(lista.length * p))] : 0;
 const fmt = (q) => q >= 10000 ? Math.round(q / 1000) + 'k' : q >= 1000 ? (q / 1000).toFixed(1).replace('.0', '') + 'k' : String(q);
+// hora de Nova York (horario de verao: 2o domingo de marco ate o 1o domingo de novembro)
+function horaNY(t) {
+  const ms = t * 1000, ano = new Date(ms).getUTCFullYear(), dom = (mes, k) => { const d = new Date(Date.UTC(ano, mes, 1)); return Date.UTC(ano, mes, 1 + (7 - d.getUTCDay()) % 7 + 7 * (k - 1)); };
+  const off = ms >= dom(2, 2) + 7 * 3600e3 && ms < dom(10, 1) + 6 * 3600e3 ? -4 : -5, d = new Date(ms + off * 3600e3);
+  return d.getUTCHours() + d.getUTCMinutes() / 60;
+}
 const diaDe = (t) => new Date((t - 10800) * 1000).toISOString().slice(0, 10); // dia em Brasilia
 
 // dias antigos (replay): o terminal carrega custom/fp/<ATIVO>-<dia>.json quando o grafico chega naquele dia
@@ -105,7 +122,9 @@ function escolher(bars) {
         tot++; if (L[i][1] >= bars[b].low - 20 * A.tick && L[i][1] <= bars[b].high + 20 * A.tick) ok++;
       }
     }
-    if (tot >= 5 && ok / tot > nota) { nota = ok / tot; melhor = { nome, ...A }; }
+    // NQ e MNQ tem o MESMO preco: empate fica com o escolhido em "Ativo dos EUA" (padrao MNQ)
+    const pref = escolher.pref || 'MNQ', empate = melhor && Math.abs(ok / tot - nota) < 0.03 && ((melhor.nome === 'NQ' && nome === 'MNQ') || (melhor.nome === 'MNQ' && nome === 'NQ'));
+    if (tot >= 5 && (empate ? nome === pref : ok / tot > nota)) { nota = Math.max(nota, ok / tot); melhor = { nome, ...A }; }
   }
   return nota >= 0.6 ? melhor : null;
 }
@@ -245,6 +264,9 @@ export default {
     { key: 'minBIT', label: 'Manual: minimo de contratos no BIT (bitcoin)', type: 'int', default: ATIVOS_PADRAO.BIT, min: 1 },
     { key: 'minES', label: 'Manual: minimo de contratos no ES (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.ES, min: 1 },
     { key: 'minNQ', label: 'Manual: minimo de contratos no NQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.NQ, min: 1 },
+    { key: 'minMNQ', label: 'Manual: minimo de contratos no MNQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MNQ, min: 1 },
+    { key: 'pctMNQ', label: 'Automatico MNQ: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: PADRAO_EUA.pct.MNQ, min: 90, max: 99.9999, step: 0.01 },
+    { key: 'ativoEua', label: 'Grafico do Nasdaq: dados do', type: 'select', default: 'MNQ', options: ['MNQ', 'NQ'] },
     { key: 'minMYM', label: 'Manual: minimo de contratos no MYM (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MYM, min: 1 },
     { key: 'minQQQ', label: 'Manual: minimo de acoes no QQQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.QQQ, min: 1 },
     { key: 'leitura', label: 'Leitura', type: 'select', default: 'Bolhas das ordens grandes', options: ['Automatico: preso no pavio/topo (nao passou do ultimo topo)', 'Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
@@ -293,8 +315,10 @@ export default {
     const n = bars.length, corte = new Array(n).fill(NaN), itens = [];
     const dmin = new Array(n).fill(NaN);
     const vazio = { corte, dmin, bolhas: { itens } };
-    const A = escolher(bars);
-    if (!A) return vazio;
+    escolher.pref = p.ativoEua === 'NQ' ? 'NQ' : 'MNQ';
+    const A0 = escolher(bars);
+    if (!A0) return vazio;
+    const A = { ...A0, tick: tickLeitura(bars, A0) }; // nos EUA: folgas em fracao do range normal (ver tickLeitura)
     const manual = deAtivo(p, 'min', A.nome);
     const auto = String(p.modo).startsWith('Auto');
     p = { ...p, percentil: deAtivo(p, 'pct', A.nome) };
@@ -324,6 +348,7 @@ export default {
       const c = ctx[b], dir = -lado; // a operacao e contra o agressor absorvido
       if (A.nome === 'WDO') { const t = 3 * A.tick + 1e-9; return (preso || q >= 900) && [c.pH, c.pL, c.ab, c.vwap].some((x) => isFinite(x) && Math.abs(preco - x) <= t); }
       if (A.nome === 'WIN') return ((bars[b].time - 10800) % 86400) / 60 >= 600 && dir * (bars[b].close - c.ab) > 0;
+      if (EUA.has(A.nome)) { const h = horaNY(bars[b].time); return h >= 9.5 && h < 16; } // EUA: so no pregao de NY (liquidez de verdade)
       return true;
     };
     for (const d of Object.keys(A.dias).sort()) {
@@ -374,7 +399,7 @@ export default {
     // aviso: o grafico ja tem velas de hoje mas os negocios da B3 nao chegaram (ou pararam) -> sem bolhas nao quer dizer "sem ordem grande"
     const ult = bars[n - 1], dU = diaDe(ult.time), LU = A.dias[dU] && A.dias[dU].lista, hU = ((ult.time - 10800) % 86400) / 60;
     const tUlt = LU && LU.length ? LU[LU.length - 1][0] : 0;
-    if (typeof window !== 'undefined' && hU >= 9 * 60 + 40 && hU <= 18 * 60 + 30 && ult.time - tUlt > 45 * 60) {
+    if (typeof window !== 'undefined' && !EUA.has(A.nome) && hU >= 9 * 60 + 40 && hU <= 18 * 60 + 30 && ult.time - tUlt > 45 * 60) {
       markers.push({ time: ult.time, position: 'aboveBar', shape: 'square', color: '#ffb300', text: tUlt ? `Big Trades: negocios da B3 parados desde ${new Date((tUlt - 10800) * 1000).toISOString().slice(11, 16)}` : `Big Trades: ainda sem os negocios de hoje da B3 (${A.nome})` });
     }
     for (let i = 1; i < n; i++) { if (isNaN(corte[i])) corte[i] = corte[i - 1]; if (isNaN(dmin[i])) dmin[i] = dmin[i - 1]; }
