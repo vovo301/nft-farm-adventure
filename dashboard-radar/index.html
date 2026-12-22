@@ -605,12 +605,30 @@ function precoAtivo(tk) {
   if (tk === 'WIN') { const w = winInfo(); return w ? { price: w.price, prev: w.prev, time: w.time, src: w.real ? 'B3' : w.manual ? 'MANUAL' : 'CALC' } : null; }
   const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null;
   if (E && E.preco > 0) return { ...(S.quotes[tk] || {}), price: E.preco, prev: E.anterior || (S.quotes[tk] || {}).prev, time: S.euaEm, src: srcEua(E) };
-  return S.quotes[tk] || null;
+  const q = S.quotes[tk];
+  if (PROXY_EUA[tk] && (!q || q.src === 'REF. GEX' || Date.now() - (q.time || 0) > 3 * 60e3)) { const est = estimarEua(tk); if (est) return est; }
+  return q || null;
+}
+// Sem o terminal mandando o preco, o futuro andaria travado no preco de referencia do GEX: estima pelo ETF da Finnhub
+// (QQQ, SPY, DIA) x razao futuro/ETF (a ultima vista com o terminal ao vivo; sem ela, a do gex.json)
+const PROXY_EUA = { ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' };
+function razaoEua(tk) {
+  const a = (S.razaoEua || {})[tk]; if (a && Date.now() - a.em < 3 * 864e5) return a.r;
+  const g = S.gex && S.gex.ativos, f = g && g[tk]; if (!f) return NaN;
+  if (tk === 'ES' || tk === 'MYM') return f.escala > 1.5 ? f.escala : NaN; // o gex do ES/MYM ja e convertido do SPY/DIA
+  const qq = g.QQQ; return f.futRef > 0 && qq && qq.spotRef > 0 && Math.abs(Date.parse(f.geradoEm) - Date.parse(qq.geradoEm)) < 10 * 60e3 ? f.futRef / qq.spotRef : NaN;
+}
+function estimarEua(tk) {
+  const e = S.quotes[PROXY_EUA[tk]], r = razaoEua(tk), passo = tk === 'MYM' ? 1 : 0.25;
+  if (!e || !(e.price > 0) || !(r > 0) || Date.now() - (e.time || 0) > 20 * 60e3) return null;
+  const x = (v) => (v > 0 ? Math.round(v * r / passo) * passo : null);
+  return { price: x(e.price), prev: x(e.prev), time: e.time, src: 'EST. ' + PROXY_EUA[tk] };
 }
 function srcEua(E) { return E.tempoReal ? 'BLACKARROW' : E.estimado ? 'AO VIVO (est. ' + E.estimado + ')' : 'TERMINAL'; }
 // preco ao vivo do ES/NQ/MNQ/MYM/QQQ que o Quant Terminal manda (semaforo por mensagem, ou o radar no navegador pelo localhost)
 function aplicarEua(dados) {
-  S.eua = { ...dados }; S.euaEm = Date.now();
+  S.eua = { ...dados }; S.euaEm = Date.now(); S.razaoEua ||= {};
+  for (const [tk, et] of Object.entries(PROXY_EUA)) { const E = dados[tk], e = S.quotes[et]; if (E && E.preco > 0 && e && e.price > 0 && Date.now() - (e.time || 0) < 2 * 60e3) S.razaoEua[tk] = { r: E.preco / e.price, em: Date.now() }; }
   for (const [tk, E] of Object.entries(dados)) if (E && E.preco > 0) S.quotes[tk] = { ...(S.quotes[tk] || {}), price: E.preco, prev: E.anterior || (S.quotes[tk] || {}).prev, time: Date.now(), src: srcEua(E) };
 }
 function niveisAtivo(L) {
@@ -1549,6 +1567,8 @@ const NOME_EUA = { NQ: 'NQ · Nasdaq', MNQ: 'MNQ · Micro Nasdaq', MYM: 'MYM · 
 function precoEua(tk) {
   const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = S.quotes[tk];
   if (E && E.preco > 0) return { price: E.preco, prev: E.anterior, closes: E.closes || [], src: 'terminal' };
+  const est = PROXY_EUA[tk] && (!q || q.src === 'REF. GEX' || Date.now() - (q.time || 0) > 3 * 60e3) ? estimarEua(tk) : null;
+  if (est && est.prev > 0) return { ...est, closes: [] };
   if (q && q.price > 0 && q.prev > 0 && Date.now() - (q.time || 0) < 30 * 60e3) return { price: q.price, prev: q.prev, closes: [], src: q.src };
   // sem o futuro ao vivo: anda junto com o ETF da Finnhub (SPY, QQQ, DIA), a partir do preco de referencia do GEX
   const px = S.quotes[{ ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' }[tk]], L = (S.levels || []).find((l) => l.tk === tk), ref = (L && L.g && L.g.spotRef) || (q && q.price);
@@ -1685,7 +1705,7 @@ S.aba = load('termoAba', 'WIN'); S.modoFluxo = load('termoModo', 'pos'); S.corrA
 S.eua = null;
 window.addEventListener('message', (ev) => { const d = ev.data; if (!d || d.tipo !== 'qt-eua' || !d.dados) return; aplicarEua(d.dados); if (Date.now() - (S.euaRender || 0) > 2000) { S.euaRender = Date.now(); try { renderTermo(S.nqSel); renderTermo('MYM'); if (S.aba === 'EUA') renderFluxoPainel(); } catch (e) { console.warn(e); } } });
 function linhaEua(tk) {
-  const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = S.quotes[tk];
+  const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = precoAtivo(tk);
   const preco = E ? E.preco : q && q.price, ant = E ? E.anterior : q && q.prev, dec = tk === 'MYM' ? 0 : 2;
   const v = preco > 0 && ant > 0 ? (preco / ant - 1) * 100 : NaN, cor = !isFinite(v) ? '#94a3b8' : v >= 0 ? '#10b981' : '#ef4444';
   const L = (S.levels || []).find((l) => l.tk === tk), flip = L && L.flip, acima = preco > 0 && flip > 0 ? preco >= flip : null;
