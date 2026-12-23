@@ -1,4 +1,4 @@
-// versao: 2
+// versao: 3
 // BIG TRADES EUA (ES, NQ, MYM e QQQ) — ordens grandes a mercado, adaptado ao mercado americano.
 // Dados: custom/bigtrades-vivo.json, que o mt5-sync grava com os negocios do BlackArrow (profit-ponte, RTD 4x/s).
 // Diferencas para o Big Trades do WIN:
@@ -72,11 +72,12 @@ export default {
     { key: 'absVelas', label: 'Absorcao: velas seguintes para conferir', type: 'int', default: 3, min: 1, max: 30 },
     { key: 'absTicks', label: 'Absorcao: andou no maximo X ticks a favor', type: 'int', default: 4, min: 0, max: 200 },
     { key: 'lado', label: 'Lado', type: 'select', default: 'Compradores e vendedores', options: ['Compradores e vendedores', 'So compradores', 'So vendedores'] },
-    { key: 'maxDia', label: 'No maximo N bolhas por dia (as maiores; 0 = sem limite)', type: 'int', default: 25, min: 0, max: 500 },
+    { key: 'dias', label: 'Mostrar os ultimos N dias do grafico (menos = mais leve)', type: 'int', default: 1, min: 1, max: 6 },
+    { key: 'maxDia2', label: 'No maximo N bolhas por dia (as maiores; 0 = sem limite)', type: 'int', default: 10, min: 0, max: 500 },
     { key: 'minMNQ', label: 'Minimo absoluto MNQ (contratos)', type: 'int', default: PADRAO.MNQ, min: 1 },
     { key: 'porvela', label: 'Bolhas por vela (maximo, as maiores)', type: 'int', default: 3, min: 1, max: 10 },
-    { key: 'opacidade', label: 'Opacidade (%)', type: 'int', default: 40, min: 5, max: 100 },
-    { key: 'tamanho', label: 'Tamanho das bolhas (%)', type: 'int', default: 100, min: 30, max: 300 },
+    { key: 'opac', label: 'Opacidade (%)', type: 'int', default: 30, min: 5, max: 100 },
+    { key: 'tam', label: 'Tamanho das bolhas (%)', type: 'int', default: 45, min: 30, max: 300 },
     { key: 'cores', label: 'Cores', type: 'select', default: 'Ciano e magenta', options: ['Ciano e magenta', 'Verde e roxo', 'Azul e laranja (Bookmap)'] },
     { key: 'texto', label: 'Mostrar contratos na bolha', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
   ],
@@ -92,13 +93,14 @@ function calcBTE(bars, p) {
   {
     const n = bars.length, corte = new Array(n).fill(NaN), itens = [], zonas = [], markers = [];
     const paleta = p.cores === 'Verde e roxo' ? 'verde' : String(p.cores).startsWith('Azul') ? 'bookmap' : 'ciano';
-    const saida = () => ({ corte, markers, bolhas: { itens, zonas, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta } });
+    const saida = () => ({ corte, markers, bolhas: { itens, zonas, opacidade: (p.opac ?? 30) / 100, escala: (p.tam ?? 45) / 100, paleta } });
     if (!n) return saida();
     const A = escolher(bars);
     if (!A) return saida();
     const tick = A.tick || 0.25, minAbs = p['min' + A.nome] ?? PADRAO[A.nome] ?? 1;
     // todas as ordens guardadas (dias em ordem), dentro do periodo do grafico
-    const t0 = bars[0].time, t1 = bars[n - 1].time + 3600;
+    const diaNY = (t) => Math.floor((t - 5 * 3600) / 86400), dU = diaNY(bars[n - 1].time);
+    const t0 = Math.max(bars[0].time, (dU - Math.max(1, p.dias ?? 1) + 1) * 86400 + 5 * 3600 - 7 * 3600), t1 = bars[n - 1].time + 3600; // sessao abre 18h NY
     let ord = [];
     for (const d of Object.keys(A.dias).sort()) for (const o of A.dias[d].lista || []) if (o[0] >= t0 - p.janela * 60 && o[0] <= t1) ord.push(o);
     ord.sort((a, b) => a[0] - b[0]);
@@ -150,10 +152,10 @@ function calcBTE(bars, p) {
     }
     const sel = [];
     for (const [b, L] of porBar) { L.sort((x, y) => y.q - x.q); for (const x of L.slice(0, p.porvela)) sel.push({ b, x }); }
-    if (p.maxDia > 0) { // so as N maiores (em vezes o corte) de cada dia: milhares de bolhas travam o grafico
+    if (p.maxDia2 > 0) { // so as N maiores (em vezes o corte) de cada dia: milhares de bolhas travam o grafico
       const dia = (t) => new Date((t - 5 * 3600) * 1000).toISOString().slice(0, 10), pd = {};
       for (const s of sel) (pd[dia(bars[s.b].time)] ||= []).push(s);
-      sel.length = 0; for (const L of Object.values(pd)) sel.push(...L.sort((a, b) => b.x.q / b.x.c - a.x.q / a.x.c).slice(0, p.maxDia));
+      sel.length = 0; for (const L of Object.values(pd)) sel.push(...L.sort((a, b) => b.x.q / b.x.c - a.x.q / a.x.c).slice(0, p.maxDia2));
     }
     {
       for (const { b, x } of sel) {

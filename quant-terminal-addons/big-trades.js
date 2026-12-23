@@ -1,4 +1,4 @@
-// versao: 20
+// versao: 21
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -266,7 +266,9 @@ export default {
     { key: 'minNQ', label: 'Manual: minimo de contratos no NQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.NQ, min: 1 },
     { key: 'minMNQ', label: 'Manual: minimo de contratos no MNQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MNQ, min: 1 },
     { key: 'pctMNQ', label: 'Automatico MNQ: mostrar as maiores X% (maior = menos bolhas)', type: 'float', default: PADRAO_EUA.pct.MNQ, min: 90, max: 99.9999, step: 0.01 },
-    { key: 'maxDiaEua', label: 'EUA: no maximo N bolhas por dia (as maiores; 0 = sem limite)', type: 'int', default: 25, min: 0, max: 500 },
+    { key: 'diasEua', label: 'EUA: mostrar os ultimos N dias (menos = mais leve)', type: 'int', default: 1, min: 1, max: 6 },
+    { key: 'tamEua', label: 'EUA: tamanho das bolhas (%)', type: 'int', default: 45, min: 20, max: 300 },
+    { key: 'maxDiaEua2', label: 'EUA: no maximo N bolhas por dia (as maiores; 0 = sem limite)', type: 'int', default: 10, min: 0, max: 500 },
     { key: 'ativoEua', label: 'Grafico do Nasdaq: dados do', type: 'select', default: 'MNQ', options: ['MNQ', 'NQ'] },
     { key: 'minMYM', label: 'Manual: minimo de contratos no MYM (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MYM, min: 1 },
     { key: 'minQQQ', label: 'Manual: minimo de acoes no QQQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.QQQ, min: 1 },
@@ -331,7 +333,12 @@ function calcBT(bars, p) {
     escolher.pref = p.ativoEua === 'NQ' ? 'NQ' : 'MNQ';
     const A0 = escolher(bars);
     if (!A0) return vazio;
-    const A = { ...A0, tick: tickLeitura(bars, A0) }; // nos EUA: folgas em fracao do range normal (ver tickLeitura)
+    let A = { ...A0, tick: tickLeitura(bars, A0) }; // nos EUA: folgas em fracao do range normal (ver tickLeitura)
+    if (EUA.has(A.nome)) { // EUA: so os ultimos N dias (o resto fica de fora do calculo e do desenho) e bolhas menores
+      // (o automatico continua aprendendo com as sessoes anteriores: elas so nao sao desenhadas)
+      A = { ...A, mostrar: new Set([...new Set(bars.map((b) => diaDe(b.time)))].slice(-Math.max(1, p.diasEua ?? 1))) };
+      p = { ...p, tamanho: p.tamEua ?? 45, opacidade: Math.min(p.opacidade, 30) };
+    }
     const manual = deAtivo(p, 'min', A.nome);
     const auto = String(p.modo).startsWith('Auto');
     p = { ...p, percentil: deAtivo(p, 'pct', A.nome) };
@@ -365,6 +372,7 @@ function calcBT(bars, p) {
       return true;
     };
     for (const d of Object.keys(A.dias).sort()) {
+      if (A.mostrar && !A.mostrar.has(d)) continue;
       const L = A.dias[d].lista; if (!L.length || L[L.length - 1][0] < t0 || L[0][0] > t1) continue;
       const c = Math.max(1, preso ? corteAuto(A, d, { ...p, percentil: deAtivo(p, 'prPct', A.nome) }, manual) : auto ? corteAuto(A, d, p, manual) : manual);
       const flip = p.regime === 'Todos' ? null : flipDoDia(A, d);
@@ -421,11 +429,11 @@ function calcBT(bars, p) {
     for (const g of grupos.values()) (porVela.get(g.b) || porVela.set(g.b, []).get(g.b)).push(g);
     const escolhidos = [];
     for (const L of porVela.values()) escolhidos.push(...L.sort((x, y) => y.q - x.q).slice(0, p.porvela));
-    if (EUA.has(A.nome) && p.maxDiaEua > 0) { // EUA: so as N maiores de cada dia (milhares de bolhas travam o grafico)
+    if (EUA.has(A.nome) && p.maxDiaEua2 > 0) { // EUA: so as N maiores de cada dia (milhares de bolhas travam o grafico)
       const porDia = {};
       for (const g of escolhidos) (porDia[diaDe(bars[g.b].time)] ||= []).push(g);
       escolhidos.length = 0;
-      for (const L of Object.values(porDia)) escolhidos.push(...L.sort((x, y) => y.q / y.c - x.q / x.c).slice(0, p.maxDiaEua));
+      for (const L of Object.values(porDia)) escolhidos.push(...L.sort((x, y) => y.q / y.c - x.q / x.c).slice(0, p.maxDiaEua2));
     }
     if (ctxOn) { // so os N primeiros sinais de cada dia
       escolhidos.sort((x, y) => x.b - y.b); const porDia = {}, fica = [];
