@@ -7,6 +7,7 @@
 #include "WaxFx.h"
 #include "WaxGen.h"
 #include "WaxKick.h"
+#include "WaxAI.h"
 #include <array>
 #include <atomic>
 
@@ -14,7 +15,7 @@ class WaxXpertAudioProcessor final : public juce::AudioProcessor
 {
 public:
     WaxXpertAudioProcessor();
-    ~WaxXpertAudioProcessor() override = default;
+    ~WaxXpertAudioProcessor() override { ai->alive = false; }   // a running AI call finishes on its own and is dropped
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -72,6 +73,20 @@ public:
     juce::StringArray getVoicePhones (int osc) const { return voicePhones[(size_t) osc]; }
     const wax::gen::PromptResult& getLastPrompt() const noexcept { return lastPrompt; }
     juce::String getLastPromptText() const { return lastPromptText; }
+
+    // AI engine (Claude, online) - the key is per user, kept outside the session
+    struct AiStatus { int state = 0; juce::String message, description; double seconds = 0.0; };   // 0 idle, 1 running, 2 done, 3 error
+    bool hasAiKey() const { return wax::ai::Settings::key().isNotEmpty(); }
+    juce::String getAiKeyMasked() const { return wax::ai::Settings::masked(); }
+    void setAiKey (const juce::String& k) { wax::ai::Settings::setKey (k); }
+    /** Starts a Claude design in the background; the patch is applied on the message thread. */
+    bool generateWithAI (const juce::String& prompt, bool variation);
+    AiStatus getAiStatus() const;
+    juce::String aiCatalog() const;
+    juce::String buildAiRequest (const juce::String& prompt, bool variation);
+    /** Applies a design (the JSON Claude returns). Public for tests. */
+    bool applyDesign (const juce::var& design, const juce::String& prompt, juce::String& error);
+    juce::String getGenTableSpec (int osc) const { return genSpec[(size_t) osc]; }
 
     // KICK LOCK
     bool loadKickLoop (const juce::File& file);
@@ -141,6 +156,18 @@ private:
     std::array<juce::StringArray, wax::numOsc> voicePhones;
     wax::gen::PromptResult lastPrompt;
     juce::String lastPromptText;
+    std::array<juce::String, wax::numOsc> genSpec;   // generated / AI wavetables (harmonic spec, rebuilt on load)
+    bool installSpec (int osc, const wax::ai::TableSpec& spec);
+    struct AiShared
+    {
+        std::atomic<bool> alive { true };
+        std::atomic<int> state { 0 };
+        juce::CriticalSection lock;
+        juce::String message, description;
+        double started = 0.0, finished = 0.0;
+    };
+    std::shared_ptr<AiShared> ai = std::make_shared<AiShared>();
+    std::map<juce::String, juce::StringArray> aiHistory;   // earlier designs per prompt (for variations)
     bool installTable (int osc, std::unique_ptr<wax::Wavetable> t);
     juce::CriticalSection loadLock;
 

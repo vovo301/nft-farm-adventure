@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title WaxXpert - build 1.4.0
+title WaxXpert - build 1.5.0
 
 echo.
-echo ==== WaxXpert 1.4.0 - compilacao e instalador ====
+echo ==== WaxXpert 1.5.0 - compilacao e instalador ====
 echo.
 
 rem ---------------------------------------------------------------- Visual Studio
@@ -105,7 +105,7 @@ if errorlevel 1 goto :fail
 
 echo.
 echo ==== PRONTO ====
-echo Instalador: dist\WaxXpert-Setup-1.4.0.exe
+echo Instalador: dist\WaxXpert-Setup-1.5.0.exe
 start "" explorer "%~dp0dist"
 goto :done
 

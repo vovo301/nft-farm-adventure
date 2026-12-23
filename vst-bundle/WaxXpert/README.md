@@ -1,4 +1,4 @@
-# WaxXpert 1.4.0 — sintetizador wavetable (VST3)
+# WaxXpert 1.5.0 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
@@ -33,16 +33,37 @@ Em vez de corrigir a fase depois (com o PhaseXpert), o WaxXpert lê o kick antes
 
 1. Na aba **KICK**, arraste o loop do kick (WAV / AIFF / FLAC, 8 batidas, uma por tempo, cortado nos 2 compassos) ou clique em LOAD KICK LOOP.
 2. O plugin acha as 8 batidas e o BPM do loop, tira a média das batidas (um kick de referência limpo) e extrai a fundamental: fase, envelope e curva de pitch. Mostra a nota do rabo do kick e a nota de baixo que casa melhor.
-3. Ligue **KICK LOCK**. A cada nota, com o transporte da DAW rodando, o WaxXpert vê em que ponto do kick a nota cai e começa OSC A, OSC B e SUB com a fase que acompanha o rabo do kick pelos próximos 120 ms. A fase da wavetable e o atraso de fase do filtro entram na conta.
-4. **OFFSET** (ms) desloca a grade se o kick estiver adiantado ou atrasado na DAW; **PHASE TRIM** gira o resultado (180° = invertido).
+3. Ligue **KICK LOCK**. Com o transporte da DAW rodando, a cada nota o WaxXpert vê em que ponto do kick ela cai e acerta a fase de OSC A, OSC B e SUB. A fase da wavetable e o atraso de fase do filtro entram na conta.
+4. **WIN START / WIN LENGTH** (passos de 0,1 ms) escolhem o pedaço do kick em que o baixo se alinha. Também dá para arrastar a janela rosa no visor REFERENCE KICK: arraste as bordas ou o meio; com Shift o ajuste fica 10× mais fino; duplo clique volta ao padrão (20 ms + 200 ms).
+5. Dentro da janela, cada instante pesa pelo nível do kick **e** pela proximidade do pitch do kick com a nota do baixo. O transiente e o começo da varredura (bem acima do baixo) quase não contam, mesmo sendo os trechos mais altos. Nos testes, um clique 5× mais alto mudou a fase travada em só 0,4°.
+6. **GLIDE** (ms): se a nota é redisparada com o baixo ainda soando, ele não salta de fase; desliza até a fase certa (com 12 ms: no máximo 5° a cada 0,33 ms).
+7. **FOLLOW** (%): enquanto a janela dura, o baixo continua sendo puxado para a fase do kick a cada 16 amostras, com um limite de poucos cents, para ser ouvido como fase e não como desafinação. O cutoff real do filtro (Env 2, matriz, LFO) é relido a cada bloco. Nos testes: baixo em 55 Hz sobre um rabo de 51 Hz passou de 0,46 para 0,81 de correlação em 200 ms; afinado perto do kick (52 Hz), de 0,83 para 0,91.
+8. **OFFSET** (ms) desloca a grade se o kick estiver adiantado ou atrasado na DAW; **PHASE TRIM** gira o resultado (180° = invertido).
 
-A tela de alinhamento mostra o rabo do kick, o baixo travado, o baixo livre e a correção em graus. O loop analisado fica salvo na sessão. Os presets de fábrica não mexem nos ajustes do KICK LOCK.
+A aba mostra:
+- a janela e o peso realmente usado sobre o kick;
+- o alinhamento na entrada da nota;
+- o gráfico **PHASE ERROR**: o erro de fase ao longo de 240 ms, com e sem o lock, e o erro médio dentro da janela.
+
+O loop analisado fica salvo na sessão. Os presets de fábrica não mexem nos ajustes do KICK LOCK.
 
 ![KICK](docs/waxxpert-kick.png)
 
-## GEN: prompt e voz (tudo offline, sem internet)
+## GEN: motor de IA, gerador e voz
 
-**Motor de prompt:** escreva o som em português ou inglês — "som de lazer", "corda orgânica", "pad escuro evoluindo", "acid bass", "sino de vidro" — e aperte GENERATE. As palavras escolhem um tipo de som (laser, kick, snare, hat, riser, impacto, sirene, água, vento/mar, robô, espacial, cordas, coro, pad, wobble, baixo, pluck, sino, teclas, órgão, metais, flauta, lead) e descritores que mudam o patch (brilhante, escuro, quente, orgânico, largo, mono, curto, longo, lento, rápido, agressivo, suave, metálico, vidro, evolutivo, enorme, lo-fi, 8-bit, psy, acid, reverb, eco, agudo, grave, desafinado, arp, vibrato, ruído). VARIATE gera outra versão do mesmo pedido. O patch vira o preset atual e pode ser salvo.
+**Motor de IA (CLAUDE, online):** clique em **SET AI KEY** e cole sua chave da API da Anthropic (console.anthropic.com).
+- A chave fica só nas configurações do seu usuário neste computador, não no projeto nem nos presets, e aparece apenas pelos 4 últimos caracteres.
+- Com **ENGINE: CLAUDE**, o GENERATE manda a descrição para o Claude (modelo Claude Opus 5.6). Ele monta o patch inteiro: osciladores, filtros, envelopes, LFOs, rotas da matriz, efeitos e **wavetables novas** para OSC A/B, escritas harmônico por harmônico.
+- Cada VARIATE pede um desenho claramente diferente dos anteriores para a mesma descrição.
+- Leva em geral de 20 a 60 s, e dá para continuar tocando enquanto isso.
+- Cada pedido é cobrado na sua conta da API.
+- O Claude Opus 5.6 exige retenção de dados de 30 dias na organização da API.
+
+**Gerador (OFFLINE, sem internet):** as palavras escolhem o tipo de som e os descritores (escuro, brilhante, vocal, metálico, oco, agressivo...). A cada aperto, um designer espectral cria uma **wavetable nova** que se transforma ao longo dos quadros.
+- O GENERATE é repetível para as mesmas palavras.
+- O **VARIATE** sorteia uma semente nova a cada vez: wavetable, warp, tipo de filtro e movimento do WT Pos mudam.
+
+Nos dois motores, as wavetables geradas ficam salvas na sessão.
 
 **Motor de voz (texto → wavetable):** digite palavras e aperte GENERATE VOICE. Cada som da fala (vogais, nasais, chiados, plosivas) vira quadros do wavetable com os formantes da voz; ao percorrer o WT Pos de 0 a 100 % o oscilador "fala" o texto. Com AUTO-SPEAK ligado, o Env 3 já é roteado para o WT Pos e cada nota fala a frase (aumente o attack do Env 3 para falar mais devagar). O texto é salvo com a sessão e a voz é recriada ao abrir.
 
@@ -103,7 +124,7 @@ Os presets do usuário ficam em `%APPDATA%\YourCompany\WaxXpert\Presets`.
 
 ## Compilar no Windows
 
-Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.4.0.exe`.
+Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.0.exe`.
 
 ## Ainda não incluído (próximas versões)
 

@@ -2940,6 +2940,18 @@ namespace
             again.setTooltip ("Same description, different details");
             again.onClick = [this] { run (++variation); };
             addAndMakeVisible (go); addAndMakeVisible (again);
+            engine.setClickingTogglesState (true);
+            engine.setToggleState (proc.hasAiKey(), juce::dontSendNotification);
+            engine.setTooltip ("CLAUDE designs the patch and new wavetables online (needs an Anthropic API key). OFFLINE uses the built-in generator.");
+            engine.onClick = [this]
+            {
+                if (engine.getToggleState() && ! proc.hasAiKey()) { engine.setToggleState (false, juce::dontSendNotification); askKey(); }
+                updateEngine();
+            };
+            keyBtn.setTooltip ("Anthropic API key for the CLAUDE engine. Stored in your user settings, never in the project or presets.");
+            keyBtn.onClick = [this] { askKey(); };
+            addAndMakeVisible (engine); addAndMakeVisible (keyBtn);
+            updateEngine();
             for (auto* t : { "laser zap", "corda organica", "dark evolving pad", "acid bass", "glass bells", "wobble growl",
                              "ocean wind", "8-bit lead", "warm keys", "riser sweep", "robot glitch", "choir huge" })
             {
@@ -2953,6 +2965,14 @@ namespace
         void refresh() override
         {
             Section::refresh(); view.refresh();
+            const auto st = proc.getAiStatus();
+            const int aiKey = st.state * 100000 + (st.state == 1 ? (int) st.seconds : 0) + st.message.hashCode() % 997;
+            if (aiKey != lastAi)
+            {
+                lastAi = aiKey;
+                go.setEnabled (st.state != 1); again.setEnabled (st.state != 1);
+                repaint();
+            }
             const auto& last = proc.getLastPrompt();
             if (last.preset.name != shownName)
             {
@@ -2966,6 +2986,8 @@ namespace
             input.setBounds (20, 70, getWidth() - 40, 46);
             go.setBounds (20, 126, 170, 34);
             again.setBounds (198, 126, 120, 34);
+            engine.setBounds (334, 126, 190, 34);
+            keyBtn.setBounds (getWidth() - 20 - 150, 126, 150, 34);
             const int cw = (getWidth() - 40 - 5 * 8) / 6;
             for (int i = 0; i < chips.size(); ++i)
                 chips[i]->setBounds (20 + (i % 6) * (cw + 8), 196 + (i / 6) * 32, cw, 26);
@@ -2975,7 +2997,8 @@ namespace
         {
             g.setColour (col::muted);
             g.setFont (font (10.0f, false, 0.04f));
-            g.drawText ("Portuguese or English. The words pick a sound type and descriptors (bright, dark, wide, organic, aggressive, short, evolving...). Runs offline.",
+            g.drawText (useClaude() ? "Portuguese or English. CLAUDE designs the whole patch and new wavetables from your words; VARIATE asks for a different design."
+                                    : "Portuguese or English. Words pick the sound family; every press also builds a new wavetable. VARIATE = new seed each time.",
                         20, 44, getWidth() - 40, 18, juce::Justification::centredLeft, true);
             g.setFont (font (9.0f, true, 0.2f));
             g.drawText ("TRY", 20, 178, 100, 14, juce::Justification::centredLeft, false);
@@ -2985,6 +3008,23 @@ namespace
             g.setFont (font (9.0f, true, 0.2f));
             g.setColour (col::muted);
             g.drawText ("RESULT", (int) res.getX() + 14, (int) res.getY() + 10, 200, 12, juce::Justification::centredLeft, false);
+            const auto st = proc.getAiStatus();
+            if (st.state != 0)
+            {
+                g.setFont (mono (10.0f));
+                g.setColour (st.state == 3 ? col::magenta : st.state == 1 ? col::lime : col::neon);
+                g.drawText (st.message.toUpperCase() + (st.seconds > 0.0 ? "  " + juce::String (st.seconds, st.state == 1 ? 0 : 1) + " s" : juce::String()),
+                            (int) res.getX() + 90, (int) res.getY() + 9, (int) res.getWidth() - 104, 14, juce::Justification::centredRight, false);
+            }
+            if (st.state == 1)
+            {
+                g.setColour (col::lime);
+                g.setFont (font (20.0f, true, 0.12f));
+                g.drawText ("DESIGNING WITH CLAUDE...", res.reduced (14.0f).toNearestInt(), juce::Justification::centred, false);
+                g.setFont (font (11.0f, false, 0.03f)); g.setColour (col::muted);
+                g.drawText ("usually 20-60 s - you can keep playing", res.reduced (14.0f).withTrimmedTop (60.0f).toNearestInt(), juce::Justification::centred, false);
+                return;
+            }
             if (sound.isEmpty())
             {
                 g.setFont (font (13.0f, false, 0.02f));
@@ -2996,15 +3036,24 @@ namespace
             g.setFont (font (24.0f, true, 0.12f));
             g.drawText (sound.toUpperCase(), (int) res.getX() + 14, (int) res.getY() + 26, 420, 30, juce::Justification::centredLeft, false);
             float x = res.getX() + 14.0f;
-            g.setFont (font (9.5f, true, 0.16f));
-            for (auto& t : tags)
+            if (tags.contains ("claude"))
             {
-                const float w = (float) t.length() * 8.0f + 20.0f;
-                auto pill = juce::Rectangle<float> (x, res.getY() + 62.0f, w, 20.0f);
-                g.setColour (col::neon.withAlpha (0.12f)); g.fillRoundedRectangle (pill, 10.0f);
-                g.setColour (col::neon.withAlpha (0.7f)); g.drawRoundedRectangle (pill, 10.0f, 1.0f);
-                g.setColour (col::text); g.drawText (t.toUpperCase(), pill.toNearestInt(), juce::Justification::centred, false);
-                x += w + 6.0f;
+                g.setColour (col::text.withAlpha (0.9f));
+                g.setFont (font (11.0f, false, 0.02f));
+                g.drawFittedText (st.description, juce::Rectangle<int> ((int) x, (int) res.getY() + 58, (int) res.getWidth() - 28, 34), juce::Justification::topLeft, 2, 0.9f);
+            }
+            else
+            {
+                g.setFont (font (9.5f, true, 0.16f));
+                for (auto& t : tags)
+                {
+                    const float w = (float) t.length() * 8.0f + 20.0f;
+                    auto pill = juce::Rectangle<float> (x, res.getY() + 62.0f, w, 20.0f);
+                    g.setColour (col::neon.withAlpha (0.12f)); g.fillRoundedRectangle (pill, 10.0f);
+                    g.setColour (col::neon.withAlpha (0.7f)); g.drawRoundedRectangle (pill, 10.0f, 1.0f);
+                    g.setColour (col::text); g.drawText (t.toUpperCase(), pill.toNearestInt(), juce::Justification::centred, false);
+                    x += w + 6.0f;
+                }
             }
             g.setFont (mono (11.5f));
             int y = (int) res.getY() + 94;
@@ -3017,11 +3066,40 @@ namespace
         }
 
     private:
+        bool useClaude() const { return engine.getToggleState() && proc.hasAiKey(); }
+        void updateEngine()
+        {
+            const bool c = useClaude();
+            engine.setButtonText (c ? "ENGINE: CLAUDE" : "ENGINE: OFFLINE");
+            keyBtn.setButtonText (proc.hasAiKey() ? "AI KEY " + proc.getAiKeyMasked() : "SET AI KEY");
+            repaint();
+        }
+        void askKey()
+        {
+            auto* w = new juce::AlertWindow ("Anthropic API key",
+                                             "Paste your key from console.anthropic.com. It is saved in your user settings on this computer "
+                                             "(not in projects or presets) and only shown as its last 4 characters.",
+                                             juce::MessageBoxIconType::NoIcon, this);
+            w->addTextEditor ("key", {}, "API key", true);
+            w->addButton ("SAVE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            if (proc.hasAiKey()) w->addButton ("REMOVE KEY", 2);
+            w->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            juce::Component::SafePointer<PromptPanel> safe (this);
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int r)
+            {
+                if (safe == nullptr) return;
+                if (r == 1 && w->getTextEditorContents ("key").trim().isNotEmpty()) safe->proc.setAiKey (w->getTextEditorContents ("key"));
+                if (r == 2) safe->proc.setAiKey ({});
+                safe->engine.setToggleState (safe->proc.hasAiKey() && r != 0 ? (r == 1) : safe->engine.getToggleState(), juce::dontSendNotification);
+                safe->updateEngine();
+            }), true);
+        }
         void run (int var)
         {
             if (input.getText().trim().isEmpty()) return;
             if (var == 0) variation = 0;
-            proc.generateFromPrompt (input.getText(), variation);
+            if (useClaude()) proc.generateWithAI (input.getText(), var > 0);
+            else proc.generateFromPrompt (input.getText(), variation);
             repaint();
         }
 
@@ -3031,7 +3109,12 @@ namespace
             auto txt = [&] (const char* id) { auto* q = s.getParameter (id); return q->getCurrentValueAsText(); };
             auto on = [&] (const char* id) { return pv (s, id) > 0.5f; };
             juce::StringArray out;
-            out.add ("OSC A   " + txt ("aTable") + "  pos " + txt ("aPos") + "  unison " + txt ("aUni") + (on ("bOn") ? "   |   OSC B " + txt ("bTable") : juce::String()));
+            auto table = [&] (int o)
+            {
+                const auto id = o == 0 ? "aTable" : "bTable";
+                return (int) pv (s, id) >= wax::numBuiltinTables ? proc.getUserWavetableName (o) : txt (id);
+            };
+            out.add ("OSC A   " + table (0) + "  pos " + txt ("aPos") + "  unison " + txt ("aUni") + (on ("bOn") ? "   |   OSC B " + table (1) : juce::String()));
             out.add ("FILTER  " + (on ("f1On") ? txt ("f1Type") + "  " + txt ("f1Cut") + "  reso " + txt ("f1Res") : juce::String ("off"))
                      + (on ("noiseOn") ? "   |   NOISE " + txt ("noiseType") : juce::String()) + (on ("subOn") ? "   |   SUB" : ""));
             out.add ("AMP     A " + txt ("e1Att") + "  D " + txt ("e1Dec") + "  S " + txt ("e1Sus") + "  R " + txt ("e1Rel"));
@@ -3047,7 +3130,8 @@ namespace
         }
 
         juce::TextEditor input;
-        juce::TextButton go, again;
+        juce::TextButton go, again, engine, keyBtn;
+        int lastAi = -1;
         juce::OwnedArray<juce::TextButton> chips;
         WavetableView view;
         juce::String sound, shownName;

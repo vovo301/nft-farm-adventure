@@ -398,6 +398,94 @@ int main (int argc, char** argv)
         check (p.getValueTreeState().state.getProperty ("presetName").toString().startsWith ("GEN:"), "generated patch shows as the current preset");
     }
 
+    {   // AI engine: offline generator builds new wavetables; Claude request/response/apply
+        WaxXpertAudioProcessor p;
+        p.prepareToPlay (sr, block);
+        p.generateFromPrompt ("dark evolving pad", 0);
+        const auto g1 = p.getGenTableSpec (0);
+        p.generateFromPrompt ("dark evolving pad", 0);
+        const auto g2 = p.getGenTableSpec (0);
+        check (g1.isNotEmpty() && g1 == g2 && p.getUserWavetableName (0).startsWith ("GEN"), "GENERATE builds a new wavetable for the words (repeatable)");
+        auto spectrum = [] (const juce::String& spec)
+        {
+            auto t = wax::ai::TableSpec::fromString (spec);
+            std::vector<float> v;
+            for (auto& f : t.frames) for (auto a : f) v.push_back (a);
+            return v;
+        };
+        std::vector<std::vector<float>> specs;
+        std::vector<float> levels;
+        for (int i = 1; i <= 3; ++i)
+        {
+            p.generateFromPrompt ("dark evolving pad", i);
+            specs.push_back (spectrum (p.getGenTableSpec (0)));
+            auto r = play (p, { 48 }, 72000, 0);   // pads have a slow attack
+            levels.push_back (sane (r) ? rms (r.l, 36000, 72000) : 0.0f);
+        }
+        double minDist = 1.0e9;
+        for (size_t a = 0; a < specs.size(); ++a)
+            for (size_t b = a + 1; b < specs.size(); ++b)
+            {
+                double d = 0, tot = 0; const size_t n = juce::jmin (specs[a].size(), specs[b].size());
+                for (size_t k = 0; k < n; ++k) { d += std::abs (specs[a][k] - specs[b][k]); tot += specs[a][k] + specs[b][k]; }
+                minDist = juce::jmin (minDist, d / juce::jmax (1.0e-9, tot));   // 0 = same, 1 = nothing in common
+            }
+        const float quietest = *std::min_element (levels.begin(), levels.end());
+        std::printf ("    3 VARIATEs: smallest relative spectral difference %.3f, quietest %.3f rms\n", minDist, quietest);
+        check (minDist > 0.10 && quietest > 0.01f, "every VARIATE is a different, audible wavetable (diff " + juce::String (minDist, 3) + ")");
+        {
+            juce::MemoryBlock mb; p.getStateInformation (mb);
+            WaxXpertAudioProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+            check (q.getGenTableSpec (0) == p.getGenTableSpec (0) && q.getUserWavetableName (0) == p.getUserWavetableName (0), "session restores the generated wavetable");
+        }
+        p.generateFromPrompt ("kick punch", 0);
+        check (p.getGenTableSpec (0).isEmpty(), "drum sounds keep the factory tables");
+
+        // Claude: request
+        const auto body = p.buildAiRequest ("som de baixo reese sujo", false);
+        const auto j = juce::JSON::parse (body);
+        const auto sys = j.getProperty ("system", juce::var())[0].getProperty ("text", juce::var()).toString();
+        check (j.getProperty ("model", "").toString() == "claude-opus-5-6"
+               && j.getProperty ("output_config", juce::var()).getProperty ("format", juce::var()).getProperty ("type", "").toString() == "json_schema"
+               && sys.contains ("aTable |") && sys.contains ("f1Cut |") && ! sys.contains ("kickOn") && ! sys.contains ("st1Note"),
+               "Claude request: model, JSON schema output, parameter catalog (no KICK LOCK / arp steps)");
+        check (! body.contains ("x-api-key") && ! body.containsIgnoreCase ("sk-ant"), "request body carries no key");
+
+        // Claude: response parsing
+        juce::String design = R"({"name":"Rusty Reese","description":"Two detuned saws through a growling filter.",
+            "params":[{"id":"aOn","value":1},{"id":"aUni","value":5},{"id":"aDetune","value":30},{"id":"f1Cut","value":640},
+                      {"id":"f1Res","value":35},{"id":"subOn","value":1},{"id":"mono","value":1},{"id":"dstOn","value":1},
+                      {"id":"bogus","value":3},{"id":"kickOn","value":0},{"id":"m1Src","value":6},{"id":"m1Dst","value":8},{"id":"m1Amt","value":40}],
+            "oscA_wavetable":null,
+            "oscB_wavetable":{"name":"grit","frames":[{"harmonics":[1,0.5,0.33,0.25,0.2]},{"harmonics":[1,0,0.6,0,0.4,0,0.3]}]}})";
+        auto* blk = new juce::DynamicObject(); blk->setProperty ("type", "text"); blk->setProperty ("text", design);
+        auto* th = new juce::DynamicObject(); th->setProperty ("type", "thinking"); th->setProperty ("thinking", "");
+        auto* resp = new juce::DynamicObject();
+        resp->setProperty ("stop_reason", "end_turn");
+        resp->setProperty ("content", juce::Array<juce::var> { juce::var (th), juce::var (blk) });
+        const auto reply = wax::ai::parseResponse (200, juce::JSON::toString (juce::var (resp)));
+        check (reply.ok, "reads the design from Claude's response");
+        check (! wax::ai::parseResponse (200, R"({"stop_reason":"refusal","content":[]})").ok
+               && wax::ai::parseResponse (401, R"({"error":{"message":"invalid x-api-key"}})").error.contains ("401")
+               && wax::ai::parseResponse (200, R"({"stop_reason":"schema_enforcement_failed","content":[]})").retry,
+               "refusal, bad key and malformed output are reported");
+
+        // Claude: apply
+        set (p, "kickOn", 1.0f);
+        juce::String err;
+        const bool applied = p.applyDesign (reply.design, "som de baixo reese sujo", err);
+        auto plainP = [&] (const char* id) { auto* q = p.getValueTreeState().getParameter (id); return q->convertFrom0to1 (q->getValue()); };
+        check (applied && std::abs (plainP ("f1Cut") - 640.0f) < 15.0f && plainP ("aUni") > 4.5f && plainP ("kickOn") > 0.5f,
+               "applies Claude's parameters (KICK LOCK untouched, unknown ids ignored)");
+        check (plainP ("bOn") > 0.5f && p.getUserWavetableName (1).startsWith ("AI: grit") && p.getGenTableSpec (1).isNotEmpty(),
+               "installs Claude's wavetable on OSC B");
+        auto r = play (p, { 36 }, 24000, 0);
+        check (sane (r) && rms (r.l, 4000, 24000) > 0.01f, "Claude's design plays");
+        check (p.getValueTreeState().state.getProperty ("presetName").toString() == "AI: Rusty Reese", "AI design shows as the current preset");
+        const auto again = p.buildAiRequest ("som de baixo reese sujo", true);
+        check (again.contains ("Rusty Reese") && again.contains ("clearly different"), "VARIATE tells Claude what it already designed");
+    }
+
     {   // voice engine: text -> speaking wavetable
         const auto ph = wax::gen::phonemes (juce::String::fromUTF8 ("Ol\xc3\xa1 mundo"));
         check (ph.joinIntoString (" ") == "O L A   M U N _B D O", "text to phonemes ('Ola mundo' -> " + ph.joinIntoString (" ") + ")");

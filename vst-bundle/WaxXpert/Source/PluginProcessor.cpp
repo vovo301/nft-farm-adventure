@@ -60,6 +60,7 @@ bool WaxXpertAudioProcessor::loadUserWavetable (int osc, const juce::File& file)
 {
     if (! installTable (osc, wax::Wavetable::fromFile (file))) return false;
     userPaths[(size_t) osc] = file.getFullPathName();
+    genSpec[(size_t) osc] = {};
     voiceText[(size_t) osc] = {};
     voicePhones[(size_t) osc] = {};
     return true;
@@ -71,6 +72,7 @@ bool WaxXpertAudioProcessor::loadVoiceWavetable (int osc, const juce::String& te
     wax::gen::Speech info;
     if (! installTable (osc, wax::gen::speechTable (text, &info))) return false;
     userPaths[(size_t) osc] = {};
+    genSpec[(size_t) osc] = {};
     voiceText[(size_t) osc] = text.trim();
     voicePhones[(size_t) osc] = info.phones;
 
@@ -106,7 +108,55 @@ bool WaxXpertAudioProcessor::loadVoiceWavetable (int osc, const juce::String& te
 
 wax::gen::PromptResult WaxXpertAudioProcessor::generateFromPrompt (const juce::String& prompt, int variation)
 {
+    // GENERATE is repeatable (seed from the words); every VARIATE draws a new seed, so presses never repeat
+    const juce::int64 seed = variation == 0 ? prompt.trim().toLowerCase().hashCode64()
+                                            : juce::Random::getSystemRandom().nextInt64();
+    juce::Random rng (seed);
     auto res = wax::gen::Prompt::build (prompt, variation);
+    auto setV = [&] (const juce::String& id, float x)
+    {
+        for (auto& kv : res.preset.values) if (kv.first == id) { kv.second = x; return; }
+        res.preset.values.push_back ({ id, x });
+    };
+    auto getV = [&] (const juce::String& id, float def)
+    {
+        for (auto& kv : res.preset.values) if (kv.first == id) return kv.second;
+        return def;
+    };
+    const bool tonal = wax::ai::tonal (res.sound);
+
+    // architecture variation: warp, filter flavour, movement - different on every VARIATE
+    if (variation > 0 && tonal)
+    {
+        if (rng.nextFloat() < 0.5f)
+        {
+            static const int warps[] { 2, 3, 4, 5, 6, 8 };
+            setV ("aWarpMode", (float) warps[rng.nextInt (6)]);
+            setV ("aWarp", 10.0f + rng.nextFloat() * 50.0f);
+        }
+        if (rng.nextFloat() < 0.35f && getV ("f1On", 1.0f) > 0.5f)
+        {
+            static const int lp[] { 0, 1, 12 };   // LP 12, LP 24, Psy LP
+            setV ("f1Type", (float) lp[rng.nextInt (3)]);
+        }
+        if (rng.nextFloat() < 0.6f)   // add a slow movement of the wavetable position
+        {
+            int slot = 0;
+            for (int m = 1; m <= wax::numSlots; ++m) if ((int) getV ("m" + juce::String (m) + "Src", 0) != wax::SNone) slot = m;
+            if (slot < wax::numSlots)
+            {
+                const juce::String m = "m" + juce::String (slot + 1);
+                const bool lfo = rng.nextBool();
+                setV (m + "Src", (float) (lfo ? wax::SLfo3 : wax::SEnv3));
+                setV (m + "Dst", (float) (wax::DOscA + wax::DPos));
+                setV (m + "Amt", (rng.nextBool() ? 1.0f : -1.0f) * (20.0f + rng.nextFloat() * 45.0f));
+                if (lfo) { setV ("l3Shape", (float) rng.nextInt (3)); setV ("l3Rate", 0.05f + rng.nextFloat() * 0.8f); setV ("l3Mode", 0.0f); }
+                else { setV ("e3Att", 0.0005f); setV ("e3Dec", 0.2f + rng.nextFloat() * 2.0f); setV ("e3Sus", rng.nextFloat() * 60.0f); }
+            }
+        }
+        setV ("aPos", juce::jlimit (0.0f, 100.0f, getV ("aPos", 67.0f) + (rng.nextFloat() - 0.5f) * 40.0f));
+    }
+
     for (auto* p : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
             if (! rp->getParameterID().startsWith ("kick"))   // KICK LOCK belongs to the track, not the patch
@@ -116,12 +166,183 @@ wax::gen::PromptResult WaxXpertAudioProcessor::generateFromPrompt (const juce::S
             p->setValueNotifyingHost (p->convertTo0to1 (value));
     for (int l = 0; l < wax::numLfos; ++l)
         setLfoShape (l, wax::LfoShape::preset (0));
+
+    // a brand-new wavetable from the words + the seed (pitched sounds only)
+    for (int o = 0; o < wax::numOsc; ++o) genSpec[(size_t) o] = {};
+    if (tonal)
+    {
+        auto spec = wax::ai::designTable (prompt, rng);
+        if (installSpec (0, spec)) res.tags.add ("new wavetable");
+        if (getV ("bOn", 0.0f) > 0.5f && rng.nextFloat() < 0.5f)
+            installSpec (1, wax::ai::designTable (prompt, rng));
+    }
+
     parameters.state.setProperty ("presetName", res.preset.name, nullptr);
     parameters.state.setProperty ("factoryIndex", -1, nullptr);
     presetManager.syncFromState();
     lastPrompt = res;
     lastPromptText = prompt.trim();
     return res;
+}
+
+bool WaxXpertAudioProcessor::installSpec (int osc, const wax::ai::TableSpec& spec)
+{
+    if (! installTable (osc, spec.build())) return false;
+    genSpec[(size_t) osc] = spec.toString();
+    userPaths[(size_t) osc] = {};
+    voiceText[(size_t) osc] = {};
+    voicePhones[(size_t) osc] = {};
+    return true;
+}
+
+//==============================================================================
+juce::String WaxXpertAudioProcessor::aiCatalog() const
+{
+    juce::String out;
+    for (auto* p : getParameters())
+    {
+        auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p);
+        if (rp == nullptr) continue;
+        const auto id = rp->getParameterID();
+        if (id.startsWith ("kick") || (id.startsWith ("st") && id.containsAnyOf ("0123456789"))) continue;   // track settings, arp steps
+        out << id << " | " << rp->getName (64) << " | ";
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (rp))
+        {
+            juce::StringArray opts;
+            for (int i = 0; i < c->choices.size(); ++i) opts.add (juce::String (i) + "=" + c->choices[i]);
+            out << opts.joinIntoString (", ");
+        }
+        else if (dynamic_cast<juce::AudioParameterBool*> (rp) != nullptr) out << "0/1";
+        else
+        {
+            const auto& r = rp->getNormalisableRange();
+            out << juce::String (r.start, 4) << " .. " << juce::String (r.end, 4);
+        }
+        out << " | " << rp->getText (rp->getDefaultValue(), 32) << "\n";
+    }
+    return out;
+}
+
+juce::String WaxXpertAudioProcessor::buildAiRequest (const juce::String& prompt, bool variation)
+{
+    const auto key = prompt.trim().toLowerCase();
+    if (! variation) aiHistory[key].clear();
+    return wax::ai::requestBody (wax::ai::systemPrompt (aiCatalog()),
+                                 wax::ai::userPrompt (prompt, aiHistory[key], juce::Random::getSystemRandom().nextInt (1000000)));
+}
+
+bool WaxXpertAudioProcessor::generateWithAI (const juce::String& prompt, bool variation)
+{
+    const auto apiKey = wax::ai::Settings::key();
+    if (apiKey.isEmpty() || prompt.trim().isEmpty() || ai->state.load() == 1) return false;
+    const auto body = buildAiRequest (prompt, variation);
+    {
+        const juce::ScopedLock sl (ai->lock);
+        ai->message = "Claude is designing the sound...";
+        ai->description = {};
+        ai->started = juce::Time::getMillisecondCounterHiRes();
+    }
+    ai->state = 1;
+    auto shared = ai;
+    juce::Thread::launch ([this, shared, apiKey, body, prompt]
+    {
+        auto stop = [shared] { return ! shared->alive.load(); };
+        auto reply = wax::ai::call (apiKey, body, stop);
+        if (! reply.ok && reply.retry && ! stop()) reply = wax::ai::call (apiKey, body, stop);
+        if (stop()) return;
+        juce::MessageManager::callAsync ([this, shared, reply, prompt]
+        {
+            if (! shared->alive.load()) return;   // the plugin was closed meanwhile
+            juce::String err;
+            const bool ok = reply.ok && applyDesign (reply.design, prompt, err);
+            const juce::ScopedLock sl (shared->lock);
+            shared->finished = juce::Time::getMillisecondCounterHiRes();
+            if (ok)
+            {
+                shared->message = "Designed by Claude";
+                shared->description = reply.design.getProperty ("description", juce::var()).toString();
+                shared->state = 2;
+            }
+            else
+            {
+                shared->message = reply.ok ? err : reply.error;
+                shared->state = 3;
+            }
+        });
+    });
+    return true;
+}
+
+WaxXpertAudioProcessor::AiStatus WaxXpertAudioProcessor::getAiStatus() const
+{
+    const juce::ScopedLock sl (ai->lock);
+    AiStatus s;
+    s.state = ai->state.load();
+    s.message = ai->message;
+    s.description = ai->description;
+    const double end = s.state == 1 ? juce::Time::getMillisecondCounterHiRes() : ai->finished;
+    s.seconds = ai->started > 0.0 ? (end - ai->started) * 0.001 : 0.0;
+    return s;
+}
+
+bool WaxXpertAudioProcessor::applyDesign (const juce::var& d, const juce::String& prompt, juce::String& error)
+{
+    auto* params = d.getProperty ("params", juce::var()).getArray();
+    if (params == nullptr || params->isEmpty()) { error = "The design has no parameters."; return false; }
+
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (! rp->getParameterID().startsWith ("kick"))
+                rp->setValueNotifyingHost (rp->getDefaultValue());
+    for (int l = 0; l < wax::numLfos; ++l)
+        setLfoShape (l, wax::LfoShape::preset (0));
+
+    int applied = 0;
+    wax::gen::PromptResult res;
+    for (auto& item : *params)
+    {
+        const auto id = item.getProperty ("id", juce::var()).toString();
+        const double value = item.getProperty ("value", 0.0);
+        if (id.startsWith ("kick") || ! std::isfinite (value)) continue;
+        if (auto* p = parameters.getParameter (id))
+        {
+            p->setValueNotifyingHost (p->convertTo0to1 ((float) value));   // clamps to the range
+            res.preset.values.push_back ({ id, (float) value });
+            ++applied;
+        }
+    }
+    if (applied == 0) { error = "None of the parameters matched."; return false; }
+
+    for (int o = 0; o < wax::numOsc; ++o)
+    {
+        genSpec[(size_t) o] = {};
+        const auto t = d.getProperty (o == 0 ? "oscA_wavetable" : "oscB_wavetable", juce::var());
+        if (t.isObject())
+        {
+            auto spec = wax::ai::TableSpec::fromVar (t);
+            if (spec.isValid())
+            {
+                spec.name = "AI: " + spec.name;
+                installSpec (o, spec);
+                if (auto* p = parameters.getParameter (ids[wax::P::osc (o) + wax::P::On]))
+                    p->setValueNotifyingHost (1.0f);
+            }
+        }
+    }
+
+    const auto name = d.getProperty ("name", "AI sound").toString().trim();
+    const auto description = d.getProperty ("description", juce::var()).toString().trim();
+    aiHistory[prompt.trim().toLowerCase()].add (name + ": " + description);
+    res.sound = name;
+    res.tags.add ("claude");
+    res.preset.category = "Generated";
+    res.preset.name = "AI: " + name.substring (0, 28);
+    parameters.state.setProperty ("presetName", res.preset.name, nullptr);
+    parameters.state.setProperty ("factoryIndex", -1, nullptr);
+    presetManager.syncFromState();
+    lastPrompt = res;
+    lastPromptText = prompt.trim();
+    return true;
 }
 
 //==============================================================================
@@ -737,6 +958,7 @@ void WaxXpertAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
     {
         state.setProperty ("userWav" + juce::String (o), userPaths[(size_t) o], nullptr);
         state.setProperty ("voice" + juce::String (o), voiceText[(size_t) o], nullptr);
+        state.setProperty ("genTable" + juce::String (o), genSpec[(size_t) o], nullptr);
     }
     for (int l = 0; l < wax::numLfos; ++l)
         state.setProperty ("lfoDraw" + juce::String (l), lfoShapes[(size_t) l].toString(), nullptr);
@@ -765,10 +987,13 @@ void WaxXpertAudioProcessor::setStateInformation (const void* data, int size)
             {
                 const juce::File f (tree.getProperty ("userWav" + juce::String (o)).toString());
                 const auto voice = tree.getProperty ("voice" + juce::String (o)).toString();
-                if (f.existsAsFile() || voice.isNotEmpty())
+                const auto gspec = tree.getProperty ("genTable" + juce::String (o)).toString();
+                genSpec[(size_t) o] = {};
+                if (f.existsAsFile() || voice.isNotEmpty() || gspec.isNotEmpty())
                 {
                     const auto table = tree.getChildWithProperty ("id", ids[wax::P::osc (o) + wax::P::Table]).getProperty ("value");
                     if (voice.isNotEmpty()) loadVoiceWavetable (o, voice, false);
+                    else if (gspec.isNotEmpty()) installSpec (o, wax::ai::TableSpec::fromString (gspec));
                     else loadUserWavetable (o, f);
                     if (auto* p = parameters.getParameter (ids[wax::P::osc (o) + wax::P::Table]))
                         p->setValueNotifyingHost (p->convertTo0to1 ((float) table));
