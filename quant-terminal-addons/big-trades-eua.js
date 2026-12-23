@@ -1,4 +1,4 @@
-// versao: 1
+// versao: 2
 // BIG TRADES EUA (ES, NQ, MYM e QQQ) — ordens grandes a mercado, adaptado ao mercado americano.
 // Dados: custom/bigtrades-vivo.json, que o mt5-sync grava com os negocios do BlackArrow (profit-ponte, RTD 4x/s).
 // Diferencas para o Big Trades do WIN:
@@ -72,6 +72,8 @@ export default {
     { key: 'absVelas', label: 'Absorcao: velas seguintes para conferir', type: 'int', default: 3, min: 1, max: 30 },
     { key: 'absTicks', label: 'Absorcao: andou no maximo X ticks a favor', type: 'int', default: 4, min: 0, max: 200 },
     { key: 'lado', label: 'Lado', type: 'select', default: 'Compradores e vendedores', options: ['Compradores e vendedores', 'So compradores', 'So vendedores'] },
+    { key: 'maxDia', label: 'No maximo N bolhas por dia (as maiores; 0 = sem limite)', type: 'int', default: 25, min: 0, max: 500 },
+    { key: 'minMNQ', label: 'Minimo absoluto MNQ (contratos)', type: 'int', default: PADRAO.MNQ, min: 1 },
     { key: 'porvela', label: 'Bolhas por vela (maximo, as maiores)', type: 'int', default: 3, min: 1, max: 10 },
     { key: 'opacidade', label: 'Opacidade (%)', type: 'int', default: 40, min: 5, max: 100 },
     { key: 'tamanho', label: 'Tamanho das bolhas (%)', type: 'int', default: 100, min: 30, max: 300 },
@@ -80,6 +82,14 @@ export default {
   ],
   outputs: [{ key: 'corte', label: 'Corte do momento (contratos)', kind: 'line', color: '#00000000' }],
   calc(bars, p) {
+    // o terminal chama a cada tick: mesmo numero de velas, mesmos dados e parametros = devolve o calculo anterior
+    const nB = bars.length, chave = nB + '|' + (nB ? bars[0].time + '|' + bars[nB - 1].time : '') + '|' + JSON.stringify(p), M = globalThis.__bteMemo;
+    if (M && M.dados === DADOS && M.chave === chave) return M.r;
+    const r = calcBTE(bars, p); globalThis.__bteMemo = { dados: DADOS, chave, r }; return r;
+  },
+};
+function calcBTE(bars, p) {
+  {
     const n = bars.length, corte = new Array(n).fill(NaN), itens = [], zonas = [], markers = [];
     const paleta = p.cores === 'Verde e roxo' ? 'verde' : String(p.cores).startsWith('Azul') ? 'bookmap' : 'ciano';
     const saida = () => ({ corte, markers, bolhas: { itens, zonas, opacidade: p.opacidade / 100, escala: p.tamanho / 100, paleta } });
@@ -106,15 +116,17 @@ export default {
     }
     // 2) corte adaptativo: percentil das ordens dos ultimos "janela" minutos (janela movel, sempre >= minimo absoluto)
     const W = p.janela * 60, P = p.pct / 100, grandes = [];
-    let ini = 0; const jan = [];
-    const inserir = (q) => { let lo = 0, hi = jan.length; while (lo < hi) { const m = (lo + hi) >> 1; if (jan[m] < q) lo = m + 1; else hi = m; } jan.splice(lo, 0, q); };
-    const tirar = (q) => { let lo = 0, hi = jan.length; while (lo < hi) { const m = (lo + hi) >> 1; if (jan[m] < q) lo = m + 1; else hi = m; } if (jan[lo] === q) jan.splice(lo, 1); };
+    // contagem por tamanho (arvore de Fenwick): o percentil sai em log(n), sem reordenar a janela a cada ordem
+    const TOP = 1 << 16, fw = new Int32Array(TOP + 1), idx = (q) => Math.min(TOP, Math.max(1, Math.round(q)));
+    const add = (q, v) => { for (let i = idx(q); i <= TOP; i += i & -i) fw[i] += v; };
+    const kth = (k) => { let pos = 0; for (let b = TOP; b; b >>= 1) if (pos + b <= TOP && fw[pos + b] < k) { pos += b; k -= fw[pos]; } return pos + 1; };
+    let ini = 0, nj = 0;
     for (let i = 0; i < ord.length; i++) {
       const [t, , q] = ord[i];
-      while (ini < i && ord[ini][0] < t - W) tirar(ord[ini++][2]);
-      const c = Math.max(minAbs, jan.length >= 20 ? quantil(jan, P) : minAbs);
+      while (ini < i && ord[ini][0] < t - W) { add(ord[ini++][2], -1); nj--; }
+      const c = Math.max(minAbs, nj >= 20 ? kth(Math.min(nj, Math.floor(nj * P) + 1)) : minAbs);
       if (q >= c) grandes.push({ o: ord[i], c });
-      inserir(q);
+      add(q, 1); nj++;
     }
     // corte do momento em cada vela (para a linha de dados)
     { let k = 0; for (let i = 0; i < n; i++) { while (k < grandes.length && grandes[k].o[0] < bars[i].time + 60) k++; if (k) corte[i] = grandes[k - 1].c; } }
@@ -136,14 +148,20 @@ export default {
       if (p.leitura.startsWith('So absorcao') && !abs) continue;
       (porBar.get(b) || porBar.set(b, []).get(b)).push({ t, preco, q, lado, c, abs });
     }
-    for (const [b, L] of porBar) {
-      L.sort((x, y) => y.q - x.q);
-      for (const x of L.slice(0, p.porvela)) {
+    const sel = [];
+    for (const [b, L] of porBar) { L.sort((x, y) => y.q - x.q); for (const x of L.slice(0, p.porvela)) sel.push({ b, x }); }
+    if (p.maxDia > 0) { // so as N maiores (em vezes o corte) de cada dia: milhares de bolhas travam o grafico
+      const dia = (t) => new Date((t - 5 * 3600) * 1000).toISOString().slice(0, 10), pd = {};
+      for (const s of sel) (pd[dia(bars[s.b].time)] ||= []).push(s);
+      sel.length = 0; for (const L of Object.values(pd)) sel.push(...L.sort((a, b) => b.x.q / b.x.c - a.x.q / a.x.c).slice(0, p.maxDia));
+    }
+    {
+      for (const { b, x } of sel) {
         const vezes = x.q / x.c;
         itens.push({ time: bars[b].time, p: x.preco, lado: x.lado, r: Math.min(1, 0.3 + 0.35 * Math.log2(1 + vezes)), txt: p.texto === 'Sim' ? fmt(x.q) : '' });
         if (x.abs) zonas.push({ de: bars[b].time, ate: bars[Math.min(n - 1, b + p.absVelas)].time, pmin: x.preco - tick, pmax: x.preco + tick, tipo: 'abs' });
       }
     }
     return saida();
-  },
-};
+  }
+}
