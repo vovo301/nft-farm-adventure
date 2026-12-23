@@ -3434,13 +3434,56 @@ namespace
     class KickRefPanel final : public Section
     {
     public:
-        explicit KickRefPanel (WaxXpertAudioProcessor& p) : Section (p, "REFERENCE KICK  -  AVERAGE OF THE HITS") {}
+        explicit KickRefPanel (WaxXpertAudioProcessor& p) : Section (p, "REFERENCE KICK  -  DRAG THE WINDOW: THE PIECE THE BASS IS ALIGNED TO")
+        {
+            setMouseCursor (juce::MouseCursor::NormalCursor);
+        }
         void refresh() override
         {
             Section::refresh();
             const auto* r = proc.getKickRef();
             const float tb = proc.getKickLive().sinceHit.load();
-            if (r != shown || tb != lastTb) { shown = r; lastTb = tb; repaint(); }
+            const float key = pv (state, "kickFrom") * 7.0f + pv (state, "kickLen") * 13.0f + proc.getKickLive().noteHz.load();
+            if (r != shown || tb != lastTb || key != lastKey) { shown = r; lastTb = tb; lastKey = key; repaint(); }
+        }
+
+        // window handles: drag the edges or the middle; Shift = fine (x0.1); double-click = default
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const int h = hit (e.position);
+            setMouseCursor (h == 0 ? juce::MouseCursor::NormalCursor : h == 3 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
+        }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            drag = hit (e.position);
+            if (drag == 0) return;
+            startFrom = pv (state, "kickFrom"); startLen = pv (state, "kickLen");
+            lastX = e.position.x; accMs = 0.0f;
+            for (auto* id : { "kickFrom", "kickLen" }) if (auto* q = state.getParameter (id)) q->beginChangeGesture();
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (drag == 0 || plotW <= 0.0f) return;
+            accMs += (e.position.x - lastX) * maxT * 1000.0f / plotW * (e.mods.isShiftDown() ? 0.1f : 1.0f);
+            lastX = e.position.x;
+            float from = startFrom, len = startLen;
+            if (drag == 1) { from = juce::jlimit (0.0f, startFrom + startLen - 10.0f, startFrom + accMs); len = startLen - (from - startFrom); }
+            else if (drag == 2) len = startLen + accMs;
+            else from = startFrom + accMs;
+            setP ("kickFrom", juce::jlimit (0.0f, 300.0f, from));
+            setP ("kickLen", juce::jlimit (10.0f, 500.0f, len));
+            repaint();
+        }
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (drag != 0) for (auto* id : { "kickFrom", "kickLen" }) if (auto* q = state.getParameter (id)) q->endChangeGesture();
+            drag = 0;
+        }
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (hit (e.position) == 0) return;
+            for (auto* id : { "kickFrom", "kickLen" })
+                if (auto* q = state.getParameter (id)) q->setValueNotifyingHost (q->getDefaultValue());
         }
         void paintOverlay (juce::Graphics& g) override
         {
@@ -3449,7 +3492,8 @@ namespace
             auto view = juce::Rectangle<float> (16.0f, 44.0f, (float) getWidth() - 32.0f - side - 10.0f, (float) getHeight() - 60.0f);
             screen (g, view, false);
             auto plot = view.reduced (40.0f, 16.0f).withTrimmedBottom (10.0f).withTrimmedTop (10.0f);
-            const float maxT = ref != nullptr ? (float) juce::jmin (0.6, ref->lengthSeconds()) : 0.5f;
+            maxT = ref != nullptr ? (float) juce::jmin (0.6, ref->lengthSeconds()) : 0.5f;
+            plotX = plot.getX(); plotW = plot.getWidth(); plotY0 = plot.getY(); plotY1 = plot.getBottom();
 
             // grid: time in ms
             hud::hLines (g, plot, 4);
@@ -3513,22 +3557,53 @@ namespace
             glowPath (g, f, col::neon, 1.8f);
             glowPath (g, pitch, col::cyan, 1.3f);
 
+            // the lock window and the weight each moment really gets (level x pitch match)
+            {
+                const float from = pv (state, "kickFrom") * 0.001f, len = pv (state, "kickLen") * 0.001f;
+                const float x0 = plot.getX() + plot.getWidth() * juce::jmin (1.0f, from / maxT);
+                const float x1 = plot.getX() + plot.getWidth() * juce::jmin (1.0f, (from + len) / maxT);
+                g.setColour (col::magenta.withAlpha (drag != 0 ? 0.16f : 0.10f));
+                g.fillRect (x0, plot.getY(), x1 - x0, plot.getHeight());
+                for (float x : { x0, x1 })
+                {
+                    g.setColour (col::magenta);
+                    g.fillRect (x - 1.0f, plot.getY(), 2.0f, plot.getHeight());
+                    g.fillRoundedRectangle (x - 4.0f, plot.getCentreY() - 14.0f, 8.0f, 28.0f, 2.0f);
+                }
+                float bassHz = proc.getKickLive().noteHz.load();
+                if (bassHz <= 0.0f) bassHz = juce::jmax (30.0f, ref->tailHz);
+                juce::Path wp; bool started = false;
+                for (int i = 0; i <= 300; ++i)
+                {
+                    const double t = maxT * i / 300.0;
+                    const float wv = (float) ref->weight (t, bassHz, from, from + len);
+                    const float x = plot.getX() + plot.getWidth() * (float) i / 300.0f;
+                    const float y = plot.getBottom() - wv * plot.getHeight() * 0.9f;
+                    if (! started) { wp.startNewSubPath (x, plot.getBottom()); started = true; }
+                    wp.lineTo (x, y);
+                }
+                wp.lineTo (plot.getRight(), plot.getBottom()); wp.closeSubPath();
+                g.setColour (col::magenta.withAlpha (0.22f)); g.fillPath (wp);
+                g.setColour (col::magenta.withAlpha (0.8f)); g.strokePath (wp, juce::PathStrokeType (1.0f));
+                g.setFont (mono (10.0f)); g.setColour (col::magenta);
+                g.drawText ("WINDOW " + juce::String (from * 1000.0f, 1) + " - " + juce::String ((from + len) * 1000.0f, 1) + " ms   (shift = fine)",
+                            (int) x0 + 6, (int) plot.getBottom() - 16, 320, 12, juce::Justification::left, false);
+            }
+
             // where the last bass note started on the kick
             const float tb = proc.getKickLive().sinceHit.load();
             if (tb >= 0.0f && tb < maxT)
             {
                 const float x = plot.getX() + plot.getWidth() * tb / maxT;
-                g.setColour (col::magenta.withAlpha (0.18f));
-                g.fillRect (x, plot.getY(), plot.getWidth() * juce::jmin (0.12f, maxT - tb) / maxT, plot.getHeight());
-                g.setColour (col::magenta);
+                g.setColour (col::lime);
                 g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
                 g.setFont (mono (9.0f));
-                g.drawText ("LAST NOTE +" + juce::String (juce::roundToInt (tb * 1000.0f)) + " ms", (int) x + 4, (int) plot.getY() + 2, 140, 12, juce::Justification::left, false);
+                g.drawText ("LAST NOTE +" + juce::String (tb * 1000.0f, 1) + " ms", (int) x + 4, (int) plot.getY() + 2, 140, 12, juce::Justification::left, false);
             }
             // legend
             g.setFont (font (8.6f, true, 0.16f));
             int lx = (int) plot.getRight() - 380;
-            for (auto [c, t] : { std::pair<juce::Colour, const char*> { juce::Colour (0xffaab1b7), "KICK" }, { col::neon, "FUNDAMENTAL" }, { col::cyan, "PITCH" }, { col::magenta, "LOCK WINDOW" } })
+            for (auto [c, t] : { std::pair<juce::Colour, const char*> { juce::Colour (0xffaab1b7), "KICK" }, { col::neon, "FUNDAMENTAL" }, { col::cyan, "PITCH" }, { col::magenta, "WEIGHT USED" } })
             {
                 g.setColour (c); g.fillRect ((float) lx, view.getY() + 10.0f, 12.0f, 2.0f);
                 g.setColour (col::muted); g.drawText (t, lx + 16, (int) view.getY() + 5, 90, 12, juce::Justification::left, false);
@@ -3538,6 +3613,21 @@ namespace
             paintSide (g, ref, view.getRight() + 10.0f, side);
         }
     private:
+        void setP (const char* id, float v)
+        {
+            if (auto* q = state.getParameter (id)) q->setValueNotifyingHost (q->convertTo0to1 (v));
+        }
+        /** 1 = start edge, 2 = end edge, 3 = inside (move), 0 = nothing */
+        int hit (juce::Point<float> p) const
+        {
+            if (plotW <= 0.0f || p.y < plotY0 || p.y > plotY1) return 0;
+            const float x0 = plotX + plotW * pv (state, "kickFrom") * 0.001f / maxT;
+            const float x1 = plotX + plotW * (pv (state, "kickFrom") + pv (state, "kickLen")) * 0.001f / maxT;
+            if (std::abs (p.x - x0) < 7.0f) return 1;
+            if (std::abs (p.x - x1) < 7.0f) return 2;
+            if (p.x > x0 && p.x < x1) return 3;
+            return 0;
+        }
         void paintSide (juce::Graphics& g, const wax::kick::Reference* ref, float x, float w)
         {
             float y = 44.0f;
@@ -3557,7 +3647,10 @@ namespace
             readout (g, next(), "hits averaged", ok ? juce::String (ref->hits()) : "--", col::text);
         }
         const wax::kick::Reference* shown = nullptr;
-        float lastTb = -9.0f;
+        float lastTb = -9.0f, lastKey = -1.0f;
+        float plotX = 0, plotW = 0, plotY0 = 0, plotY1 = 0, maxT = 0.5f;
+        int drag = 0;
+        float startFrom = 0, startLen = 0, lastX = 0, accMs = 0;
     };
 
     class KickLockPanel final : public Section
@@ -3567,6 +3660,10 @@ namespace
         {
             offset = knob ("kickOffset", "Offset", true);
             trim = knob ("kickTrim", "Phase Trim", true, col::magenta);
+            from = knob ("kickFrom", "Win Start", false, col::magenta);
+            len = knob ("kickLen", "Win Length", false, col::magenta);
+            glide = knob ("kickGlide", "Glide", false);
+            follow = knob ("kickFollow", "Follow", false);
             lockBtn = toggle ("kickOn", "KICK LOCK");
             lockBtn->getProperties().remove ("small");
         }
@@ -3574,14 +3671,17 @@ namespace
         {
             placeOn();
             lockBtn->setBounds (20, 50, 150, 40);
-            offset->setBounds (186, 44, 104, 116);
-            trim->setBounds (296, 44, 104, 116);
+            offset->setBounds (186, 44, 96, 108);
+            trim->setBounds (288, 44, 96, 108);
+            int x = 20;
+            for (auto* k : { from, len, glide, follow }) { k->setBounds (x, 160, 104, 108); x += 110; }
         }
         void refresh() override
         {
             Section::refresh();
             const auto& l = proc.getKickLive();
-            const int c = l.locks.load() * 7919 + l.skipped.load();
+            const auto& tr = proc.getKickTrace();
+            const int c = l.locks.load() * 7919 + l.skipped.load() + tr.filled.load() * 31;
             const bool pl = l.playing.load();
             if (c != lastCount || pl != lastPlaying || proc.getKickRef() != shown) { lastCount = c; lastPlaying = pl; shown = proc.getKickRef(); repaint(); }
         }
@@ -3596,24 +3696,26 @@ namespace
             juce::String status = "OFF"; juce::Colour sc = col::muted;
             if (on && ref == nullptr) { status = "LOAD A KICK LOOP"; sc = col::lime; }
             else if (on && ! l.playing.load()) { status = "WAITING FOR PLAY"; sc = col::lime; }
-            else if (on) { status = "LOCKED"; sc = col::neon; }
-            readout (g, { 20.0f, 104.0f, 150.0f, 52.0f }, "status", status, sc);
+            else if (on && l.outside.load()) { status = "NOTE AFTER WINDOW"; sc = col::lime; }
+            else if (on) { status = l.glided.load() ? "LOCKED (GLIDE)" : "LOCKED"; sc = col::neon; }
+            readout (g, { 20.0f, 100.0f, 150.0f, 50.0f }, "status", status, sc);
 
-            // alignment scope: kick tail vs bass, 120 ms from the last note-on
-            auto view = juce::Rectangle<float> (16.0f, 176.0f, (float) getWidth() - 32.0f, 300.0f);
+            // 1) alignment scope: kick fundamental vs bass at the note start (120 ms)
+            auto view = juce::Rectangle<float> (16.0f, 278.0f, (float) getWidth() - 32.0f, 170.0f);
             screen (g, view, false);
-            auto plot = view.reduced (14.0f, 26.0f);
+            auto plot = view.reduced (14.0f, 22.0f);
             hud::hLines (g, plot, 4); hud::vLines (g, plot, 6);
             g.setFont (font (8.6f, true, 0.18f)); g.setColour (col::muted);
             g.drawText ("ALIGNMENT AT NOTE START  -  120 MS", (int) view.getX() + 12, (int) view.getY() + 6, 300, 12, juce::Justification::left, false);
 
             float tb = l.sinceHit.load(), hz = l.noteHz.load();
             double psiL = l.lockedPsi.load(), psiD = l.defaultPsi.load();
-            const bool have = ref != nullptr && locks > 0 && tb >= 0.0f;
+            const bool have = ref != nullptr && locks > 0 && tb >= 0.0f && hz > 0.0f;
+            const double wf = pv (state, "kickFrom") * 0.001, wt = wf + pv (state, "kickLen") * 0.001;
             if (ref != nullptr && ! have)   // preview: a note on the tail pitch 100 ms after the hit
             {
                 tb = 0.1f; hz = juce::jmax (30.0f, ref->tailHz);
-                double w = 0; const auto S = ref->correlate (tb, hz, 0.12, &w);
+                double w = 0; const auto S = ref->correlate (tb, hz, wf, wt, &w);
                 psiL = std::arg (S); psiD = psiL + 2.3;
             }
             if (ref != nullptr)
@@ -3626,10 +3728,8 @@ namespace
                     const double t = 0.12 * i / n;
                     const int idx = ref->pre + (int) ((tb + t) * wax::kick::refRate);
                     const float kv = idx >= 0 && idx < (int) ref->fund.size() ? ref->fund[(size_t) idx] / A : 0.0f;
-                    const float ka = idx >= 0 && idx < (int) ref->amp.size() ? ref->amp[(size_t) idx] / A : 0.0f;
                     const float bl = 0.6f * (float) std::cos (psiL + wax::kick::twoPi * hz * t);
                     const float bd = 0.6f * (float) std::cos (psiD + wax::kick::twoPi * hz * t);
-                    juce::ignoreUnused (ka);
                     const float x = plot.getX() + plot.getWidth() * (float) i / (float) n;
                     auto y = [&] (float v) { return plot.getCentreY() - v * plot.getHeight() * 0.42f; };
                     if (i == 0) { kick.startNewSubPath (x, y (kv)); bassL.startNewSubPath (x, y (bl)); bassD.startNewSubPath (x, y (bd)); sum.startNewSubPath (x, y ((kv + bl) * 0.6f)); }
@@ -3644,10 +3744,10 @@ namespace
             }
             int lx = (int) view.getX() + 14;
             g.setFont (font (8.6f, true, 0.16f));
-            for (auto [c, t] : { std::pair<juce::Colour, const char*> { juce::Colour (0xffd4d9dd), "KICK TAIL" }, { col::neon, "BASS LOCKED" }, { col::magenta, "BASS FREE" }, { juce::Colours::white.withAlpha (0.4f), "SUM" } })
+            for (auto [c, t] : { std::pair<juce::Colour, const char*> { juce::Colour (0xffd4d9dd), "KICK" }, { col::neon, "BASS LOCKED" }, { col::magenta, "BASS FREE" }, { juce::Colours::white.withAlpha (0.4f), "SUM" } })
             {
-                g.setColour (c); g.fillRect ((float) lx, view.getBottom() - 14.0f, 12.0f, 2.0f);
-                g.setColour (col::muted); g.drawText (t, lx + 16, (int) view.getBottom() - 19, 90, 12, juce::Justification::left, false);
+                g.setColour (c); g.fillRect ((float) lx, view.getBottom() - 12.0f, 12.0f, 2.0f);
+                g.setColour (col::muted); g.drawText (t, lx + 16, (int) view.getBottom() - 17, 90, 12, juce::Justification::left, false);
                 lx += 100;
             }
             if (ref != nullptr && ! have)
@@ -3657,42 +3757,104 @@ namespace
             }
             hud::brackets (g, view.reduced (4.0f), juce::Colours::white.withAlpha (0.25f), 10.0f);
 
-            // phase dial
-            const float dialY = 492.0f, R = 92.0f;
-            const juce::Point<float> c (20.0f + R + 18.0f, dialY + R + 18.0f);
-            g.setColour (juce::Colour (0xff070809)); g.fillEllipse (c.x - R - 12.0f, c.y - R - 12.0f, (R + 12.0f) * 2.0f, (R + 12.0f) * 2.0f);
+            // 2) phase error over time: free bass vs locked bass (what FOLLOW and GLIDE do)
+            auto ev = juce::Rectangle<float> (16.0f, 456.0f, (float) getWidth() - 32.0f, 150.0f);
+            screen (g, ev, false);
+            auto ep = ev.reduced (14.0f, 22.0f);
+            g.setFont (font (8.6f, true, 0.18f)); g.setColour (col::muted);
+            g.drawText ("PHASE ERROR  -  240 MS", (int) ev.getX() + 12, (int) ev.getY() + 6, 200, 12, juce::Justification::left, false);
+            for (int dgr : { -180, -90, 0, 90, 180 })
+            {
+                const float y = ep.getCentreY() - ep.getHeight() * 0.5f * (float) dgr / 180.0f;
+                g.setColour (juce::Colours::white.withAlpha (dgr == 0 ? 0.22f : 0.07f));
+                g.drawHorizontalLine (juce::roundToInt (y), ep.getX(), ep.getRight());
+                g.setFont (mono (8.0f)); g.setColour (col::muted);
+                g.drawText (juce::String (dgr), (int) ep.getRight() - 30, (int) y - 10, 30, 10, juce::Justification::right, false);
+            }
+            const auto& tr = proc.getKickTrace();
+            const int filled = tr.filled.load();
+            if (filled > 1)
+            {
+                juce::Path pl, pf, pw;
+                for (int i = 0; i < filled; ++i)
+                {
+                    const float x = ep.getX() + ep.getWidth() * (float) i / (float) (wax::KickTrace::n - 1);
+                    auto y = [&] (float dg) { return ep.getCentreY() - ep.getHeight() * 0.5f * juce::jlimit (-180.0f, 180.0f, dg) / 180.0f; };
+                    const float yl = y (tr.locked[(size_t) i].load()), yf = y (tr.free[(size_t) i].load());
+                    const float yw = ep.getBottom() - ep.getHeight() * 0.35f * tr.weight[(size_t) i].load();
+                    if (i == 0) { pl.startNewSubPath (x, yl); pf.startNewSubPath (x, yf); pw.startNewSubPath (x, ep.getBottom()); }
+                    else { pl.lineTo (x, yl); pf.lineTo (x, yf); }
+                    pw.lineTo (x, yw);
+                }
+                pw.lineTo (ep.getX() + ep.getWidth() * (float) (filled - 1) / (float) (wax::KickTrace::n - 1), ep.getBottom()); pw.closeSubPath();
+                g.setColour (col::magenta.withAlpha (0.14f)); g.fillPath (pw);
+                const float dl[] { 4.0f, 3.0f };
+                juce::Path d; juce::PathStrokeType (1.2f).createDashedStroke (d, pf, dl, 2);
+                g.setColour (col::magenta.withAlpha (0.75f)); g.fillPath (d);
+                glowPath (g, pl, col::neon, 1.8f);
+                // mean absolute error inside the window, locked vs free
+                double el = 0, ef = 0, ws = 0;
+                for (int i = 0; i < filled; ++i)
+                {
+                    const double w = tr.weight[(size_t) i].load();
+                    el += w * std::abs (tr.locked[(size_t) i].load()); ef += w * std::abs (tr.free[(size_t) i].load()); ws += w;
+                }
+                if (ws > 1.0e-6)
+                {
+                    g.setFont (mono (10.0f));
+                    g.setColour (col::neon);
+                    g.drawText ("LOCKED " + juce::String (el / ws, 1) + juce::String::fromUTF8 ("\xc2\xb0"), (int) ev.getRight() - 290, (int) ev.getY() + 5, 130, 12, juce::Justification::right, false);
+                    g.setColour (col::magenta);
+                    g.drawText ("FREE " + juce::String (ef / ws, 1) + juce::String::fromUTF8 ("\xc2\xb0"), (int) ev.getRight() - 160, (int) ev.getY() + 5, 140, 12, juce::Justification::right, false);
+                }
+            }
+            else
+            {
+                g.setFont (font (11.0f, false, 0.03f)); g.setColour (col::muted);
+                g.drawText ("Play a note with the transport running to see the error.", ep.toNearestInt(), juce::Justification::centred, false);
+            }
+            lx = (int) ev.getX() + 14;
+            g.setFont (font (8.6f, true, 0.16f));
+            for (auto [c, t] : { std::pair<juce::Colour, const char*> { col::neon, "WITH LOCK" }, { col::magenta, "WITHOUT LOCK" }, { col::magenta.withAlpha (0.5f), "KICK WEIGHT" } })
+            {
+                g.setColour (c); g.fillRect ((float) lx, ev.getBottom() - 12.0f, 12.0f, 2.0f);
+                g.setColour (col::muted); g.drawText (t, lx + 16, (int) ev.getBottom() - 17, 100, 12, juce::Justification::left, false);
+                lx += 120;
+            }
+            hud::brackets (g, ev.reduced (4.0f), juce::Colours::white.withAlpha (0.25f), 10.0f);
+
+            // 3) phase dial + meters
+            const float dialY = 616.0f, R = 62.0f;
+            const juce::Point<float> c (20.0f + R + 14.0f, dialY + R + 14.0f);
+            g.setColour (juce::Colour (0xff070809)); g.fillEllipse (c.x - R - 10.0f, c.y - R - 10.0f, (R + 10.0f) * 2.0f, (R + 10.0f) * 2.0f);
             for (int a = 0; a < 360; a += 15)
             {
-                const float an = juce::degreesToRadians ((float) a), r0 = a % 90 == 0 ? R - 12.0f : R - 5.0f;
+                const float an = juce::degreesToRadians ((float) a), r0 = a % 90 == 0 ? R - 10.0f : R - 4.0f;
                 g.setColour (juce::Colours::white.withAlpha (a % 90 == 0 ? 0.45f : 0.15f));
                 g.drawLine (c.x + std::sin (an) * r0, c.y - std::cos (an) * r0, c.x + std::sin (an) * R, c.y - std::cos (an) * R, 1.0f);
             }
-            g.setFont (mono (8.5f)); g.setColour (col::muted);
-            g.drawText ("0", (int) c.x - 10, (int) (c.y - R - 12.0f) - 2, 20, 10, juce::Justification::centred, false);
-            g.drawText ("180", (int) c.x - 15, (int) (c.y + R + 3.0f), 30, 10, juce::Justification::centred, false);
             const float corr = have ? l.corrDeg.load() : (float) juce::radiansToDegrees (std::remainder (psiL - psiD, wax::kick::twoPi));
             juce::Path arc; arc.addCentredArc (c.x, c.y, R * 0.7f, R * 0.7f, 0.0f, 0.0f, juce::degreesToRadians (corr), true);
-            glowPath (g, arc, col::neon, 2.4f);
-            auto needle = [&] (float deg, juce::Colour cc, float len)
+            glowPath (g, arc, col::neon, 2.2f);
+            auto needle = [&] (float deg, juce::Colour cc, float len2)
             {
                 const float an = juce::degreesToRadians (deg);
-                g.setColour (cc); g.drawLine (c.x, c.y, c.x + std::sin (an) * len, c.y - std::cos (an) * len, 2.0f);
+                g.setColour (cc); g.drawLine (c.x, c.y, c.x + std::sin (an) * len2, c.y - std::cos (an) * len2, 2.0f);
             };
-            needle (0.0f, col::magenta, R - 16.0f);
+            needle (0.0f, col::magenta, R - 14.0f);
             needle (corr, col::neon, R - 4.0f);
-            hud::dot (g, c, col::neon, 2.4f);
-            g.setFont (mono (18.0f)); g.setColour (col::neon);
-            g.drawText ((corr >= 0 ? "+" : "") + juce::String (juce::roundToInt (corr)) + juce::String::fromUTF8 ("\xc2\xb0"), (int) c.x - 50, (int) c.y + 18, 100, 22, juce::Justification::centred, false);
-            g.setFont (font (8.4f, true, 0.18f)); g.setColour (col::muted);
-            g.drawText ("CORRECTION", (int) c.x - 50, (int) c.y + 40, 100, 12, juce::Justification::centred, false);
+            hud::dot (g, c, col::neon, 2.2f);
+            g.setFont (mono (15.0f)); g.setColour (col::neon);
+            g.drawText ((corr >= 0 ? "+" : "") + juce::String (juce::roundToInt (corr)) + juce::String::fromUTF8 ("\xc2\xb0"), (int) c.x - 50, (int) c.y + 12, 100, 18, juce::Justification::centred, false);
+            g.setFont (font (8.0f, true, 0.18f)); g.setColour (col::muted);
+            g.drawText ("START CORRECTION", (int) c.x - 60, (int) c.y + R + 12, 120, 12, juce::Justification::centred, false);
 
-            // match meters and counters
-            const float mx = c.x + R + 36.0f, mw = (float) getWidth() - mx - 20.0f;
+            const float mx = c.x + R + 30.0f, mw = (float) getWidth() - mx - 20.0f;
             auto meter = [&] (float y, const juce::String& t, float v, juce::Colour cc)
             {
                 g.setFont (font (8.6f, true, 0.18f)); g.setColour (col::muted);
                 g.drawText (t, (int) mx, (int) y, (int) mw, 12, juce::Justification::left, false);
-                auto bar = juce::Rectangle<float> (mx, y + 16.0f, mw, 14.0f);
+                auto bar = juce::Rectangle<float> (mx, y + 15.0f, mw, 12.0f);
                 g.setColour (juce::Colour (0xff070809)); g.fillRoundedRectangle (bar, 3.0f);
                 const float pct = juce::jlimit (-1.0f, 1.0f, v);
                 const float cx = bar.getCentreX();
@@ -3707,25 +3869,29 @@ namespace
             float before = l.matchBefore.load(), after = l.matchAfter.load();
             if (! have && ref != nullptr)
             {
-                const auto S = ref->correlate (tb, hz, 0.12, &w);
+                const auto S = ref->correlate (tb, hz, wf, wt, &w);
                 after = (float) (std::abs (S) / juce::jmax (1.0e-9, w));
                 before = (float) (std::real (S * std::polar (1.0, -psiD)) / juce::jmax (1.0e-9, w));
             }
-            meter (dialY + 8.0f, "MATCH WITHOUT LOCK", before, col::magenta);
-            meter (dialY + 52.0f, "MATCH WITH LOCK", after, col::neon);
-            readout (g, { mx, dialY + 100.0f, mw * 0.5f - 4.0f, 46.0f }, "locked", juce::String (locks), col::neon);
-            readout (g, { mx + mw * 0.5f + 4.0f, dialY + 100.0f, mw * 0.5f - 4.0f, 46.0f }, "skipped", juce::String (l.skipped.load()), col::text);
-            readout (g, { mx, dialY + 154.0f, mw, 46.0f }, "bass fundamental", have ? juce::String (hz, 1) + " Hz  " + wax::kick::noteName (hz) : "--", col::cyan);
+            meter (dialY + 2.0f, "MATCH WITHOUT LOCK", before, col::magenta);
+            meter (dialY + 38.0f, "MATCH WITH LOCK", after, col::neon);
+            readout (g, { mx, dialY + 76.0f, mw * 0.5f - 4.0f, 42.0f }, "locked", juce::String (locks), col::neon);
+            readout (g, { mx + mw * 0.5f + 4.0f, dialY + 76.0f, mw * 0.5f - 4.0f, 42.0f }, "skipped", juce::String (l.skipped.load()), col::text);
+            readout (g, { mx, dialY + 124.0f, mw, 42.0f }, "bass fundamental", have ? juce::String (hz, 1) + " Hz  " + wax::kick::noteName (hz) : "--", col::cyan);
 
             g.setColour (col::inkSoft);
-            g.setFont (font (10.5f, false, 0.03f));
-            g.drawFittedText ("At every note-on WaxXpert reads where the kick is on the timeline and starts OSC A, OSC B and SUB so their fundamental follows the kick tail "
-                              "for the next 120 ms (filter phase included). OFFSET moves the kick grid if your kick is nudged; TRIM rotates the result (180 = inverted).",
-                              juce::Rectangle<int> (20, getHeight() - 92, getWidth() - 40, 80), juce::Justification::topLeft, 5, 1.0f);
+            g.setFont (font (10.0f, false, 0.03f));
+            g.drawFittedText ("WIN START/LENGTH pick the piece of the kick (or drag it on the left). Only moments where the kick pitch is near the bass count, so the transient "
+                              "doesn't pull the phase. GLIDE slides a retriggered note into phase (no jump). FOLLOW keeps the bass on the kick while the window lasts.",
+                              juce::Rectangle<int> (20, getHeight() - 30, getWidth() - 40, 28), juce::Justification::topLeft, 2, 0.9f);
         }
     private:
         ModKnob* offset = nullptr;
         ModKnob* trim = nullptr;
+        ModKnob* from = nullptr;
+        ModKnob* len = nullptr;
+        ModKnob* glide = nullptr;
+        ModKnob* follow = nullptr;
         juce::TextButton* lockBtn = nullptr;
         int lastCount = -1;
         bool lastPlaying = false;

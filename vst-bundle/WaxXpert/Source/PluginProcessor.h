@@ -84,9 +84,11 @@ public:
         std::atomic<float> sinceHit { -1.0f }, noteHz { 0.0f }, lockedPsi { 0.0f }, defaultPsi { 0.0f }, corrDeg { 0.0f },
                            matchBefore { 0.0f }, matchAfter { 0.0f }, loopPos { -1.0f }, bpm { 120.0f };
         std::atomic<int> locks { 0 }, skipped { 0 };
-        std::atomic<bool> playing { false };
+        std::atomic<bool> playing { false }, outside { false }, glided { false };
     };
     const KickLive& getKickLive() const noexcept { return kickLive; }
+    const wax::KickTrace& getKickTrace() const noexcept { return kickTrace; }
+    const wax::Voice& getVoice (int i) const noexcept { return voices[(size_t) i]; }   // tests / display
 
     /** Hand-drawn LFO shapes (message thread). Setting one re-renders the table the audio thread reads. */
     const wax::LfoShape& getLfoShape (int l) const noexcept { return lfoShapes[(size_t) l]; }
@@ -146,6 +148,8 @@ private:
     std::vector<std::unique_ptr<wax::kick::Reference>> ownedKicks;   // kept alive while the plugin lives
     juce::String kickPath;
     KickLive kickLive;
+    wax::KickTrace kickTrace;
+    juce::uint32 kickTraceId = 0;
     double blockPpq = 0.0;
     bool blockPlaying = false;
     int eventOffset = 0;

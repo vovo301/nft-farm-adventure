@@ -7,6 +7,7 @@
 #include <complex>
 #include "WaxParams.h"
 #include "WaxTables.h"
+#include "WaxKick.h"
 #include <array>
 
 namespace wax
@@ -108,9 +109,24 @@ namespace wax
         }
     };
 
+    /** KICK LOCK display trace: phase error over the first 240 ms of the last locked note. */
+    struct KickTrace
+    {
+        static constexpr int n = 96;
+        static constexpr double step = 0.0025;                 // seconds per point
+        std::array<std::atomic<float>, n> locked {}, free {}, weight {};
+        std::atomic<juce::uint32> owner { 0 };
+        std::atomic<int> filled { 0 };
+    };
+
     /** Snapshot of everything a voice needs for one audio block (filled by the processor). */
     struct Context
     {
+        // KICK LOCK (set by the processor each block when the lock is on)
+        const kick::Reference* kick = nullptr;
+        double kickFrom = 0.02, kickTo = 0.22, kickGlide = 0.012, kickTrim = 0.0;
+        float kickFollow = 0.7f;
+        KickTrace* kickTrace = nullptr;
         const float* v = nullptr;                              // plain parameter values, P:: order
         std::array<const Wavetable*, numOsc> tables {};
         double sampleRate = 44100.0;
@@ -441,6 +457,9 @@ namespace wax
             pitch = glideFrom ? fromPitch : target;
             if (legato && isActive())
                 return;   // keep envelopes and phases running
+            kt.on = false;
+            prevPhases = phases; prevSub = subPhase;   // KICK LOCK glide continues from here
+            const bool wasSounding = isActive();
 
             randomValue = rng.nextFloat() * 2.0f - 1.0f;
             amp.level = isActive() ? amp.level : 0.0f;
@@ -463,7 +482,7 @@ namespace wax
             if (! isActiveBefore)
                 for (auto& f : filters) f.reset();
             isActiveBefore = true;
-            lastAmp = 0.0f;
+            if (! wasSounding) lastAmp = 0.0f;   // a retrigger keeps its level (no click)
         }
 
         /** KICK LOCK: every unison voice of the oscillator starts at the locked phase
@@ -473,6 +492,24 @@ namespace wax
             for (auto& ph : phases[(size_t) o]) ph = wrap (p);
         }
         void lockSubPhase (float p) noexcept { subPhase = wrap (p); }
+        /** A retriggered, sounding voice: go back to the phases it had before start(). */
+        void restorePrevPhases() noexcept { phases = prevPhases; subPhase = prevSub; }
+        float ampLevel() const noexcept { return isActive() ? amp.level : 0.0f; }
+        float oscPhase (int o) const noexcept { return phases[(size_t) o][0]; }
+        float subPhaseNow() const noexcept { return subPhase; }
+
+        /** KICK LOCK tracking. Path 0/1 = OSC A/B, 2 = SUB. harm = the table's first harmonic
+            (complex); the filter phase is re-evaluated every block from the live cutoff, so
+            Env 2 / matrix / LFO movement of the filter is followed too.
+            glide: the path is already sounding, so it slides into phase instead of jumping. */
+        void beginKickTrack (double kickTime, const std::array<std::complex<double>, 3>& harm,
+                             const std::array<bool, 3>& use, bool glide, juce::uint32 id, const std::array<float, 3>& freeStart)
+        {
+            kt.on = true; kt.t = kickTime; kt.t0 = kickTime; kt.harm = harm; kt.use = use; kt.id = id;
+            for (int k = 0; k < 3; ++k) { kt.catching[(size_t) k] = glide; kt.freeP[(size_t) k] = freeStart[(size_t) k]; }
+        }
+        void endKickTrack() noexcept { kt.on = false; }
+        bool isKickTracking() const noexcept { return kt.on; }
 
         void release() { gate = false; amp.gateOff(); for (auto& e : envs) e.gateOff(); }
         void kill()    { gate = false; amp.kill(); }
@@ -569,6 +606,8 @@ namespace wax
 
                 int ba, bb;
                 busFor (v[b + P::ToF1] > 0.5f, v[b + P::ToF2] > 0.5f, ba, bb);
+                if (kt.on && kt.use[(size_t) o])
+                    steer (c, o, semis, v[b + P::ToF1] > 0.5f, v[b + P::ToF2] > 0.5f, serial, phases[(size_t) o].data(), uni, n);
                 std::fill (other[o], other[o] + n, 0.0f);
                 renderOsc (*c.tables[(size_t) o], o, semis, pos, warpMode, warp, detune, blend, width, uni, level, pan,
                            eco, other[1 - o], bus[ba][0], bus[ba][1], bb >= 0 ? bus[bb][0] : nullptr, bb >= 0 ? bus[bb][1] : nullptr,
@@ -584,6 +623,8 @@ namespace wax
                 const float* t = Library::get().sub()->get ((int) v[P::Sub + P::SWave], Wavetable::mipFor (inc));
                 float gl, gr; panGains (v[P::Sub + P::SPan] * 0.01f, gl, gr);
                 int ba, bb; busFor (v[P::Sub + P::SF1] > 0.5f, v[P::Sub + P::SF2] > 0.5f, ba, bb);
+                if (kt.on && kt.use[2])
+                    steer (c, 2, semis, v[P::Sub + P::SF1] > 0.5f, v[P::Sub + P::SF2] > 0.5f, serial, &subPhase, 1, n);
                 for (int i = 0; i < n; ++i)
                 {
                     const float s = read1 (t, subPhase) * lvl;
@@ -610,6 +651,7 @@ namespace wax
                 if (! on) continue;
                 const float cutN = normFromCutoff (v[b + P::FCut]) + acc[(size_t) d0] + env[1] * v[P::FEnv + f] * 0.01f;
                 const float cutHz = cutoffFromNorm (cutN) * std::pow (2.0f, keyOffset * v[b + P::FKey] * 0.01f / 12.0f);
+                kt.cut[(size_t) f] = cutHz; kt.cutValid = true;
                 filters[(size_t) f].update ((int) v[b + P::FType], cutHz,
                                             juce::jlimit (0.0f, 1.0f, v[b + P::FRes] * 0.01f + acc[(size_t) (d0 + 1)]),
                                             juce::jlimit (0.0f, 1.0f, v[b + P::FDrive] * 0.01f + acc[(size_t) (d0 + 2)]),
@@ -643,6 +685,11 @@ namespace wax
             }
             lastAmp = ampEnd;
             lastAmpMod = velGain * ampMod;
+            if (kt.on)
+            {
+                kt.t += dt;
+                if (c.kick == nullptr || kt.t > juce::jmin (c.kickTo, c.kick->lengthSeconds() - 0.005) + 0.01) kt.on = false;
+            }
             if (! isActive()) isActiveBefore = false;
         }
 
@@ -670,6 +717,89 @@ namespace wax
         }
 
         static inline float wrap (float p) noexcept { return p - std::floor (p); }
+
+        struct KickTrack
+        {
+            bool on = false, cutValid = false;
+            double t = 0.0, t0 = 0.0;
+            std::array<std::complex<double>, 3> harm {};
+            std::array<bool, 3> use {}, catching {};
+            std::array<float, 3> freeP {};
+            std::array<float, numFilters> cut {};
+            juce::uint32 id = 0;
+        } kt;
+
+        /** One control block of KICK LOCK on one path: compares the oscillator's phase with the
+            phase the kick fundamental asks for at this moment and moves it a little - never a jump.
+            While catching (a retriggered, sounding voice) it slides at the Glide rate; after that it
+            follows the kick with a strength set by Follow x the kick weight (window, level, pitch
+            match), limited to a few cents so it is heard as phase, not as pitch. */
+        void steer (const Context& c, int path, float semis, bool f1, bool f2, bool serial, float* ph, int uni, int n) noexcept
+        {
+            const auto* ref = c.kick;
+            if (ref == nullptr) { kt.on = false; return; }
+            const double sr = c.sampleRate, dt = (double) n / sr;
+            const double hz = 440.0 * std::pow (2.0, ((double) semis - 69.0) / 12.0);
+            const float* v = c.v;
+
+            auto resp = [&] (int f)
+            {
+                const int b = P::filt (f);
+                if (v[b + P::FOn] < 0.5f) return std::complex<double> (1.0, 0.0);
+                float cut = kt.cut[(size_t) f];
+                if (! kt.cutValid)
+                    cut = cutoffFromNorm (normFromCutoff (v[b + P::FCut])) * std::pow (2.0f, ((float) note - 60.0f) * v[b + P::FKey] * 0.01f / 12.0f);
+                return filterResponse ((int) v[b + P::FType], cut, v[b + P::FRes] * 0.01f, v[b + P::FMix] * 0.01f, hz, sr);
+            };
+            std::complex<double> path2 (1.0, 0.0);
+            if (f1 && serial) path2 = resp (1) * resp (0);
+            else if (f1 && f2) path2 = resp (0) + resp (1);
+            else if (f1) path2 = resp (0);
+            else if (f2) path2 = resp (1);
+            const auto sys = kt.harm[(size_t) path] * path2;
+            if (std::abs (sys) < 1.0e-6) return;
+
+            // where the oscillator should be now (cycles)
+            const double want = (ref->phaseAt (kt.t) + c.kickTrim - std::arg (sys)) / kick::twoPi;
+            const int r = (uni - 1) / 2;
+            double err = std::remainder (want - (double) ph[r], 1.0);
+            const double errFree = std::remainder (want - (double) kt.freeP[(size_t) path], 1.0);
+            kt.freeP[(size_t) path] = wrap (kt.freeP[(size_t) path] + (float) (hz * dt));
+
+            double delta = 0.0;
+            const double w = ref->weight (kt.t, hz, c.kickFrom, c.kickTo);
+            if (kt.catching[(size_t) path])
+            {
+                const double lim = c.kickGlide <= 1.0e-4 ? 1.0 : 0.5 * dt / c.kickGlide;   // half a cycle per Glide
+                delta = juce::jlimit (-lim, lim, err);
+                if (std::abs (err - delta) < 0.004) kt.catching[(size_t) path] = false;
+            }
+            else if (c.kickFollow > 0.0f && w > 0.0)
+            {
+                const double g = (1.0 - std::exp (-dt / 0.012)) * (double) c.kickFollow * juce::jmin (1.0, w * 1.6);
+                const double cents = 20.0 + 100.0 * (double) c.kickFollow;   // 90 cents at the default 70 %
+                const double lim = hz * dt * (std::pow (2.0, cents / 1200.0) - 1.0);
+                delta = juce::jlimit (-lim, lim, err * g);
+            }
+            if (delta != 0.0)
+                for (int u = 0; u < uni; ++u) ph[u] = wrap (ph[u] + (float) delta);
+            err -= delta;
+
+            // display trace (first reported path of the newest locked note)
+            if (auto* tr = c.kickTrace)
+                if (tr->owner.load (std::memory_order_relaxed) == kt.id && path == firstPath())
+                {
+                    const int idx = (int) ((kt.t - kt.t0) / KickTrace::step);
+                    if (idx >= 0 && idx < KickTrace::n)
+                    {
+                        tr->locked[(size_t) idx].store ((float) (err * 360.0), std::memory_order_relaxed);
+                        tr->free[(size_t) idx].store ((float) (errFree * 360.0), std::memory_order_relaxed);
+                        tr->weight[(size_t) idx].store ((float) w, std::memory_order_relaxed);
+                        tr->filled.store (juce::jmax (tr->filled.load (std::memory_order_relaxed), idx + 1), std::memory_order_relaxed);
+                    }
+                }
+        }
+        int firstPath() const noexcept { for (int k = 0; k < 3; ++k) if (kt.use[(size_t) k]) return k; return -1; }
 
         void renderOsc (const Wavetable& tbl, int o, float semis, float pos, int warpMode, float warp, float detune, float blend,
                         float width, int uni, float level, float pan, bool eco, const float* mod,
@@ -800,7 +930,8 @@ namespace wax
         std::array<Lfo, numLfos> lfos;
         std::array<VoiceFilter, numFilters> filters;
         std::array<bool, numFilters> filterOn {};
-        std::array<std::array<float, maxUnison>, numOsc> phases {};
+        std::array<std::array<float, maxUnison>, numOsc> phases {}, prevPhases {};
+        float prevSub = 0.0f;
         std::array<std::array<float, 6>, 2> noiseState {};
         std::array<float, dstCount> acc {};
         float other[2][ctrlBlock] {};

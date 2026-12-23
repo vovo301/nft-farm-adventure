@@ -525,6 +525,112 @@ int main (int argc, char** argv)
         check (p.getKickLive().locks.load() == before, "lock waits for the transport");
         head.playing = true;
 
+        // ---- precision upgrades ----
+        // A) bass off the kick pitch (A1 55 Hz on a ~51 Hz tail): FOLLOW keeps it on the kick for the whole window
+        auto longCorr = [&] (double tb, int noteNum, double measure)
+        {
+            const int noteAt = (int) std::round ((2.0 * beat + tb) * sr);
+            const int total = noteAt + (int) ((measure + 0.02) * sr);
+            std::vector<float> out;
+            juce::AudioBuffer<float> buf (2, block);
+            for (int start = 0; start < total; start += block)
+            {
+                const int n = juce::jmin (block, total - start);
+                buf.setSize (2, n, false, false, true);
+                head.ppq = (double) start / sr * bpm / 60.0;
+                juce::MidiBuffer midi;
+                if (noteAt >= start && noteAt < start + n) midi.addEvent (juce::MidiMessage::noteOn (1, noteNum, (juce::uint8) 100), noteAt - start);
+                p.processBlock (buf, midi);
+                for (int i = 0; i < n; ++i) out.push_back (buf.getSample (0, i));
+            }
+            // compare with the kick's fundamental only (what the lock aims at), over the window
+            const int a = noteAt + (int) (0.003 * sr), len = (int) (measure * sr);
+            std::vector<float> k ((size_t) len);
+            for (int i = 0; i < len; ++i)
+            {
+                const double t = std::fmod ((double) (a + i) / sr, beat);
+                const int idx = ref->pre + (int) (t * wax::kick::refRate);
+                k[(size_t) i] = idx < (int) ref->fund.size() ? ref->fund[(size_t) idx] : 0.0f;
+            }
+            juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, noteNum), 0);
+            buf.setSize (2, block, false, false, true);
+            for (int i = 0; i < 40; ++i) { p.processBlock (buf, off); off.clear(); }
+            return corr (out.data() + a, k.data(), len);
+        };
+        set (p, "kickOn", 1.0f); set (p, "aPhase", 0.0f);
+        set (p, "kickFrom", 40.0f); set (p, "kickLen", 220.0f);
+        set (p, "kickFollow", 0.0f);
+        const double noFollow = longCorr (0.06, 33, 0.2);
+        set (p, "kickFollow", 100.0f);
+        const double withFollow = longCorr (0.06, 33, 0.2);
+        std::printf ("    55 Hz bass on a 51 Hz kick, 200 ms: start-only lock %.3f, with FOLLOW %.3f\n", noFollow, withFollow);
+        check (withFollow > 0.75 && withFollow > noFollow + 0.2,
+               "FOLLOW keeps an off-pitch bass on the kick for the whole window (" + juce::String (noFollow, 2) + " -> " + juce::String (withFollow, 2) + ")");
+        set (p, "kickFollow", 0.0f);
+        const double nearNo = longCorr (0.1, 32, 0.2);
+        set (p, "kickFollow", 70.0f);
+        const double nearYes = longCorr (0.1, 32, 0.2);
+        std::printf ("    52 Hz bass (tuned near the kick), 200 ms: start-only %.3f, FOLLOW 70 %% %.3f\n", nearNo, nearYes);
+        check (nearYes > 0.9 && nearYes > nearNo + 0.03, "FOLLOW tightens a bass tuned near the kick (" + juce::String (nearNo, 2) + " -> " + juce::String (nearYes, 2) + ")");
+        set (p, "kickFollow", 70.0f);
+
+        // B) a much louder transient doesn't move the lock
+        {
+            juce::AudioBuffer<float> loud (2, loopLen);
+            for (int i = 0; i < loopLen; ++i)
+            {
+                const double t = std::fmod ((double) i / sr, beat);
+                const float click = t < 0.006 ? 5.0f * (float) std::sin (juce::MathConstants<double>::twoPi * 900.0 * t) * (float) (1.0 - t / 0.006) : 0.0f;
+                const float s2 = kickSample (t) + click;
+                loud.setSample (0, i, s2); loud.setSample (1, i, s2);
+            }
+            WaxXpertAudioProcessor p2;
+            p2.prepareToPlay (sr, block);
+            p2.loadKickLoop (loud, sr, "loud click");
+            const auto* r2 = p2.getKickRef();
+            const double f = 49.0;
+            double w1 = 0, w2 = 0;
+            const auto S1 = ref->correlate (0.03, f, 0.02, 0.22, &w1);
+            const auto S2 = r2->correlate (0.03, f, 0.02, 0.22, &w2);
+            const double dDeg = std::abs (juce::radiansToDegrees (std::remainder (std::arg (S1) - std::arg (S2), wax::kick::twoPi)));
+            check (dDeg < 8.0, "a 5x louder transient moves the locked phase only " + juce::String (dDeg, 1) + " deg");
+        }
+
+        // C) retriggering a sounding note: GLIDE slides into phase, no jump
+        {
+            set (p, "mono", 1.0f); set (p, "legato", 0.0f); set (p, "glide", 0.0f);
+            auto retrigger = [&] (float glideMs)   // largest per-block deviation of OSC A's phase from its normal advance
+            {
+                set (p, "kickGlide", glideMs); set (p, "kickTrim", 0.0f);
+                const int n1 = (int) std::round ((2.0 * beat + 0.08) * sr);
+                const int n2 = (int) std::round ((3.0 * beat + 0.08) * sr);
+                const int total = n2 + (int) (0.08 * sr), cb = 16;
+                const double inc = 440.0 * std::pow (2.0, (31.0 - 69.0) / 12.0) / sr * cb;
+                juce::AudioBuffer<float> buf (2, cb);
+                double worst = 0.0, prev = -1.0;
+                for (int start = 0; start < total; start += cb)
+                {
+                    head.ppq = (double) start / sr * bpm / 60.0;
+                    juce::MidiBuffer midi;
+                    if (n1 >= start && n1 < start + cb) midi.addEvent (juce::MidiMessage::noteOn (1, 31, (juce::uint8) 100), n1 - start);
+                    if (n2 >= start && n2 < start + cb) { set (p, "kickTrim", 180.0f); midi.addEvent (juce::MidiMessage::noteOn (1, 31, (juce::uint8) 100), n2 - start); }
+                    p.processBlock (buf, midi);
+                    const double ph = p.getVoice (0).oscPhase (0);
+                    if (start > n2 - 40 * cb && prev >= 0.0)
+                        worst = juce::jmax (worst, std::abs (std::remainder (ph - prev - inc, 1.0)));
+                    prev = ph;
+                }
+                juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, 31), 0);
+                buf.setSize (2, block, false, false, true);
+                for (int i = 0; i < 60; ++i) { p.processBlock (buf, off); off.clear(); }
+                return (float) (worst * 360.0);
+            };
+            const float jump = retrigger (0.0f), smooth = retrigger (12.0f);
+            std::printf ("    retrigger needing a 180 deg correction: biggest phase step %.1f deg without glide, %.2f deg per 16 samples with 12 ms glide\n", jump, smooth);
+            check (jump > 25.0f && smooth < 6.0f, "GLIDE turns the phase jump of a retrigger into a slide (" + juce::String (jump, 0) + " deg step -> " + juce::String (smooth, 1) + " deg per 0.33 ms)");
+            set (p, "mono", 0.0f); set (p, "kickTrim", 0.0f);
+        }
+
         // presets keep the lock settings; sessions keep the loop
         set (p, "kickOn", 1.0f); set (p, "kickOffset", 3.5f);
         p.setCurrentProgram (2);

@@ -50,7 +50,7 @@ namespace wax
         constexpr int stepOn (int i)   { return Arp + arpN + i; }
         constexpr int stepNote (int i) { return Arp + arpN + numSteps + i; }
         constexpr int stepVel (int i)  { return Arp + arpN + 2 * numSteps + i; }
-        enum KickK { KOn, KOffset, KTrim, kickN };
+        enum KickK { KOn, KOffset, KTrim, KFrom, KLen, KGlide, KFollow, kickN };
         constexpr int Kick           = Arp + arpN + 3 * numSteps;
         enum FEnvK { F1Env, F2Env, fenvN };              // Env 2 -> cutoff shortcut (above each cutoff knob)
         constexpr int FEnv           = Kick + kickN;
@@ -352,6 +352,14 @@ namespace wax
         addB ("kickOn", "Kick Lock", false);
         addF ("kickOffset", "Kick Offset", NormalisableRange<float> (-50.0f, 50.0f, 0.1f), 0.0f, [] (float v, int) { return String (v, 1) + " ms"; });
         addF ("kickTrim", "Kick Phase Trim", NormalisableRange<float> (-180.0f, 180.0f, 1.0f), 0.0f, [] (float v, int) { return String (juce::roundToInt (v)) + juce::String::fromUTF8 ("\xc2\xb0"); });
+        // the piece of the kick the bass is aligned to (ms after the hit), 0.1 ms steps
+        auto msText = [] (float v, int) { return String (v, 1) + " ms"; };
+        addF ("kickFrom", "Kick Window Start", NormalisableRange<float> (0.0f, 300.0f, 0.1f), 20.0f, msText);
+        addF ("kickLen", "Kick Window Length", NormalisableRange<float> (10.0f, 500.0f, 0.1f, 0.6f), 200.0f, msText);
+        // how the correction is applied: glide = time to slide into phase when a sounding note is
+        // retriggered (no jump); follow = how hard the bass is held on the kick while the window lasts
+        addF ("kickGlide", "Kick Lock Glide", NormalisableRange<float> (0.0f, 80.0f, 0.1f), 12.0f, msText);
+        addF ("kickFollow", "Kick Follow", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 70.0f, xpert::pctText);
         // filter envelope shortcut: Env 2 -> cutoff, 100 % = the whole 20 Hz - 20 kHz range
         addF ("f1Env", "F1 Env 2 > Cutoff", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, bipctText);
         addF ("f2Env", "F2 Env 2 > Cutoff", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, bipctText);

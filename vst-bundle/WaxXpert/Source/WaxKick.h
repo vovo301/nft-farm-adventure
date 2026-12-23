@@ -60,26 +60,62 @@ namespace wax::kick
             return (pos - last) * 60.0 / bpm;
         }
 
-        /** sum of a(t) e^{i(phi_k(t0 + t) - 2 pi hz t)} over the window: its angle is the
-            start phase (radians, cosine convention) a sinusoid at hz needs to follow the kick. */
-        std::complex<double> correlate (double t0, double freq, double window, double* weight = nullptr) const noexcept
+        /** Interpolated unwrapped fundamental phase (radians), amplitude and frequency at
+            kick time t (seconds after the hit). */
+        double phaseAt (double t) const noexcept
         {
+            const double x = (double) pre + t * refRate;
+            const int i = juce::jlimit (0, juce::jmax (0, (int) phase.size() - 2), (int) std::floor (x));
+            const double f = juce::jlimit (0.0, 1.0, x - (double) i);
+            return phase.empty() ? 0.0 : phase[(size_t) i] + f * (phase[(size_t) i + 1] - phase[(size_t) i]);
+        }
+        float hzAt (double t) const noexcept
+        {
+            const int i = pre + (int) (t * refRate);
+            return i >= 0 && i < (int) hz.size() ? hz[(size_t) i] : 0.0f;
+        }
+
+        /** How much the kick at time t should steer a bass at bassHz (0..1):
+              - inside the chosen window [from, to], with 3 ms soft edges
+              - in proportion to the fundamental's level (relative to its peak)
+              - only where the kick's own pitch is near the bass: the transient and the early
+                pitch sweep (far above the bass) get ~0 weight however loud they are. */
+        double weight (double t, double bassHz, double from, double to) const noexcept
+        {
+            if (t < from || t > to || peakAmp <= 0.0f) return 0.0;
+            const double edge = 0.003;
+            double g = 1.0;
+            if (t - from < edge) g *= 0.5 - 0.5 * std::cos (juce::MathConstants<double>::pi * (t - from) / edge);
+            if (to - t < edge)   g *= 0.5 - 0.5 * std::cos (juce::MathConstants<double>::pi * (to - t) / edge);
+            const double a = (double) ampAt (t) / (double) peakAmp;
+            const double sigma = juce::jmax (5.0, 0.2 * bassHz);
+            const double d = ((double) hzAt (t) - bassHz) / sigma;
+            return g * a * std::exp (-d * d);
+        }
+
+        /** Weighted sum of e^{i(phi_k(t) - 2 pi hz (t - t0))} over the window, from the note
+            start t0 on. Its angle is the start phase (radians, cosine convention) a sinusoid at
+            hz needs to follow the kick where it matters. If the note starts after the window,
+            the tail right after the note is used instead (outside = true). */
+        std::complex<double> correlate (double t0, double freq, double from, double to,
+                                        double* weightOut = nullptr, bool* outside = nullptr) const noexcept
+        {
+            const double len = lengthSeconds();
+            to = juce::jmin (to, len - 0.002);
+            bool out = false;
+            double a = juce::jmax (t0, from), b = to;
+            if (b - a < 0.008) { out = true; a = t0; b = juce::jmin (len - 0.002, t0 + 0.12); from = a; to = b; }
             std::complex<double> s {};
             double w = 0.0;
-            const int i0 = pre + (int) std::floor (t0 * refRate);
-            const int n = (int) (window * refRate);
-            const double frac = t0 * refRate - std::floor (t0 * refRate);
-            for (int j = 0; j < n; j += 2)
+            for (double t = a; t <= b; t += 2.0 / refRate)
             {
-                const int i = i0 + j;
-                if (i < 0) continue;
-                if (i + 1 >= (int) phase.size()) break;
-                const double ph = phase[(size_t) i] + frac * (phase[(size_t) i + 1] - phase[(size_t) i]);
-                const double a = amp[(size_t) i];
-                s += std::polar (a, ph - twoPi * freq * (double) j / refRate);
-                w += a;
+                const double k = weight (t, freq, from, to);
+                if (k <= 1.0e-6) continue;
+                s += std::polar (k, phaseAt (t) - twoPi * freq * (t - t0));
+                w += k;
             }
-            if (weight != nullptr) *weight = w;
+            if (weightOut != nullptr) *weightOut = w;
+            if (outside != nullptr) *outside = out;
             return s;
         }
 

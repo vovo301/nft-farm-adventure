@@ -153,10 +153,17 @@ void WaxXpertAudioProcessor::clearKickLoop()
     kickPath = {};
 }
 
-/** Starts the new voice's oscillators in phase with the kick tail sounding at this moment. */
+/** KICK LOCK at note-on.
+    1. Finds the start phase that best follows the kick inside the chosen window, weighting each
+       moment by the kick level AND by how close the kick's pitch is to the bass: the transient and
+       the early pitch sweep don't pull the result however loud they are.
+    2. A silent voice starts directly at that phase; a sounding voice (retrigger) keeps its phase
+       and glides into place, so there is never a jump.
+    3. The voice then keeps following the kick while the window lasts (see Voice::steer). */
 void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
 {
     const float* v = values.data();
+    vc.endKickTrack();
     if (v[wax::P::Kick + wax::P::KOn] < 0.5f) return;
     const auto* ref = kickRef.load();
     if (ref == nullptr) return;
@@ -166,7 +173,9 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
     const double beats = blockPpq + (double) eventOffset / sampleRate * bpm / 60.0
                          - (double) v[wax::P::Kick + wax::P::KOffset] * 0.001 * bpm / 60.0;
     const double tb = ref->secondsSinceHit (beats, bpm);
-    if (tb < 0.0 || tb > ref->lengthSeconds() - 0.02 || ref->ampAt (tb) < ref->peakAmp * 0.02f)
+    const double from = v[wax::P::Kick + wax::P::KFrom] * 0.001;
+    const double to = from + v[wax::P::Kick + wax::P::KLen] * 0.001;
+    if (tb < 0.0 || tb > ref->lengthSeconds() - 0.02)
     {
         kickLive.sinceHit.store ((float) tb); kickLive.skipped.fetch_add (1);
         return;
@@ -174,7 +183,8 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
     const double trim = juce::degreesToRadians ((double) v[wax::P::Kick + wax::P::KTrim]);
     const float startPitch = vc.getPitch();
     const bool serial = v[wax::P::FRoute] > 0.5f;
-    const double window = 0.12;
+    const bool sounding = vc.ampLevel() > 0.02f && v[wax::P::Kick + wax::P::KGlide] > 0.05f;
+    if (sounding) vc.restorePrevPhases();   // no jump: glide from where the wave is
 
     auto filterPath = [&] (bool f1, bool f2, double hz)
     {
@@ -188,35 +198,40 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
         };
         if (f1 && serial) return resp (1) * resp (0);
         if (f1 && f2) return resp (0) + resp (1);
-        if (f1) return serial ? resp (1) * resp (0) : resp (0);
+        if (f1) return resp (0);
         if (f2) return resp (1);
         return std::complex<double> (1.0, 0.0);
     };
 
     // returns the start phase (cycles) and fills the readout
+    bool outsideWin = false;
     auto solve = [&] (double hz, std::complex<double> sys, float defaultBase, bool report, float& out) -> bool
     {
         if (std::abs (sys) < 1.0e-6 || hz <= 0.0) return false;
         double w = 0.0;
-        const auto S = ref->correlate (tb, hz, window, &w);
-        if (w <= 0.0 || std::abs (S) < 1.0e-9) return false;
+        bool outside = false;
+        const auto S = ref->correlate (tb, hz, from, to, &w, &outside);
+        if (w <= 1.0e-3 || std::abs (S) < 1.0e-9) return false;
         const double psi = std::arg (S) + trim;                     // wanted phase of the bass fundamental
         const double p = (psi - std::arg (sys)) / wax::kick::twoPi;
         out = (float) (p - std::floor (p));
         if (report)
         {
+            outsideWin = outside;
             const double defPsi = wax::kick::twoPi * defaultBase + std::arg (sys);
             kickLive.noteHz.store ((float) hz);
             kickLive.lockedPsi.store ((float) psi);
             kickLive.defaultPsi.store ((float) defPsi);
-            double d = std::remainder (psi - defPsi, wax::kick::twoPi);
-            kickLive.corrDeg.store ((float) juce::radiansToDegrees (d));
+            kickLive.corrDeg.store ((float) juce::radiansToDegrees (std::remainder (psi - defPsi, wax::kick::twoPi)));
             kickLive.matchAfter.store ((float) (std::real (S * std::polar (1.0, -psi)) / w));
             kickLive.matchBefore.store ((float) (std::real (S * std::polar (1.0, -defPsi)) / w));
         }
         return true;
     };
 
+    std::array<std::complex<double>, 3> harm {};
+    std::array<bool, 3> use {};
+    std::array<float, 3> freeStart {};
     bool reported = false, any = false;
     for (int o = 0; o < wax::numOsc; ++o)
     {
@@ -233,7 +248,13 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
         const auto sys = h * filterPath (v[b + wax::P::ToF1] > 0.5f, v[b + wax::P::ToF2] > 0.5f, hz);
         const float base = v[b + wax::P::Phase] / 360.0f;
         float p = 0.0f;
-        if (solve (hz, sys, base, ! reported, p)) { vc.lockOscPhase (o, p); reported = true; any = true; }
+        if (solve (hz, sys, base, ! reported, p))
+        {
+            freeStart[(size_t) o] = sounding ? vc.oscPhase (o) : base;
+            if (! sounding) vc.lockOscPhase (o, p);
+            harm[(size_t) o] = h; use[(size_t) o] = true;
+            reported = true; any = true;
+        }
     }
     if (v[wax::P::Sub + wax::P::SOn] > 0.5f)
     {
@@ -241,10 +262,28 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
         const double hz = 440.0 * std::pow (2.0, (startPitch + 12.0f * v[wax::P::Sub + wax::P::SOct] - 69.0) / 12.0);
         const auto sys = h * filterPath (v[wax::P::Sub + wax::P::SF1] > 0.5f, v[wax::P::Sub + wax::P::SF2] > 0.5f, hz);
         float p = 0.0f;
-        if (solve (hz, sys, 0.0f, ! reported, p)) { vc.lockSubPhase (p); reported = true; any = true; }
+        if (solve (hz, sys, 0.0f, ! reported, p))
+        {
+            freeStart[2] = sounding ? vc.subPhaseNow() : 0.0f;
+            if (! sounding) vc.lockSubPhase (p);
+            harm[2] = h; use[2] = true;
+            reported = true; any = true;
+        }
     }
     kickLive.sinceHit.store ((float) tb);
-    if (any) kickLive.locks.fetch_add (1);
+    kickLive.outside.store (outsideWin);
+    if (! any) { kickLive.skipped.fetch_add (1); return; }
+
+    const auto id = ++kickTraceId;
+    for (int i = 0; i < wax::KickTrace::n; ++i)
+    {
+        kickTrace.locked[(size_t) i].store (0.0f); kickTrace.free[(size_t) i].store (0.0f); kickTrace.weight[(size_t) i].store (0.0f);
+    }
+    kickTrace.filled.store (0);
+    kickTrace.owner.store (id);
+    vc.beginKickTrack (tb, harm, use, sounding, id, freeStart);
+    kickLive.glided.store (sounding);
+    kickLive.locks.fetch_add (1);
 }
 
 juce::String WaxXpertAudioProcessor::getUserWavetableName (int osc) const
@@ -576,6 +615,16 @@ void WaxXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         kickLive.loopPos.store ((float) (lp < 0.0 ? lp + kr->loopBeats : lp));
     }
     else kickLive.loopPos.store (-1.0f);
+    {
+        const float* kv = values.data() + wax::P::Kick;
+        ctx.kick = kv[wax::P::KOn] > 0.5f ? kickRef.load() : nullptr;
+        ctx.kickFrom = kv[wax::P::KFrom] * 0.001;
+        ctx.kickTo = ctx.kickFrom + kv[wax::P::KLen] * 0.001;
+        ctx.kickGlide = kv[wax::P::KGlide] * 0.001;
+        ctx.kickTrim = juce::degreesToRadians ((double) kv[wax::P::KTrim]);
+        ctx.kickFollow = kv[wax::P::KFollow] * 0.01f;
+        ctx.kickTrace = &kickTrace;
+    }
     ctx.wheel = wheel; ctx.after = after; ctx.bend = bend;
 
     const float glideT = values[wax::P::Voice + wax::P::Glide];
