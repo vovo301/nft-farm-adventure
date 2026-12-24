@@ -1,4 +1,4 @@
-# WaxXpert 1.5.6 — sintetizador wavetable (VST3)
+# WaxXpert 1.5.7 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
@@ -156,7 +156,7 @@ Os presets do usuário ficam em `%APPDATA%\YourCompany\WaxXpert\Presets`.
 
 ## Compilar no Windows
 
-Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.6.exe`.
+Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.7.exe`.
 
 ## Ainda não incluído (próximas versões)
 

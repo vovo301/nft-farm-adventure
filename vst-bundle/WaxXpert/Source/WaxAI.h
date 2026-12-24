@@ -472,7 +472,7 @@ namespace wax::ai
     //  Plain HTTP over a socket, for Ollama on this computer. The system web stack (WinINet on Windows)
     //  applies proxy / browser settings that can refuse or misroute even 127.0.0.1; a direct socket can't.
     //==========================================================================
-    struct HttpResult { int status = 0; juce::String body; };
+    struct HttpResult { int status = 0; juce::String body; bool connected = false, timedOut = false; };
 
     inline bool splitHost (const juce::String& url, juce::String& hostOut, int& portOut)
     {
@@ -497,6 +497,7 @@ namespace wax::ai
         if (! splitHost (url, host, port)) return r;
         juce::StreamingSocket sock;
         if (! sock.connect (host, port, connectMs)) return r;
+        r.connected = true;
 
         juce::MemoryOutputStream req;
         const juce::MemoryBlock payload (body.toRawUTF8(), body.getNumBytesAsUTF8());
@@ -519,7 +520,7 @@ namespace wax::ai
         for (;;)
         {
             if (shouldStop && shouldStop()) return r;
-            if (juce::Time::getMillisecondCounter() > deadline) return r;
+            if (juce::Time::getMillisecondCounter() > deadline) { r.timedOut = true; return r; }
             const int ready = sock.waitUntilReady (true, 200);
             if (ready < 0) break;
             if (ready == 0) continue;
@@ -631,7 +632,15 @@ namespace wax::ai
             if (progress && pieces > 0 && now - lastReport > 500) { lastReport = now; progress ("Writing the patch... " + juce::String (pieces) + " tokens"); }
         };
         auto res = socketHttp (host, "POST", "/api/chat", body, 5000, 600000, shouldStop, onBytes);
-        if (res.status == 0 && ! shouldStop())
+        if (res.timedOut)
+        {
+            if (statusOut != nullptr) *statusOut = 0;
+            Reply r;
+            r.error = "Ollama took the request but sent nothing for 10 minutes: this PC is too slow or short on memory for " + modelName
+                    + ". Use a smaller model: in cmd run  ollama pull qwen3:4b  (or qwen3:1.7b on 8 GB of RAM), then pick it in MODEL.";
+            return r;
+        }
+        if (res.status == 0 && ! res.connected && ! shouldStop())   // the socket could not connect: try the system web stack
         {
             int status = 0;
             auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
@@ -653,7 +662,24 @@ namespace wax::ai
                              std::function<void (const juce::String&)> onRetry = {})
     {
         int status = 0; juce::String raw;
-        if (onRetry) onRetry ("Loading the model and reading the request...");
+        {
+            // load the model first (empty prompt): it tells "can't load it" apart from "slow to answer"
+            if (onRetry) onRetry ("Loading " + modelName + " into memory...");
+            const auto t0 = juce::Time::getMillisecondCounter();
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("model", modelName); o->setProperty ("prompt", ""); o->setProperty ("keep_alive", "30m"); o->setProperty ("stream", false);
+            const auto load = socketHttp (host, "POST", "/api/generate", juce::JSON::toString (juce::var (o), true), 5000, 300000, shouldStop);
+            if (shouldStop()) return {};
+            if (load.timedOut)
+            {
+                Reply r;
+                r.error = "Ollama could not load " + modelName + " in 5 minutes: this PC probably does not have enough free memory for it. "
+                          "Close other programs, or use a smaller model: in cmd run  ollama pull qwen3:4b  (or qwen3:1.7b on 8 GB of RAM), then pick it in MODEL.";
+                return r;
+            }
+            if (load.status == 404) return parseOllama (404, load.body, modelName);
+            if (onRetry) onRetry ("Model loaded in " + juce::String ((juce::Time::getMillisecondCounter() - t0) / 1000) + " s - reading the request...");
+        }
         auto r = callOllamaOnce (host, modelName, body, shouldStop, &status, &raw, onRetry);
         for (int step = 1; step <= 2 && ! r.ok && ! shouldStop() && ollamaCrashed (status, raw); ++step)
         {
