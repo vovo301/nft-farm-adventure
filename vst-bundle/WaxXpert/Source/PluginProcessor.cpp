@@ -180,6 +180,7 @@ wax::gen::PromptResult WaxXpertAudioProcessor::generateFromPrompt (const juce::S
     parameters.state.setProperty ("presetName", res.preset.name, nullptr);
     parameters.state.setProperty ("factoryIndex", -1, nullptr);
     presetManager.syncFromState();
+    resetKickCal();
     lastPrompt = res;
     lastPromptText = prompt.trim();
     return res;
@@ -348,6 +349,7 @@ bool WaxXpertAudioProcessor::applyDesign (const juce::var& d, const juce::String
     parameters.state.setProperty ("presetName", res.preset.name, nullptr);
     parameters.state.setProperty ("factoryIndex", -1, nullptr);
     presetManager.syncFromState();
+    resetKickCal();
     lastPrompt = res;
     lastPromptText = prompt.trim();
     return true;
@@ -434,6 +436,8 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
 
     // returns the start phase (cycles) and fills the readout
     bool outsideWin = false;
+    finishKickMeasure();
+    const double cal = kickCalFor (vc.note);
     auto solve = [&] (double hz, std::complex<double> sys, float defaultBase, bool report, float& out) -> bool
     {
         if (std::abs (sys) < 1.0e-6 || hz <= 0.0) return false;
@@ -442,7 +446,7 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
         const auto S = ref->correlate (tb, hz, from, to, &w, &outside);
         if (w <= 1.0e-3 || std::abs (S) < 1.0e-9) return false;
         const double psi = std::arg (S) + trim;                     // wanted phase of the bass fundamental
-        const double p = (psi - std::arg (sys)) / wax::kick::twoPi;
+        const double p = (psi - std::arg (sys) - cal) / wax::kick::twoPi;   // cal: learned from the real output
         out = (float) (p - std::floor (p));
         if (report)
         {
@@ -461,6 +465,7 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
     std::array<std::complex<double>, 3> harm {};
     std::array<bool, 3> use {};
     std::array<float, 3> freeStart {};
+    std::array<double, 3> pathHz {}, sysArg {};
     bool reported = false, any = false;
     for (int o = 0; o < wax::numOsc; ++o)
     {
@@ -481,7 +486,7 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
         {
             freeStart[(size_t) o] = sounding ? vc.oscPhase (o) : base;
             if (! sounding) vc.lockOscPhase (o, p);
-            harm[(size_t) o] = h; use[(size_t) o] = true;
+            harm[(size_t) o] = h; use[(size_t) o] = true; pathHz[(size_t) o] = hz; sysArg[(size_t) o] = std::arg (sys);
             reported = true; any = true;
         }
     }
@@ -495,7 +500,7 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
         {
             freeStart[2] = sounding ? vc.subPhaseNow() : 0.0f;
             if (! sounding) vc.lockSubPhase (p);
-            harm[2] = h; use[2] = true;
+            harm[2] = h; use[2] = true; pathHz[2] = hz; sysArg[2] = std::arg (sys);
             reported = true; any = true;
         }
     }
@@ -510,9 +515,105 @@ void WaxXpertAudioProcessor::applyKickLock (wax::Voice& vc)
     }
     kickTrace.filled.store (0);
     kickTrace.owner.store (id);
-    vc.beginKickTrack (tb, harm, use, sounding, id, freeStart);
+    vc.beginKickTrack (tb, harm, use, sounding, id, freeStart, sysArg);
+    vc.setKickAdj (cal);
+    if (! sounding) vc.warmFilters (v, harm, use, pathHz, sampleRate);   // start with the filters settled
     kickLive.glided.store (sounding);
     kickLive.locks.fetch_add (1);
+}
+
+//==============================================================================
+double WaxXpertAudioProcessor::kickCalFor (int note) const noexcept
+{
+    if (note < 0 || note > 127) return 0.0;
+    if (kickCalValid[(size_t) note]) return kickCal[(size_t) note];
+    for (int d = 1; d <= 12; ++d)   // the phase an FX adds changes slowly with pitch: borrow a neighbour
+        for (int s : { note - d, note + d })
+            if (s >= 0 && s < 128 && kickCalValid[(size_t) s]) return kickCal[(size_t) s];
+    return 0.0;
+}
+
+void WaxXpertAudioProcessor::finishKickMeasure()
+{
+    if (kickMeas.id != 0 && kickMeas.windows >= 1 && kickMeas.note >= 0 && kickMeas.note < 128)
+    {
+        // what the loop settled on for this note becomes its starting point next time
+        for (auto& vc : voices)
+            if (vc.kickId() == kickMeas.id)
+            {
+                kickCal[(size_t) kickMeas.note] = (float) vc.kickAdj();
+                kickCalValid[(size_t) kickMeas.note] = true;
+                kickLive.calDeg.store ((float) juce::radiansToDegrees (vc.kickAdj()));
+                break;
+            }
+    }
+    kickMeas = {};
+}
+
+void WaxXpertAudioProcessor::measureKick (const float* mono, int numSamples)
+{
+    if (kickCalReset.exchange (false))
+    {
+        kickCalValid.fill (false);
+        kickMeas = {};
+    }
+    const auto* ref = ctx.kick;
+    wax::Voice* tracked = nullptr;
+    int tracking = 0;
+    for (auto& vc : voices)
+        if (vc.isKickTracking()) { tracked = &vc; ++tracking; }
+    if (ref == nullptr || tracking != 1 || ! blockPlaying)   // only a single tracked note can be told apart in the mix
+    {
+        if (tracking == 0 && kickMeas.id != 0) finishKickMeasure();
+        return;
+    }
+    auto& vc = *tracked;
+    const double hz = vc.kickHz();
+    if (hz < 15.0 || hz > 400.0) return;
+    if (vc.kickId() != kickMeas.id)
+    {
+        finishKickMeasure();
+        kickMeas.id = vc.kickId();
+        kickMeas.note = vc.note;
+    }
+    const double tEnd = vc.kickTime();
+    const int span = juce::jmin (numSamples, (int) std::floor ((tEnd - vc.kickStart()) * sampleRate));
+    if (span <= 0) return;
+    const int period2 = juce::jmax (32, (int) std::round (2.0 * sampleRate / hz));   // two bass periods
+    const double trim = ctx.kickTrim;
+    for (int i = numSamples - span; i < numSamples; ++i)
+    {
+        const double t = tEnd - (double) (numSamples - i) / sampleRate;
+        if (t - vc.kickStart() < 0.015) continue;   // skip the note's own start (attack, filter settling)
+        if (kickMeas.count == 0) kickMeas.wsum = t;  // window start time
+        const double x = mono[i];
+        // flat window over whole bass periods: harmonics, the sub octave and 2f terms cancel exactly
+        kickMeas.z += x * std::polar (1.0, -(ref->phaseAt (t) + trim));
+        kickMeas.energy += std::abs (x);
+        if (++kickMeas.count < period2) continue;
+
+        // one window done: how far is the real bass fundamental from the kick?
+        const double tMid = 0.5 * (kickMeas.wsum + t);
+        const double w = ref->weight (tMid, hz, ctx.kickFrom, ctx.kickTo);
+        const double coherence = kickMeas.energy > 1.0e-9 ? std::abs (kickMeas.z) / kickMeas.energy : 0.0;
+        if (w > 0.05 && coherence > 0.2)
+        {
+            const double r = std::arg (kickMeas.z);   // + = bass ahead of the kick
+            const double step = juce::jlimit (-1.0, 1.0, 0.5 * juce::jmin (1.0, 2.0 * w) * r);
+            vc.addKickAdj (step);
+            ++kickMeas.windows;
+            kickLive.measuredDeg.store ((float) juce::radiansToDegrees (r));
+            kickLive.measures.fetch_add (1);
+            // the PHASE ERROR display shows what was measured on the output
+            if (kickTrace.owner.load() == vc.kickId())
+            {
+                const double tw0 = kickMeas.wsum - vc.kickStart(), tw1 = t - vc.kickStart();
+                for (int k = juce::jmax (0, (int) (tw0 / wax::KickTrace::step)); k <= (int) (tw1 / wax::KickTrace::step) && k < wax::KickTrace::n; ++k)
+                    kickTrace.locked[(size_t) k].store ((float) juce::radiansToDegrees (r));
+            }
+        }
+        kickMeas.z = {}; kickMeas.energy = 0.0; kickMeas.count = 0;
+    }
 }
 
 juce::String WaxXpertAudioProcessor::getUserWavetableName (int osc) const
@@ -949,6 +1050,7 @@ void WaxXpertAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         peak = juce::jmax (peak, std::abs (l), std::abs (r));
         outL[i] = 0.5f * (l + r);
     }
+    measureKick (outL, numSamples);
     scopeFifo.push (outL, numSamples);
     auto cur = outputPeak.load();
     while (peak > cur && ! outputPeak.compare_exchange_weak (cur, peak)) {}

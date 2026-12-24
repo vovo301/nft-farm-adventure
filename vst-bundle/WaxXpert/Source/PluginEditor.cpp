@@ -3863,7 +3863,13 @@ namespace
             if (on && ref == nullptr) { status = "LOAD A KICK LOOP"; sc = col::lime; }
             else if (on && ! l.playing.load()) { status = "WAITING FOR PLAY"; sc = col::lime; }
             else if (on && l.outside.load()) { status = "NOTE AFTER WINDOW"; sc = col::lime; }
-            else if (on) { status = l.glided.load() ? "LOCKED (GLIDE)" : "LOCKED"; sc = col::neon; }
+            else if (on)
+            {
+                status = l.glided.load() ? "LOCKED (GLIDE)" : "LOCKED";
+                if (l.measures.load() > 0)   // what the lock measured on the real output (after filters, unison and FX)
+                    status << "  " << juce::String ((int) std::round (std::abs (l.measuredDeg.load()))) << juce::String::fromUTF8 ("\xc2\xb0");
+                sc = col::neon;
+            }
             readout (g, { 20.0f, 100.0f, 150.0f, 50.0f }, "status", status, sc);
 
             // 1) alignment scope: kick fundamental vs bass at the note start (120 ms)
@@ -3928,7 +3934,7 @@ namespace
             screen (g, ev, false);
             auto ep = ev.reduced (14.0f, 22.0f);
             g.setFont (font (8.6f, true, 0.18f)); g.setColour (col::muted);
-            g.drawText ("PHASE ERROR  -  240 MS", (int) ev.getX() + 12, (int) ev.getY() + 6, 200, 12, juce::Justification::left, false);
+            g.drawText ("OUTPUT PHASE ERROR  -  240 MS", (int) ev.getX() + 12, (int) ev.getY() + 6, 260, 12, juce::Justification::left, false);
             for (int dgr : { -180, -90, 0, 90, 180 })
             {
                 const float y = ep.getCentreY() - ep.getHeight() * 0.5f * (float) dgr / 180.0f;
@@ -4047,8 +4053,8 @@ namespace
 
             g.setColour (col::inkSoft);
             g.setFont (font (10.0f, false, 0.03f));
-            g.drawFittedText ("WIN START/LENGTH pick the piece of the kick (or drag it on the left). Only moments where the kick pitch is near the bass count, so the transient "
-                              "doesn't pull the phase. GLIDE slides a retriggered note into phase (no jump). FOLLOW keeps the bass on the kick while the window lasts.",
+            g.drawFittedText ("The lock listens to its own output (after filters, unison, warp and FX) and corrects what it hears; each note learns from the last. "
+                              "WIN START/LENGTH pick the piece of the kick. GLIDE slides a retriggered note into phase. FOLLOW keeps the bass on the kick.",
                               juce::Rectangle<int> (20, getHeight() - 30, getWidth() - 40, 28), juce::Justification::topLeft, 2, 0.9f);
         }
     private:

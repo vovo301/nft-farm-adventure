@@ -1,4 +1,4 @@
-# WaxXpert 1.5.2 — sintetizador wavetable (VST3)
+# WaxXpert 1.5.3 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
@@ -40,10 +40,28 @@ Em vez de corrigir a fase depois (com o PhaseXpert), o WaxXpert lê o kick antes
 7. **FOLLOW** (%): enquanto a janela dura, o baixo continua sendo puxado para a fase do kick a cada 16 amostras, com um limite de poucos cents, para ser ouvido como fase e não como desafinação. O cutoff real do filtro (Env 2, matriz, LFO) é relido a cada bloco. Nos testes: baixo em 55 Hz sobre um rabo de 51 Hz passou de 0,46 para 0,81 de correlação em 200 ms; afinado perto do kick (52 Hz), de 0,83 para 0,91.
 8. **OFFSET** (ms) desloca a grade se o kick estiver adiantado ou atrasado na DAW; **PHASE TRIM** gira o resultado (180° = invertido).
 
+**O lock ouve o próprio som (1.5.3).** A fase calculada no início da nota é só o ponto de partida. Enquanto o kick soa, o WaxXpert mede a fundamental do baixo no **som final**, depois de filtros, unison, warp e FX, e compara com a fundamental do kick a cada dois ciclos do baixo. A diferença é corrigida aos poucos, sem salto. A correção que funcionou fica guardada para cada nota, então a próxima já começa no ponto certo.
+
+Também entram na conta:
+- **Varredura do filtro:** quando o filtro varre (Env 2, LFO, matriz), a fase que o próprio filtro gira é compensada por inteiro a cada 16 amostras. Isso não muda a afinação, só cancela o desvio que o filtro criou.
+- **Filtro pré-aquecido:** numa nota que começa do silêncio, o filtro é aquecido na fase certa antes de a nota começar. Assim ele não "toca" sozinho nos primeiros 20 a 40 ms, que é justamente onde o kick é mais forte.
+
+Medido no som final, como erro médio de fase da fundamental do baixo contra a do kick dentro da janela:
+
+| Patch | Antes | Agora |
+|---|---|---|
+| Psy Rolling Bass (filtro com envelope e sub) | 61° | 18° |
+| Acid Squelch (filtro ressonante e distorção) | 17° | 8° |
+| Reese Wax (unison e duas wavetables) | 9° | 7° |
+| Saw com warp, unison, EQ, compressor e phaser | 53° | 11° |
+
+O pior caso que sobra é a nota que começa exatamente na batida do kick: nos primeiros 40 ms o kick ainda está varrendo acima do baixo, e nenhuma fase acompanha isso sem mudar a afinação.
+
 A aba mostra:
 - a janela e o peso realmente usado sobre o kick;
 - o alinhamento na entrada da nota;
-- o gráfico **PHASE ERROR**: o erro de fase ao longo de 240 ms, com e sem o lock, e o erro médio dentro da janela.
+- o gráfico **OUTPUT PHASE ERROR**: o erro de fase medido no som real ao longo de 240 ms, com e sem o lock;
+- o **STATUS**, que mostra o último erro medido no som real (ex.: LOCKED 4°).
 
 O loop analisado fica salvo na sessão. Os presets de fábrica não mexem nos ajustes do KICK LOCK.
 
@@ -136,7 +154,7 @@ Os presets do usuário ficam em `%APPDATA%\YourCompany\WaxXpert\Presets`.
 
 ## Compilar no Windows
 
-Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.2.exe`.
+Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.3.exe`.
 
 ## Ainda não incluído (próximas versões)
 

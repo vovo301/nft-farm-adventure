@@ -480,7 +480,10 @@ namespace wax
             subPhase = 0.0f;
             pitchedNoisePhase = 0.0f;
             if (! isActiveBefore)
+            {
                 for (auto& f : filters) f.reset();
+                filtersFresh = true;
+            }
             isActiveBefore = true;
             if (! wasSounding) lastAmp = 0.0f;   // a retrigger keeps its level (no click)
         }
@@ -503,13 +506,106 @@ namespace wax
             Env 2 / matrix / LFO movement of the filter is followed too.
             glide: the path is already sounding, so it slides into phase instead of jumping. */
         void beginKickTrack (double kickTime, const std::array<std::complex<double>, 3>& harm,
-                             const std::array<bool, 3>& use, bool glide, juce::uint32 id, const std::array<float, 3>& freeStart)
+                             const std::array<bool, 3>& use, bool glide, juce::uint32 id, const std::array<float, 3>& freeStart,
+                             const std::array<double, 3>& sysArg)
         {
-            kt.on = true; kt.t = kickTime; kt.t0 = kickTime; kt.harm = harm; kt.use = use; kt.id = id;
+            kt.on = true; kt.t = kickTime; kt.t0 = kickTime; kt.harm = harm; kt.use = use; kt.id = id; kt.hz = 0.0;
+            kt.sysArg = sysArg;
             for (int k = 0; k < 3; ++k) { kt.catching[(size_t) k] = glide; kt.freeP[(size_t) k] = freeStart[(size_t) k]; }
         }
         void endKickTrack() noexcept { kt.on = false; }
+
+        /** KICK LOCK on a note that starts from silence: the filters would start from zero and ring for the
+            first cycles (a resonant low-pass near the bass rings for 20-40 ms, exactly where the kick is loudest),
+            pulling the phase away. So before the note starts, the filters are run on the bass fundamental the
+            oscillators are about to play - same phase, level, pan and unison - for a few periods: the note then
+            starts with the filters already settled. harm = each path's first table harmonic (complex, table units). */
+        void warmFilters (const float* v, const std::array<std::complex<double>, 3>& harm, const std::array<bool, 3>& use,
+                          const std::array<double, 3>& hz, double sr) noexcept
+        {
+            if (! filtersFresh) return;
+            const bool serial = v[P::FRoute] > 0.5f;
+            bool anyFilter = false;
+            const float keyOffset = ((float) note - 60.0f);
+            for (int f = 0; f < numFilters; ++f)
+            {
+                const int b = P::filt (f);
+                if (v[b + P::FOn] < 0.5f) continue;
+                anyFilter = true;
+                const float cutHz = cutoffFromNorm (normFromCutoff (v[b + P::FCut])) * std::pow (2.0f, keyOffset * v[b + P::FKey] * 0.01f / 12.0f);
+                filters[(size_t) f].update ((int) v[b + P::FType], cutHz, v[b + P::FRes] * 0.01f, v[b + P::FDrive] * 0.01f, v[b + P::FMix] * 0.01f, sr);
+            }
+            if (! anyFilter) return;
+
+            struct Src { double amp[2], ph0, inc; bool f1, f2; };
+            std::array<Src, 3> src {};
+            int nSrc = 0;
+            double lowest = 1.0e9;
+            for (int o = 0; o < numOsc; ++o)
+            {
+                if (! use[(size_t) o]) continue;
+                const int b = P::osc (o);
+                const int uni = juce::jlimit (1, maxUnison, (int) v[b + P::Uni]);
+                const float blend = v[b + P::Blend] * 0.01f, width = v[b + P::Width] * 0.01f, pan = v[b + P::Pan] * 0.01f;
+                float sumL = 0.0f, sumR = 0.0f, norm = 0.0f;
+                for (int u = 0; u < uni; ++u)   // same unison gains as renderOsc; all voices start in phase under the lock
+                {
+                    const float spread = uni > 1 ? 2.0f * (float) u / (float) (uni - 1) - 1.0f : 0.0f;
+                    const float w = std::abs (spread);
+                    const float gain = uni > 1 ? (1.0f - blend) * (1.0f - w) + blend * juce::jmax (w, 0.35f) : 1.0f;
+                    float l, r; panGains (pan + spread * width, l, r);
+                    sumL += l * gain; sumR += r * gain; norm += gain * gain;
+                }
+                const double k = (double) v[b + P::Level] * 0.01 / std::sqrt (juce::jmax (1.0e-4f, norm)) * 2.0 * std::abs (harm[(size_t) o]) / (double) tableSize;
+                src[(size_t) nSrc++] = { { k * sumL, k * sumR }, kick::twoPi * phases[(size_t) o][0] + std::arg (harm[(size_t) o]),
+                                         kick::twoPi * hz[(size_t) o] / sr, v[b + P::ToF1] > 0.5f, v[b + P::ToF2] > 0.5f };
+                lowest = juce::jmin (lowest, hz[(size_t) o]);
+            }
+            if (use[2])
+            {
+                float l, r; panGains (v[P::Sub + P::SPan] * 0.01f, l, r);
+                const double k = (double) v[P::Sub + P::SLevel] * 0.01 * 2.0 * std::abs (harm[2]) / (double) tableSize;
+                src[(size_t) nSrc++] = { { k * l, k * r }, kick::twoPi * subPhase + std::arg (harm[2]), kick::twoPi * hz[2] / sr,
+                                         v[P::Sub + P::SF1] > 0.5f, v[P::Sub + P::SF2] > 0.5f };
+                lowest = juce::jmin (lowest, hz[2]);
+            }
+            if (nSrc == 0 || lowest <= 0.0) return;
+            const int K = juce::jlimit (64, 8192, (int) (4.0 * sr / lowest));   // four periods of the lowest path
+            const bool on1 = v[P::filt (0) + P::FOn] > 0.5f, on2 = v[P::filt (1) + P::FOn] > 0.5f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = -K; i < 0; ++i)
+                {
+                    // fade the sinusoid in over the first period so the warm-up itself starts gently
+                    const double fade = juce::jmin (1.0, (double) (i + K) / (0.25 * K));
+                    double x1 = 0.0, x2 = 0.0;
+                    for (int s2 = 0; s2 < nSrc; ++s2)
+                    {
+                        const auto& q = src[(size_t) s2];
+                        const double x = fade * q.amp[ch] * std::cos (q.ph0 + q.inc * (double) i);
+                        if (q.f1) x1 += x;
+                        if (q.f2 && ! (q.f1 && serial)) x2 += x;
+                    }
+                    float y1 = (float) x1;
+                    if (on1) y1 = filters[0].process (ch, (float) x1);
+                    if (serial) x2 += y1;
+                    if (on2) filters[1].process (ch, (float) x2);
+                }
+            filtersFresh = false;
+        }
         bool isKickTracking() const noexcept { return kt.on; }
+        // closed loop: what the plugin measured on its own output, in radians (positive = bass ahead of the kick)
+        void setKickAdj (double a) noexcept { kt.adj = a; }
+        double kickAdj() const noexcept { return kt.adj; }
+        /** Moves the target by -step and slides there (never a jump, at least 8 ms per half cycle). */
+        void addKickAdj (double step) noexcept
+        {
+            kt.adj = std::remainder (kt.adj + step, kick::twoPi);
+            for (int k = 0; k < 3; ++k) if (kt.use[(size_t) k]) kt.catching[(size_t) k] = true;
+        }
+        double kickTime() const noexcept { return kt.t; }
+        double kickStart() const noexcept { return kt.t0; }
+        double kickHz() const noexcept { return kt.hz; }
+        juce::uint32 kickId() const noexcept { return kt.id; }
 
         void release() { gate = false; amp.gateOff(); for (auto& e : envs) e.gateOff(); }
         void kill()    { gate = false; amp.kill(); }
@@ -690,6 +786,7 @@ namespace wax
                 kt.t += dt;
                 if (c.kick == nullptr || kt.t > juce::jmin (c.kickTo, c.kick->lengthSeconds() - 0.005) + 0.01) kt.on = false;
             }
+            filtersFresh = false;
             if (! isActive()) isActiveBefore = false;
         }
 
@@ -718,10 +815,12 @@ namespace wax
 
         static inline float wrap (float p) noexcept { return p - std::floor (p); }
 
+        bool filtersFresh = false;
         struct KickTrack
         {
             bool on = false, cutValid = false;
-            double t = 0.0, t0 = 0.0;
+            double t = 0.0, t0 = 0.0, adj = 0.0, hz = 0.0;
+            std::array<double, 3> sysArg {};   // phase the table + filters gave the fundamental at the last block
             std::array<std::complex<double>, 3> harm {};
             std::array<bool, 3> use {}, catching {};
             std::array<float, 3> freeP {};
@@ -759,8 +858,20 @@ namespace wax
             const auto sys = kt.harm[(size_t) path] * path2;
             if (std::abs (sys) < 1.0e-6) return;
 
+            // the filters moved the fundamental's phase since the last block (Env 2 / LFO / matrix sweeping the
+            // cutoff): undo exactly that on the oscillator. It cancels a wobble the filter itself made, so it is
+            // not a pitch change and needs no cents limit.
+            {
+                const double d = std::remainder (std::arg (sys) - kt.sysArg[(size_t) path], kick::twoPi);
+                kt.sysArg[(size_t) path] = std::arg (sys);
+                if (d != 0.0)
+                    for (int u = 0; u < uni; ++u) ph[u] = wrap (ph[u] - (float) (d / kick::twoPi));
+            }
+
             // where the oscillator should be now (cycles)
-            const double want = (ref->phaseAt (kt.t) + c.kickTrim - std::arg (sys)) / kick::twoPi;
+            // kt.adj: the phase the plugin measured on its real output beyond this model (FX, warp, unison...)
+            const double want = (ref->phaseAt (kt.t) + c.kickTrim - std::arg (sys) - kt.adj) / kick::twoPi;
+            if (path == firstPath()) kt.hz = hz;
             const int r = (uni - 1) / 2;
             double err = std::remainder (want - (double) ph[r], 1.0);
             const double errFree = std::remainder (want - (double) kt.freeP[(size_t) path], 1.0);
@@ -770,7 +881,8 @@ namespace wax
             const double w = ref->weight (kt.t, hz, c.kickFrom, c.kickTo);
             if (kt.catching[(size_t) path])
             {
-                const double lim = c.kickGlide <= 1.0e-4 ? 1.0 : 0.5 * dt / c.kickGlide;   // half a cycle per Glide
+                const double glide = kt.t - kt.t0 < 0.004 ? c.kickGlide : juce::jmax (0.008, c.kickGlide);   // output corrections always slide
+                const double lim = glide <= 1.0e-4 ? 1.0 : 0.5 * dt / glide;   // half a cycle per Glide
                 delta = juce::jlimit (-lim, lim, err);
                 if (std::abs (err - delta) < 0.004) kt.catching[(size_t) path] = false;
             }

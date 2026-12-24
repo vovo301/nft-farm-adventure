@@ -32,7 +32,9 @@ public:
 
     int getNumPrograms() override                    { return juce::jmax (1, presetManager.getNumFactory()); }
     int getCurrentProgram() override                 { return juce::jmax (0, presetManager.getCurrentFactoryIndex()); }
-    void setCurrentProgram (int index) override      { if (index != presetManager.getCurrentFactoryIndex()) presetManager.loadFactory (index); }
+    void setCurrentProgram (int index) override      { if (index != presetManager.getCurrentFactoryIndex()) { presetManager.loadFactory (index); resetKickCal(); } }
+    /** A new patch: forget the output phase KICK LOCK learned (it is learned again on the next note). */
+    void resetKickCal() noexcept { kickCalReset.store (true); }
     const juce::String getProgramName (int index) override { return presetManager.getFactory (index).name; }
     void changeProgramName (int, const juce::String&) override {}
 
@@ -104,6 +106,8 @@ public:
                            matchBefore { 0.0f }, matchAfter { 0.0f }, loopPos { -1.0f }, bpm { 120.0f };
         std::atomic<int> locks { 0 }, skipped { 0 };
         std::atomic<bool> playing { false }, outside { false }, glided { false };
+        std::atomic<float> measuredDeg { 0.0f }, calDeg { 0.0f };   // closed loop: last error on the real output, learned correction
+        std::atomic<int> measures { 0 };
     };
     const KickLive& getKickLive() const noexcept { return kickLive; }
     const wax::KickTrace& getKickTrace() const noexcept { return kickTrace; }
@@ -181,6 +185,22 @@ private:
     KickLive kickLive;
     wax::KickTrace kickTrace;
     juce::uint32 kickTraceId = 0;
+
+    // KICK LOCK closed loop: the bass fundamental measured on the final output (after filters, unison,
+    // warp and FX) against the kick, every two bass periods; the correction is learned per note
+    struct KickMeasure
+    {
+        juce::uint32 id = 0;
+        int note = -1, count = 0, windows = 0;
+        std::complex<double> z {};
+        double energy = 0.0, wsum = 0.0;
+    } kickMeas;
+    std::array<float, 128> kickCal {};
+    std::array<bool, 128> kickCalValid {};
+    std::atomic<bool> kickCalReset { false };
+    void measureKick (const float* mono, int numSamples);
+    void finishKickMeasure();
+    double kickCalFor (int note) const noexcept;
     double blockPpq = 0.0;
     bool blockPlaying = false;
     int eventOffset = 0;

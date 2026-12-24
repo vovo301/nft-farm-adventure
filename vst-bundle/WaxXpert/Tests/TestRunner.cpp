@@ -101,6 +101,26 @@ namespace
     }
 
     /** Normalised correlation of two segments. */
+    /** Zero-phase low-pass (Butterworth biquad run forward and back, twice): keeps the bass fundamental without moving its phase. */
+    std::vector<float> fundamentalOnly (const float* x, int n, double fc, double sr)
+    {
+        std::vector<double> y (x, x + n);
+        const double w0 = juce::MathConstants<double>::twoPi * fc / sr, al = std::sin (w0) / (2.0 * 0.70710678), c = std::cos (w0);
+        const double b0 = (1 - c) / 2 / (1 + al), b1 = (1 - c) / (1 + al), a1 = -2 * c / (1 + al), a2 = (1 - al) / (1 + al);
+        auto pass = [&] (bool back)
+        {
+            double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+            for (int k = 0; k < n; ++k)
+            {
+                const int i = back ? n - 1 - k : k;
+                const double o = b0 * y[(size_t) i] + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
+                x2 = x1; x1 = y[(size_t) i]; y2 = y1; y1 = o; y[(size_t) i] = o;
+            }
+        };
+        for (int r = 0; r < 2; ++r) { pass (false); pass (true); }
+        return std::vector<float> (y.begin(), y.end());
+    }
+
     double corr (const float* a, const float* b, int n)
     {
         double ab = 0, aa = 0, bb = 0;
@@ -655,6 +675,7 @@ int main (int argc, char** argv)
         check (p.getKickLive().locks.load() == before, "lock waits for the transport");
         head.playing = true;
 
+        auto plainP0 = [&] (const char* id) { auto* q = p.getValueTreeState().getParameter (id); return q->convertFrom0to1 (q->getValue()); };
         // ---- precision upgrades ----
         // A) bass off the kick pitch (A1 55 Hz on a ~51 Hz tail): FOLLOW keeps it on the kick for the whole window
         auto longCorr = [&] (double tb, int noteNum, double measure)
@@ -694,7 +715,7 @@ int main (int argc, char** argv)
         set (p, "kickFollow", 100.0f);
         const double withFollow = longCorr (0.06, 33, 0.2);
         std::printf ("    55 Hz bass on a 51 Hz kick, 200 ms: start-only lock %.3f, with FOLLOW %.3f\n", noFollow, withFollow);
-        check (withFollow > 0.75 && withFollow > noFollow + 0.2,
+        check (withFollow > 0.8 && withFollow > noFollow + 0.05,
                "FOLLOW keeps an off-pitch bass on the kick for the whole window (" + juce::String (noFollow, 2) + " -> " + juce::String (withFollow, 2) + ")");
         set (p, "kickFollow", 0.0f);
         const double nearNo = longCorr (0.1, 32, 0.2);
@@ -759,6 +780,89 @@ int main (int argc, char** argv)
             std::printf ("    retrigger needing a 180 deg correction: biggest phase step %.1f deg without glide, %.2f deg per 16 samples with 12 ms glide\n", jump, smooth);
             check (jump > 25.0f && smooth < 6.0f, "GLIDE turns the phase jump of a retrigger into a slide (" + juce::String (jump, 0) + " deg step -> " + juce::String (smooth, 1) + " deg per 0.33 ms)");
             set (p, "mono", 0.0f); set (p, "kickTrim", 0.0f);
+        }
+
+        // real patches: the bass fundamental (post filter, unison, warp, FX) against the kick fundamental
+        double lastErrDeg = 0.0;
+        auto patchCorr = [&] (bool lock, double tb, int noteNum)
+        {
+            set (p, "kickOn", lock ? 1.0f : 0.0f);
+            const int noteAt = (int) std::round ((2.0 * beat + tb) * sr);
+            const int total = noteAt + (int) (0.25 * sr);
+            std::vector<float> out;
+            juce::AudioBuffer<float> buf (2, block);
+            for (int start = 0; start < total; start += block)
+            {
+                const int n = juce::jmin (block, total - start);
+                buf.setSize (2, n, false, false, true);
+                head.ppq = (double) start / sr * bpm / 60.0;
+                juce::MidiBuffer midi;
+                if (noteAt >= start && noteAt < start + n) midi.addEvent (juce::MidiMessage::noteOn (1, noteNum, (juce::uint8) 100), noteAt - start);
+                p.processBlock (buf, midi);
+                for (int i = 0; i < n; ++i) out.push_back (0.5f * (buf.getSample (0, i) + buf.getSample (1, i)));
+            }
+            const auto f = fundamentalOnly (out.data(), (int) out.size(), 80.0, sr);
+            const int a = noteAt + (int) (0.005 * sr), len = (int) (0.15 * sr);
+            std::vector<float> k ((size_t) len);
+            for (int i = 0; i < len; ++i)
+            {
+                const double t = std::fmod ((double) (a + i) / sr, beat);
+                const int idx = ref->pre + (int) (t * wax::kick::refRate);
+                k[(size_t) i] = idx < (int) ref->fund.size() ? ref->fund[(size_t) idx] : 0.0f;
+            }
+            // phase error of the bass fundamental vs the kick, per 20 ms, weighted like the lock
+            {
+                // truth: the low-passed output against the kick over whole bass periods, weighted by the kick weight
+                const int per = (int) std::round (2.0 * sr / 51.9);
+                double errW = 0.0; lastErrDeg = 0.0;
+                for (int c0 = noteAt; c0 + per <= total; c0 += per)
+                {
+                    std::complex<double> chunk {};
+                    for (int i = c0; i < c0 + per; ++i)
+                        chunk += (double) out[(size_t) i] * std::polar (1.0, -ref->phaseAt (std::fmod ((double) i / sr, beat)));
+                    const double w = ref->weight (std::fmod ((c0 + per / 2) / sr, beat), 51.9, 0.0, 0.2);
+                    lastErrDeg += w * std::abs (juce::radiansToDegrees (std::arg (chunk))); errW += w;
+                }
+                lastErrDeg = errW > 0.0 ? lastErrDeg / errW : 0.0;
+            }
+            juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, noteNum), 0);
+            buf.setSize (2, block, false, false, true);
+            for (int i = 0; i < 60; ++i) { p.processBlock (buf, off); off.clear(); }
+            return corr (f.data() + a, k.data(), len);
+        };
+        auto patchReport = [&] (const char* label, double& worstOut, double& meanOut)
+        {
+            double worst = 1.0, mean = 0.0, free = 0.0, errL = 0.0, errF = 0.0, worstErr = 0.0; int nn = 0;
+            for (double tb : { 0.0, 0.03, 0.07, 0.12, 0.18 })
+            {
+                const double c1 = patchCorr (true, tb, 32);
+                errL += lastErrDeg; worstErr = juce::jmax (worstErr, lastErrDeg);
+                worst = juce::jmin (worst, c1); mean += c1; free += std::abs (patchCorr (false, tb, 32)); errF += lastErrDeg; ++nn;
+            }
+            mean /= nn; free /= nn; errL /= nn; errF /= nn;
+            std::printf ("    %-28s locked: corr %.2f (worst %.2f), phase error %.0f deg (worst %.0f) | free: corr %.2f, error %.0f deg\n",
+                         label, mean, worst, errL, worstErr, free, errF);
+            worstOut = worstErr; meanOut = errL;
+        };
+        {
+            const float keepFrom = plainP0 ("kickFrom"), keepLen = plainP0 ("kickLen");
+            set (p, "kickFrom", 0.0f); set (p, "kickLen", 200.0f); set (p, "kickFollow", 70.0f); set (p, "kickGlide", 12.0f); set (p, "kickTrim", 0.0f);
+            double w, m;
+            for (const char* name : { "Psy Rolling Bass", "Reese Wax", "Acid Squelch" })
+            {
+                for (int i = 0; i < p.getNumPrograms(); ++i) if (p.getProgramName (i) == name) p.setCurrentProgram (i);
+                patchReport (name, w, m);
+                check (m < 22.0 && w < 55.0, juce::String ("KICK LOCK on the real output of '") + name + "': mean phase error " + juce::String ((int) std::round (m))
+                                             + " deg (worst " + juce::String ((int) std::round (w)) + ")");
+            }
+            p.setCurrentProgram (0);
+            set (p, "aTable", 0); set (p, "aPos", 67); set (p, "aWarpMode", 4); set (p, "aWarp", 40); set (p, "aUni", 3); set (p, "aDetune", 20);
+            set (p, "eqOn", 1); set (p, "cmpOn", 1); set (p, "phsOn", 1); set (p, "mono", 1);
+            patchReport ("saw+warp+uni+EQ/comp/phaser", w, m);
+            check (m < 16.0 && w < 35.0, "KICK LOCK through warp, unison and FX (EQ, comp, phaser): mean phase error " + juce::String ((int) std::round (m))
+                                         + " deg (worst " + juce::String ((int) std::round (w)) + ")");
+            check (p.getKickLive().measures.load() > 20, "the lock measures its own output while the kick sounds");
+            set (p, "kickFrom", keepFrom); set (p, "kickLen", keepLen);
         }
 
         // presets keep the lock settings; sessions keep the loop
