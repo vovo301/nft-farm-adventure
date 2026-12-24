@@ -1,4 +1,4 @@
-// versao: 7
+// versao: 8
 // LIQUIDEZ DAS SESSOES + SWEEP — mapeia onde estao os stops (liquidez) e segue o movimento depois que ela e varrida.
 // SESSOES (horario de Nova York): ASIA 18h-3h, LONDRES 3h-9h30, NOVA YORK 9h30-16h. Fundo colorido + caixa com a
 // faixa (maxima/minima) de cada sessao e os pontos de range.
@@ -6,7 +6,8 @@
 //  - maxima/minima de cada sessao, do dia anterior (PDH/PDL) e da semana anterior (PWH/PWL)
 //  - topos iguais (EQH) e fundos iguais (EQL): 2 ou mais pivos no mesmo preco = stops empilhados
 // ZONAS DE RETORNO (onde o preco costuma voltar):
-//  - FVG (vazio de 3 velas): caixa ate o preco voltar ao meio dela
+//  - FVG (vazio de 3 velas): a caixa diminui conforme o preco preenche e some quando consumida; vela que fecha alem
+//    dele o inverte: IFVG do outro lado (tracejado), que tambem fica ate ser consumido
 //  - ORDER BLOCK: a ultima vela contraria antes de um deslocamento que rompeu a estrutura; vale ate o preco fechar alem
 //  - abertura da meia-noite e das 9h30 de NY (linhas tracejadas; acima da meia-noite = premio, abaixo = desconto)
 // SINAL: sweep = o pavio passa do nivel e a vela FECHA de volta. "Reversao confirmada": em ate N velas uma vela fecha
@@ -51,7 +52,7 @@ export default {
     { key: 'eq', label: 'Topos/fundos iguais (EQH/EQL)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'fvg', label: 'FVG (vazios)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'ob', label: 'Order blocks', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
-    { key: 'maxZonas2', label: 'FVG/order blocks: mostrar os N mais perto do preco', type: 'int', default: 2, min: 1, max: 30 },
+    { key: 'maxZonas3', label: 'FVG/IFVG/order blocks: mostrar os N mais perto do preco DE CADA LADO (compra e venda)', type: 'int', default: 4, min: 1, max: 30 },
     { key: 'fvgMin', label: 'FVG: tamanho minimo (% do range medio da vela)', type: 'int', default: 60, min: 10, max: 500 },
     { key: 'maxEq2', label: 'Iguais: mostrar as N mais perto do preco', type: 'int', default: 2, min: 1, max: 40 },
     { key: 'piv', label: 'Pivo: velas de cada lado', type: 'int', default: 5, min: 2, max: 30 },
@@ -161,7 +162,7 @@ function calcular(bars, p) {
       for (const dir of [1, -1]) {
         const gap = dir > 0 ? b.low - a.high : a.low - b.high;
         if (!(gap >= rMed * p.fvgMin / 100)) continue;
-        if (p.fvg === 'Sim') zonas.push({ tipo: 'FVG', dir, de: i - 2, pmin: dir > 0 ? a.high : b.high, pmax: dir > 0 ? b.low : a.low, ate: null });
+        if (p.fvg === 'Sim') { const z0 = dir > 0 ? a.high : b.high, z1 = dir > 0 ? b.low : a.low; zonas.push({ tipo: 'FVG', dir, de: i - 2, pmin: z0, pmax: z1, o0: z0, o1: z1, ate: null }); }
         // order block: deslocamento que rompeu o ultimo pivo; a ultima vela contraria antes dele
         if (p.ob === 'Sim' && (dir > 0 ? ultPivH != null && m.close > ultPivH : ultPivL != null && m.close < ultPivL)) {
           for (let q = i - 2; q >= Math.max(0, i - 8); q--) {
@@ -171,10 +172,20 @@ function calcular(bars, p) {
         }
       }
     }
-    for (const z of zonas) { // FVG: preenchido quando o preco chega no meio; OB: invalido quando fecha alem dele
-      if (z.ate != null || z.de >= i - 2) continue;
-      const meio = (z.pmin + z.pmax) / 2;
-      if (z.tipo === 'FVG' ? (z.dir > 0 ? b.low <= meio : b.high >= meio) : (z.dir > 0 ? b.close < z.pmin : b.close > z.pmax)) z.ate = i;
+    // FVG/IFVG: a caixa diminui conforme o preco preenche; some quando for consumida por inteiro. Vela que FECHA alem
+    // do FVG o inverte: vira IFVG do outro lado (com o vazio original). OB: some quando uma vela fecha alem dele.
+    for (const z of zonas) {
+      if (z.ate != null || z.de >= i - 2 || z.nasceu === i) continue;
+      if (z.tipo === 'OB') { if (z.dir > 0 ? b.close < z.pmin : b.close > z.pmax) z.ate = i; continue; }
+      if (z.dir > 0) {
+        if (b.close < z.pmin) { z.ate = i; if (z.tipo === 'FVG' && p.fvg === 'Sim') zonas.push({ tipo: 'IFVG', dir: -1, de: i, nasceu: i, pmin: z.o0, pmax: z.o1, o0: z.o0, o1: z.o1, ate: null }); }
+        else if (b.low <= z.pmin) z.ate = i;
+        else if (b.low < z.pmax) z.pmax = b.low;
+      } else {
+        if (b.close > z.pmax) { z.ate = i; if (z.tipo === 'FVG' && p.fvg === 'Sim') zonas.push({ tipo: 'IFVG', dir: 1, de: i, nasceu: i, pmin: z.o0, pmax: z.o1, o0: z.o0, o1: z.o1, ate: null }); }
+        else if (b.high >= z.pmax) z.ate = i;
+        else if (b.high > z.pmin) z.pmin = b.high;
+      }
     }
 
     // 4) operacoes abertas: alvo ou stop
@@ -224,10 +235,12 @@ function calcular(bars, p) {
   }
   // FVG e order blocks ativos mais perto do preco (+ os que fecharam hoje, apagados)
   const px = bars[n - 1].close, dist = (z) => Math.min(Math.abs(z.pmin - px), Math.abs(z.pmax - px));
-  const vivas = zonas.filter((z) => z.ate == null && vis(z.de)).sort((a, b) => dist(a) - dist(b)).slice(0, p.maxZonas2);
+  // ate serem consumidas (de qualquer dia carregado); as N mais perto de cada lado
+  const lado = (d) => zonas.filter((z) => z.ate == null && z.dir === d).sort((a, b) => dist(a) - dist(b)).slice(0, p.maxZonas3);
+  const vivas = [...lado(1), ...lado(-1)];
   for (const z of vivas) {
-    const cor = z.dir > 0 ? '0,200,83' : '255,23,68', ob = z.tipo === 'OB';
-    caixas.push({ de: T(z.de), ate: T(n - 1), pmin: z.pmin, pmax: z.pmax, cor: `rgba(${cor},${ob ? 0.16 : 0.1})`, borda: `rgba(${cor},${ob ? 0.8 : 0.45})`, larg: ob ? 1.5 : 1, txt: `${ob ? 'ORDER BLOCK' : 'FVG'} ${z.dir > 0 ? 'compra' : 'venda'}`, txtCor: `rgb(${cor})`, txtBaixo: z.dir > 0 });
+    const cor = z.dir > 0 ? '0,200,83' : '255,23,68', ob = z.tipo === 'OB', inv = z.tipo === 'IFVG';
+    caixas.push({ de: T(z.de), ate: T(n - 1), pmin: z.pmin, pmax: z.pmax, cor: `rgba(${cor},${ob ? 0.16 : 0.1})`, borda: `rgba(${cor},${ob ? 0.8 : 0.5})`, larg: ob ? 1.5 : 1, tracejado: inv, txt: `${ob ? 'ORDER BLOCK' : z.tipo} ${z.dir > 0 ? 'compra' : 'venda'}`, txtCor: `rgb(${cor})`, txtBaixo: z.dir > 0 });
   }
   // niveis de liquidez: so os que nasceram nos dias mostrados (a semana anterior vale a semana toda); niveis no
   // mesmo preco (ex.: maxima da Asia = maxima do dia anterior) viram uma linha so com os dois nomes
