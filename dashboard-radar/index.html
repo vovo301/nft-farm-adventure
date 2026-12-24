@@ -340,7 +340,7 @@
   </style>
   <div class="card" id="termoCard">
     <div class="row between"><span class="title">Direção do fluxo <a href="manual.html" target="_blank" rel="noopener" style="font-size:.75rem;color:var(--accent);margin-left:8px;text-decoration:none">📖 Manual de leitura</a></span><span class="pill" id="termoHora">--</span></div>
-    <div class="termos" style="margin-top:8px"><div class="termo" id="termo">carregando…</div><div class="termo" id="termoWdo">carregando…</div><div class="termo" id="termoNQ">carregando…</div><div class="termo" id="termoMYM">carregando…</div></div>
+    <div class="termos" style="margin-top:8px"><div class="termo" id="termo">carregando…</div><div class="termo" id="termoWdo">carregando…</div><div class="termo" id="termoNQ">carregando…</div><div class="termo" id="termoMYM">carregando…</div><div class="termo" id="termoMCL">carregando…</div><div class="termo" id="termoMGC">carregando…</div></div>
     <div id="painelFluxo"></div>
     <div class="cena" id="cena"></div>
     <a id="miniManual" href="manual.html" target="_blank" rel="noopener">? manual de leitura</a>
@@ -811,7 +811,7 @@ async function fonteBrapi() {
 }
 // limite gratis da Finnhub: 60 consultas/min somando TODAS as telas abertas (Radar + semaforo do terminal).
 // Semaforo: so as 7 do termometro a cada 30 s (14/min). Radar: as 19 a cada 60 s (19/min).
-const FINNHUB_TERMO = ['EWZ', 'SPY', 'VIXY', 'UUP', 'TLT', 'CEW', 'EEM', 'QQQ', 'DIA'];
+const FINNHUB_TERMO = ['EWZ', 'SPY', 'VIXY', 'UUP', 'TLT', 'CEW', 'EEM', 'QQQ', 'DIA', 'USO', 'GLD'];
 async function fonteFinnhub(forcar = false) {
   const k = $('kFinn').value.trim();
   if (!k) { S.finn = 'off'; S.diag.finn = 'sem chave'; return; }
@@ -1555,7 +1555,7 @@ function fluxoMini(ativo) {
   return `<div class="fluxo">${lin('🌎 Estrang.', h.est, h.agrEst || 0)}${lin('🏦 Bancos', h.ban, h.agrBan || 0)}<div class="rod">${ativo === 'WDO' ? 'WDO+DOL' : 'WIN+IND'} · B3 ${hora}${h.data !== new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) ? ' (dia ' + h.data.slice(8, 10) + '/' + h.data.slice(5, 7) + ')' : ''}</span></div></div>`;
 }
 function renderTermo(ativo = 'WIN') {
-  const US = ativo === 'NQ' || ativo === 'MNQ' || ativo === 'MYM';
+  const US = ['NQ', 'MNQ', 'MYM', 'MCL', 'MGC'].includes(ativo);
   const T = US ? termometroEua(ativo) : termometro(ativo), el = $(US ? 'termo' + (ativo === 'MNQ' ? 'NQ' : ativo) : ativo === 'WDO' ? 'termoWdo' : 'termo'); if (!el) return;
   if (el.dataset.ativo !== ativo) { el.innerHTML = ''; el.dataset.ativo = ativo; } // NQ <-> MNQ: refaz o ponteiro
   S.termo = S.termo || {}; S.termo[ativo] = { nota: T.nota, sinal: T.sinal, em: Date.now() };
@@ -1580,7 +1580,7 @@ function renderTermo(ativo = 'WIN') {
 // ---------- Termometro do NQ e do MYM (EUA) ----------
 // Fatores: preco no dia, tendencia dos ultimos 30 min, os outros indices dos EUA (ES/NQ/MYM juntos), VIX, dolar (DXY),
 // juros (TLT) e a posicao contra o Flip do GEX. Mesmo calculo de nota e sinal do WIN.
-const NOME_EUA = { NQ: 'NQ · Nasdaq', MNQ: 'MNQ · Micro Nasdaq', MYM: 'MYM · Dow', ES: 'ES · S&P' };
+const NOME_EUA = { NQ: 'NQ · Nasdaq', MNQ: 'MNQ · Micro Nasdaq', MYM: 'MYM · Dow', ES: 'ES · S&P', MCL: 'MCL · Petróleo', MGC: 'MGC · Ouro' };
 function precoEua(tk) {
   const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = S.quotes[tk];
   if (E && E.preco > 0) return { price: E.preco, prev: E.anterior, closes: E.closes || [], src: 'terminal' };
@@ -1588,8 +1588,8 @@ function precoEua(tk) {
   if (est && est.prev > 0) return { ...est, closes: [] };
   if (q && q.price > 0 && q.prev > 0 && Date.now() - (q.time || 0) < 30 * 60e3) return { price: q.price, prev: q.prev, closes: [], src: q.src };
   // sem o futuro ao vivo: anda junto com o ETF da Finnhub (SPY, QQQ, DIA), a partir do preco de referencia do GEX
-  const px = S.quotes[{ ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' }[tk]], L = (S.levels || []).find((l) => l.tk === tk), ref = (L && L.g && L.g.spotRef) || (q && q.price);
-  if (px && px.price > 0 && px.prev > 0 && ref > 0) return { price: ref * px.price / px.prev, prev: ref, closes: [], src: 'estimado pelo ' + { ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' }[tk] };
+  const px = S.quotes[PROXY_EUA[tk]], L = (S.levels || []).find((l) => l.tk === tk), ref = (L && L.g && L.g.spotRef) || (q && q.price);
+  if (px && px.price > 0 && px.prev > 0 && ref > 0) return { price: ref * px.price / px.prev, prev: ref, closes: [], src: 'estimado pelo ' + PROXY_EUA[tk] };
   if (q && q.price > 0) return { price: q.price, prev: q.prev, closes: [], src: q.src };
   return null;
 }
@@ -1597,15 +1597,16 @@ function termometroEua(tk) {
   const q = S.quotes, itens = [], X = precoEua(tk);
   const varq = (x) => x && isFinite(x.price) && isFinite(x.prev) && x.prev > 0 ? (x.price / x.prev - 1) * 100 : NaN;
   const add = (id, nome, v, escala, peso, inv, det) => itens.push({ f: { id, nome, peso }, s: isFinite(v) ? Math.tanh(v / escala) * (inv ? -1 : 1) : NaN, det: isFinite(v) ? det : 'sem dado' });
-  const dia = X ? varq(X) : NaN;
-  add('PRECO', `Preço do ${tk}`, dia, 0.6, 25, false, `${sign(dia)}${dia.toFixed(2)}% no dia`);
+  const dia = X ? varq(X) : NaN, COM = tk === 'MCL' || tk === 'MGC', esc1 = tk === 'MCL' ? 1.2 : tk === 'MGC' ? 0.7 : 0.6;
+  add('PRECO', `Preço do ${tk}`, dia, esc1, 25, false, `${sign(dia)}${dia.toFixed(2)}% no dia`);
   let cl = X ? X.closes : [];
   if (cl.length < 10) { // sem as velas do terminal: o que o proprio radar guardou nos ultimos 30 min (precisa de 10 min aberto)
     const H = (S.hist[tk] || []).filter((x) => Date.now() - x[0] <= 30 * 60e3);
     if (H.length >= 2 && H[H.length - 1][0] - H[0][0] >= 10 * 60e3) cl = H.map((x) => x[1]);
   }
   const tend = cl.length >= 2 ? (cl[cl.length - 1] / cl[0] - 1) * 100 : NaN;
-  add('TEND', 'Tendência 30 min', tend, 0.25, 20, false, `${sign(tend)}${tend.toFixed(2)}% em 30 min`);
+  add('TEND', 'Tendência 30 min', tend, tk === 'MCL' ? 0.5 : tk === 'MGC' ? 0.3 : 0.25, 20, false, `${sign(tend)}${tend.toFixed(2)}% em 30 min`);
+  if (COM) return termoCommodity(tk, X, itens, add, varq);
   const base = tk === 'MNQ' ? 'NQ' : tk, pares = ['ES', 'NQ', 'MYM'].filter((t) => t !== base).map((t) => varq(precoEua(t))).filter(isFinite);
   const vp = pares.length ? pares.reduce((a, b) => a + b, 0) / pares.length : NaN;
   add('PARES', 'Outros índices EUA', vp, 0.6, 20, false, `${sign(vp)}${vp.toFixed(2)}% (média de ${['ES', 'NQ', 'MYM'].filter((t) => t !== base).join(' e ')})`);
@@ -1629,13 +1630,45 @@ function termometroEua(tk) {
   if (isFinite(dflip)) texto += dflip < 0 ? ` Abaixo do Flip (${fmtN(L.flip, tk === 'MYM' ? 0 : 2)}): short gamma, movimentos aceleram.` : ` Acima do Flip (${fmtN(L.flip, tk === 'MYM' ? 0 : 2)}): long gamma, tende a segurar e voltar.`;
   return { nota, sinal, cor, texto, itens, faltas: [] };
 }
+// MCL (petroleo): sobe com apetite a risco (indices dos EUA), cai com dolar forte e com medo.
+// MGC (ouro): sobe com dolar fraco, com juros caindo (TLT subindo) e com medo (VIX).
+function termoCommodity(tk, X, itens, add, varq) {
+  const q = S.quotes, pares = ['ES', 'NQ', 'MYM'].map((t) => varq(precoEua(t))).filter(isFinite), vp = pares.length ? pares.reduce((a, b) => a + b, 0) / pares.length : NaN;
+  const vix = varq(q.VIXY), dxy = varq(q.UUP), tlt = varq(q.TLT);
+  if (tk === 'MCL') {
+    add('PARES', 'Bolsa dos EUA (risco)', vp, 0.6, 15, false, `${sign(vp)}${vp.toFixed(2)}% (média de ES, NQ e MYM)`);
+    add('DXY', 'Dólar no mundo', dxy, 0.4, 10, true, `UUP ${sign(dxy)}${dxy.toFixed(2)}%`);
+    add('VIX', 'Medo (VIX)', vix, 3, 10, true, `VIXY ${sign(vix)}${vix.toFixed(2)}%`);
+  } else {
+    add('DXY', 'Dólar no mundo', dxy, 0.3, 20, true, `UUP ${sign(dxy)}${dxy.toFixed(2)}% (dólar caindo = ouro sobe)`);
+    add('TLT', 'Juros dos EUA', tlt, 0.5, 10, false, `TLT ${sign(tlt)}${tlt.toFixed(2)}% (subindo = juros caindo = ouro sobe)`);
+    add('VIX', 'Medo (VIX)', vix, 3, 10, false, `VIXY ${sign(vix)}${vix.toFixed(2)}% (medo = procura por ouro)`);
+  }
+  const L = (S.levels || []).find((l) => l.tk === tk), dflip = X && L && L.flip > 0 ? (X.price / L.flip - 1) * 100 : NaN;
+  add('GEX', 'Posição × Flip', dflip, tk === 'MCL' ? 1 : 0.6, 10, false, `${sign(dflip)}${dflip.toFixed(2)}% do Flip`);
+  let soma = 0, peso = 0; for (const i of itens) if (isFinite(i.s)) { soma += i.s * i.f.peso; peso += i.f.peso; }
+  const nota = peso >= 40 && isFinite(itens[0].s) ? Math.round(soma / peso * 100) : NaN, travas = [], nome = tk === 'MCL' ? 'petróleo' : 'ouro';
+  if (!isFinite(nota)) travas.push(`Dados incompletos: falta o preço do ${tk}. Abra pelo Quant Terminal.`);
+  const fortes = itens.filter((i) => isFinite(i.s) && Math.abs(i.s) > 0.45), aFavor = fortes.filter((i) => Math.sign(i.s) === Math.sign(nota)).length, contra = fortes.length - aFavor;
+  if (isFinite(nota) && contra >= 2 && contra >= aFavor) travas.push(`Fatores fortes brigando (${aFavor} a favor × ${contra} contra).`);
+  const it = itens.find((i) => i.f.id === 'TEND'), tend = it && isFinite(it.s) ? it.s : NaN;
+  if (isFinite(nota) && isFinite(tend) && Math.abs(nota) >= 25 && Math.sign(tend) !== Math.sign(nota) && Math.abs(tend) > 0.3) travas.push(`${tk} virando contra a nota nos últimos 30 min: espere o preço confirmar.`);
+  let sinal = 'FORA', cor = 'na', texto = 'Sem direção clara: fique de fora ou opere pequeno, só a favor do preço.';
+  if (!travas.length) {
+    if (nota >= 25) { sinal = 'SÓ COMPRA'; cor = 'up'; texto = `Fatores favorecem alta do ${nome}. Procure só compras (em recuos).`; }
+    else if (nota <= -25) { sinal = 'SÓ VENDA'; cor = 'down'; texto = `Fatores favorecem queda do ${nome}. Procure só vendas (em repiques).`; }
+  } else { sinal = travas[0].startsWith('Dados') ? 'SEM DADOS' : 'DIVERGÊNCIA'; texto = 'Não entre: ' + travas.join(' '); }
+  const dec = tk === 'MGC' ? 1 : 2;
+  if (isFinite(dflip)) texto += dflip < 0 ? ` Abaixo do Flip (${fmtN(L.flip, dec)}): short gamma, movimentos aceleram.` : ` Acima do Flip (${fmtN(L.flip, dec)}): long gamma, tende a segurar e voltar.`;
+  return { nota, sinal, cor, texto, itens, faltas: [] };
+}
 // ---------- Termometro de humor (ponteiro com mola), fluxo em linha, corretoras e EUA ----------
 // Ponteiro: nota dos fatores + PULSO ao vivo (quanto o preco andou nos ultimos 3 min). A mola passa do ponto e volta,
 // e treme quando o preco acelera: o humor do mercado aparece no movimento. O SINAL (so compra / so venda) continua so da nota.
-S.hist = { WIN: [], WDO: [], NQ: [], MNQ: [], MYM: [] };
+S.hist = { WIN: [], WDO: [], NQ: [], MNQ: [], MYM: [], MCL: [], MGC: [] };
 S.nqSel = load('termoNq', 'NQ') === 'MNQ' ? 'MNQ' : 'NQ';
 S.gz = {}; // estado da mola por ativo: { x, v, alvo, tremor }
-const ESCALA_PULSO = { WIN: 120, WDO: 5, NQ: 40, MNQ: 40, MYM: 60 };
+const ESCALA_PULSO = { WIN: 120, WDO: 5, NQ: 40, MNQ: 40, MYM: 60, MCL: 0.15, MGC: 4 };
 function guardarPreco(ativo, p) {
   if (!(p > 0)) return; const H = S.hist[ativo], t = Date.now(), u = H[H.length - 1];
   if (u && u[1] === p && t - u[0] < 5000) return;
@@ -1720,7 +1753,7 @@ const biCurto = (v) => { const a = Math.abs(v); return (v >= 0 ? '+' : '−') + 
 const CORES_CORR = ['#facc15', '#10b981', '#38bdf8', '#f472b6', '#a78bfa', '#fb923c', '#ef4444', '#2dd4bf', '#e5e7eb', '#84cc16'];
 S.aba = load('termoAba', 'WIN'); S.modoFluxo = load('termoModo', 'pos'); S.corrAtivo = load('termoCorr', 'indice');
 S.eua = null;
-window.addEventListener('message', (ev) => { const d = ev.data; if (!d || d.tipo !== 'qt-eua' || !d.dados) return; aplicarEua(d.dados); if (Date.now() - (S.euaRender || 0) > 2000) { S.euaRender = Date.now(); try { renderTermo(S.nqSel); renderTermo('MYM'); if (S.aba === 'EUA') renderFluxoPainel(); } catch (e) { console.warn(e); } } });
+window.addEventListener('message', (ev) => { const d = ev.data; if (!d || d.tipo !== 'qt-eua' || !d.dados) return; aplicarEua(d.dados); if (Date.now() - (S.euaRender || 0) > 2000) { S.euaRender = Date.now(); try { renderTermo(S.nqSel); renderTermo('MYM'); renderTermo('MCL'); renderTermo('MGC'); if (S.aba === 'EUA') renderFluxoPainel(); } catch (e) { console.warn(e); } } });
 function linhaEua(tk) {
   const E = S.eua && S.euaEm && Date.now() - S.euaEm < 120e3 ? S.eua[tk] : null, q = precoAtivo(tk);
   const preco = E ? E.preco : q && q.price, ant = E ? E.anterior : q && q.prev, dec = tk === 'MYM' ? 0 : 2;
@@ -1759,7 +1792,7 @@ function renderFluxoPainel() {
     desenharLinhas($('cvCorr'), C.nomes.map((nm, i) => ({ nome: nm, cor: CORES_CORR[i], pts: C.curva.map((r) => [r[0], r[i + 1]]), grossa: C.grupo[i] === 'e' })), biCurto);
   } else {
     const chips = (tk) => { const T = S.ultTermo && S.ultTermo[tk]; return T ? `<div class="fat"><b style="font-size:.66rem">${tk}:</b>${T.itens.map((i) => { const c = !isFinite(i.s) ? '#94a3b8' : i.s > 0.15 ? '#10b981' : i.s < -0.15 ? '#ef4444' : '#94a3b8', seta = !isFinite(i.s) ? '·' : i.s > 0.15 ? '▲' : i.s < -0.15 ? '▼' : '▬'; return `<span title="${esc(i.det)}" style="color:${c}">${seta} ${esc(i.f.nome)}</span>`; }).join('')}</div>` : ''; };
-    html += `<div class="eus">${EUA.map(linhaEua).join('')}</div>${MINI ? chips(S.nqSel) + chips('MYM') : ''}<div class="rod">${S.eua && Date.now() - (S.euaEm || 0) < 120e3 ? 'preço do terminal (● = tempo real do BlackArrow)' : 'preço com atraso (abra pelo Quant Terminal para ao vivo)'} · regime pelo Flip do GEX</div>`;
+    html += `<div class="eus">${EUA.map(linhaEua).join('')}</div>${MINI ? chips(S.nqSel) + chips('MYM') + chips('MCL') + chips('MGC') : ''}<div class="rod">${S.eua && Date.now() - (S.euaEm || 0) < 120e3 ? 'preço do terminal (● = tempo real do BlackArrow)' : 'preço com atraso (abra pelo Quant Terminal para ao vivo)'} · regime pelo Flip do GEX</div>`;
     el.innerHTML = html;
   }
 }
@@ -1880,7 +1913,7 @@ async function carregarUsa() {
 }
 function render() {
   mostrarVencAuto();
-  try { renderTermo('WIN'); renderTermo('WDO'); renderTermo(S.nqSel); renderTermo('MYM'); renderFluxoPainel(); renderCena(); } catch (e) { console.warn(e); }
+  try { renderTermo('WIN'); renderTermo('WDO'); renderTermo(S.nqSel); renderTermo('MYM'); renderTermo('MCL'); renderTermo('MGC'); renderFluxoPainel(); renderCena(); } catch (e) { console.warn(e); }
   // modo semaforo: avisa o terminal (para pintar o fundo do grafico)
   if (MINI && window.parent !== window && S.termo) { try { window.parent.postMessage({ tipo: 'qt-semaforo', estado: S.termo, em: Date.now(), altura: Math.ceil(document.getElementById('termoCard').getBoundingClientRect().height) + 6 }, '*'); } catch (e) { /* ok */ } }
   const dg = S.diag || {};
