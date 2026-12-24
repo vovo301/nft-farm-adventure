@@ -1,4 +1,4 @@
-// versao: 21
+// versao: 22
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -52,8 +52,9 @@ const NOMES = {
   MNQ: [new RegExp(P + 'MNQ' + V + '$'), new RegExp(P + 'NQ' + V + '$')],
   MYM: [new RegExp(P + 'MYM' + V + '$'), new RegExp(P + 'YM' + V + '$')],
   QQQ: [/^(NASDAQ[:._-]?)?QQQ$/],
-  MCL: [new RegExp(P + 'MCL' + V + '$'), new RegExp(P + 'CL' + V + '$')],
-  MGC: [new RegExp(P + 'MGC' + V + '$'), new RegExp(P + 'GC' + V + '$')],
+  // MCL/MGC: aceita tambem so o ano (MGC7, 'MGC 7')
+  MCL: [new RegExp(P + 'MCL(FUT|[FGHJKMNQUVXZ]?\\d{1,4}|1!)?$'), new RegExp(P + 'CL' + V + '$')],
+  MGC: [new RegExp(P + 'MGC(FUT|[FGHJKMNQUVXZ]?\\d{1,4}|1!)?$'), new RegExp(P + 'GC' + V + '$')],
 };
 function precoBlackArrow(A) { // ultimo preco do BlackArrow (cotacoes.json de ate 2 min), ou NaN
   try {
