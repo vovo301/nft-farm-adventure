@@ -1,4 +1,4 @@
-// versao: 6
+// versao: 7
 // LIQUIDEZ DAS SESSOES + SWEEP — mapeia onde estao os stops (liquidez) e segue o movimento depois que ela e varrida.
 // SESSOES (horario de Nova York): ASIA 18h-3h, LONDRES 3h-9h30, NOVA YORK 9h30-16h. Fundo colorido + caixa com a
 // faixa (maxima/minima) de cada sessao e os pontos de range.
@@ -62,7 +62,7 @@ export default {
     { key: 'filtroTend2', label: 'Filtro de tendencia (EMA 200: menos sinais, acerto maior no teste do MNQ)', type: 'select', default: 'Nenhum', options: ['Nenhum', 'EMA 200 a favor'] },
     { key: 'janelaSinal', label: 'So sinais nas sessoes', type: 'select', default: 'Londres e NY', options: ['Todas', 'Londres e NY', 'So NY'] },
     { key: 'maxDia', label: 'No maximo N sinais por dia', type: 'int', default: 4, min: 1, max: 30 },
-    { key: 'operacao', label: 'Desenhar a operacao (risco, alvo, 1R e resultado)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
+    { key: 'operacao2', label: 'Desenhar a operacao (caixas de risco/alvo, 1R e resultado)', type: 'select', default: 'Nao', options: ['Sim', 'Nao'] },
     { key: 'maxR', label: 'Alvo na proxima liquidez se estiver ate X R (senao 2R)', type: 'float', default: 5, min: 1, max: 20, step: 0.5 },
     { key: 'painel', label: 'Painel de status', type: 'select', default: 'Esquerda', options: ['Esquerda', 'Direita', 'Nao'] },
     { key: 'dias', label: 'Zonas: mostrar os ultimos N dias', type: 'int', default: 2, min: 1, max: 10 },
@@ -248,7 +248,7 @@ function calcular(bars, p) {
     niveis.push({ de: T(A.i), ate: T(fim), p: A.p, cor: A.nome.startsWith('00') ? 'rgba(144,164,174,0.8)' : 'rgba(255,202,40,0.6)', larg: 1, tracejado: true, txt: `${A.nome} ${f(A.p)}` });
   }
   // operacoes
-  if (p.operacao === 'Sim') for (const o of ops) {
+  if (p.operacao2 === 'Sim') for (const o of ops) {
     if (ss[o.i].d < dSin) continue;
     const fim = o.fim != null ? o.fim : Math.min(n - 1, o.i + 30), up = o.dir > 0;
     caixas.push({ de: T(o.i), ate: T(fim), pmin: Math.min(o.ent, o.stop), pmax: Math.max(o.ent, o.stop), cor: 'rgba(255,23,68,0.18)', borda: 'rgba(255,23,68,0.6)', txt: `stop ${f(o.stop)}${o.res === 'stop' ? '  ✘ stopado' : ''}`, txtCor: '#ff8a80', txtBaixo: up });
