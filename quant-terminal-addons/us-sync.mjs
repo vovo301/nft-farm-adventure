@@ -1,4 +1,4 @@
-// versao: 20
+// versao: 21
 // us-sync.mjs — ES e NQ (CME) no Quant Terminal: velas de 1 minuto e niveis de GEX.
 // Roda sozinho junto com o win-sync (a cada 3 min); pode rodar na mao: node scripts/us-sync.mjs [--gex] [--vivo SEGUNDOS]
 //  --vivo: fica rodando e grava custom/qt-vivo-us.json (o grafico anda sozinho): em TEMPO REAL se o profit-ponte estiver
@@ -25,6 +25,10 @@ const ATIVOS = {
   MYM: { yahoo: 'MYM=F', tick: 1, dec: 0, cboe: 'DIA', reCboe: /^DIA(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['DIA', 'etf'], indice: 'Dow Jones (DIA)', yIndice: '^DJI' },
   // QQQ (ETF do Nasdaq 100): niveis nas proprias opcoes do QQQ, sem conversao
   QQQ: { yahoo: 'QQQ', tick: 0.01, dec: 2, cboe: 'QQQ', reCboe: /^QQQ(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['QQQ', 'etf'], indice: 'QQQ', yIndice: 'QQQ', semConversao: true },
+  // MCL (micro petroleo WTI, NYMEX, vence todo mes) e MGC (micro ouro, COMEX, fev/abr/jun/ago/out/dez): niveis do Radar GEX
+  // (opcoes do USO e do GLD convertidas para o futuro); sem o radar, as mesmas opcoes pela razao futuro/ETF
+  MCL: { yahoo: 'MCL=F', tick: 0.01, dec: 2, cboe: 'USO', reCboe: /^USO(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['USO', 'etf'], indice: 'Petroleo (USO)', yIndice: 'USO' },
+  MGC: { yahoo: 'MGC=F', tick: 0.1, dec: 1, cboe: 'GLD', reCboe: /^GLD(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/, nasdaq: ['GLD', 'etf'], indice: 'Ouro (GLD)', yIndice: 'GLD' },
 };
 async function json(url, ms = 60000) {
   const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
@@ -41,13 +45,15 @@ function gravarSeguro(dest, conteudo) {
 
 // linhas da planilha RTD (BlackArrow) de cada ativo: o profit-ponte grava o ultimo preco em data/profit/cotacoes.json
 // nomes aceitos: ESFUT, ESZ26, ESZ2026, @ESZ26, CME:ESZ26, ES1!, ES (e o micro MES/MNQ, o YM cheio)
-const V = '(FUT|[FGHJKMNQUVXZ]\\d{1,4}|1!)?', P = '^(@|CME[:._-]?|CBOT[:._-]?)?';
+const V = '(FUT|[FGHJKMNQUVXZ]\\d{1,4}|1!)?', P = '^(@|CME[:._-]?|CBOT[:._-]?|NYMEX[:._-]?|COMEX[:._-]?)?';
 const NOMES = {
   ES: [new RegExp(P + 'ES' + V + '$'), new RegExp(P + 'MES' + V + '$')],
   NQ: [new RegExp(P + 'NQ' + V + '$'), new RegExp(P + 'MNQ' + V + '$')],
   MNQ: [new RegExp(P + 'MNQ' + V + '$'), new RegExp(P + 'NQ' + V + '$')],
   MYM: [new RegExp(P + 'MYM' + V + '$'), new RegExp(P + 'YM' + V + '$')],
   QQQ: [/^(NASDAQ[:._-]?)?QQQ$/],
+  MCL: [new RegExp(P + 'MCL' + V + '$'), new RegExp(P + 'CL' + V + '$')],
+  MGC: [new RegExp(P + 'MGC' + V + '$'), new RegExp(P + 'GC' + V + '$')],
 };
 function precoBlackArrow(A) { // ultimo preco do BlackArrow (cotacoes.json de ate 2 min), ou NaN
   try {
@@ -76,11 +82,24 @@ function fecharComBlackArrow(A, v, preco = precoBlackArrow(A)) {
 // de pontos. Aqui o grafico usa o contrato certo: o mais perto do preco do BlackArrow; sem a ponte, o que vence primeiro.
 function terceiraSexta(ano, mes) { const d1 = new Date(Date.UTC(ano, mes, 1)).getUTCDay(); return Date.UTC(ano, mes, 1 + ((5 - d1 + 7) % 7) + 14, 13, 30); }
 function contratosDe(A, agora = Date.now()) { // os dois proximos vencimentos trimestrais (mar, jun, set, dez)
+  if (A === 'MCL' || A === 'MGC') return contratosMensais(A, agora);
   const out = [], suf = A === 'MYM' ? '.CBT' : '.CME', d = new Date(agora);
   for (let k = 0; out.length < 2 && k < 8; k++) {
     const m0 = d.getUTCMonth() + k, ano = d.getUTCFullYear() + Math.floor(m0 / 12), mes = m0 % 12;
     if (mes % 3 !== 2 || terceiraSexta(ano, mes) <= agora) continue;
     out.push(A + 'HMUZ'[(mes - 2) / 3] + String(ano).slice(2) + suf);
+  }
+  return out;
+}
+// MCL: o contrato do mes M vence perto do dia 20 do mes anterior (troca no dia 17). MGC: meses pares; a liquidez passa
+// para o proximo no fim do mes anterior ao vencimento (troca no dia 25).
+function contratosMensais(A, agora) {
+  const out = [], d = new Date(agora), L = 'FGHJKMNQUVXZ';
+  for (let k = 0; out.length < 2 && k < 14; k++) {
+    const m0 = d.getUTCMonth() + k, ano = d.getUTCFullYear() + Math.floor(m0 / 12), mes = m0 % 12;
+    if (A === 'MGC' && mes % 2 === 0) continue;
+    if (Date.UTC(ano, mes - 1, A === 'MCL' ? 17 : 25) <= agora) continue;
+    out.push(A + L[mes] + String(ano).slice(2) + (A === 'MCL' ? '.NYM' : '.CMX'));
   }
   return out;
 }
@@ -488,7 +507,7 @@ if (iVivo >= 0) {
   };
   // SEM o BlackArrow (planilha em #N/A): o Yahoo entrega os futuros com ~10 min de atraso, mas os ETFs em tempo real.
   // Os minutos que faltam sao ESTIMADOS pelo ETF (QQQ->NQ/MNQ, SPY->ES, DIA->MYM) x a razao futuro/ETF da ultima vela comum.
-  const PROXY = { ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' };
+  const PROXY = { ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA', MCL: 'USO', MGC: 'GLD' };
   const etf = {};
   const lerEtf = async (s) => {
     const j = await json(`https://query1.finance.yahoo.com/v8/finance/chart/${s}?interval=1m&range=1d&includePrePost=true`, 15000);

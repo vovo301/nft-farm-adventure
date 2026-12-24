@@ -1,4 +1,4 @@
-// versao: 21
+// versao: 22
 // BIG TRADES (WIN e WDO) — bolha em cada ORDEM GRANDE a mercado, no preco e no minuto em que ela entrou.
 // Ordem = negocios do mesmo lado somados em ate 100 ms (uma ordem grande sai em varios negocios pequenos no
 // mesmo instante). Ciano = comprador agrediu, magenta = vendedor agrediu. Dentro da bolha: os contratos.
@@ -38,11 +38,11 @@
 // PADRAO (v11): ABSORCAO NO TOPO/FUNDO - so a ordem grande que NAO moveu o preco, e so no extremo:
 // comprador agredindo no TOPO das ultimas velas e o preco nao sobe; vendedor agredindo no FUNDO e o preco nao cai.
 // Minimo manual: WIN 1.000 contratos, WDO 300 (estudo 24/11 a 01/12 no WIN: ~1 a 20 por dia).
-const ATIVOS_PADRAO = { WIN: 1000, WDO: 600, BIT: 10, ES: 40, NQ: 20, MNQ: 60, MYM: 30, QQQ: 8000 };
+const ATIVOS_PADRAO = { WIN: 1000, WDO: 600, BIT: 10, ES: 40, NQ: 20, MNQ: 60, MYM: 30, QQQ: 8000, MCL: 20, MGC: 10 };
 // EUA (BlackArrow, ordens = cada leitura de 0,25 s da ponte RTD): percentis do automatico (antes caiam no do WIN, 99,998%,
 // e o minimo do MNQ caia no do WIN, 1.000 contratos: quase nenhuma bolha no MNQ)
-const PADRAO_EUA = { pct: { ES: 99.9, NQ: 99.9, MNQ: 99.9, MYM: 99.9, QQQ: 99.9 }, prPct: { ES: 99.5, NQ: 99.5, MNQ: 99.5, MYM: 99.5, QQQ: 99.5 } };
-const EUA = new Set(['ES', 'NQ', 'MNQ', 'MYM', 'QQQ']);
+const PADRAO_EUA = { pct: { ES: 99.9, NQ: 99.9, MNQ: 99.9, MYM: 99.9, QQQ: 99.9, MCL: 99.9, MGC: 99.9 }, prPct: { ES: 99.5, NQ: 99.5, MNQ: 99.5, MYM: 99.5, QQQ: 99.5, MCL: 99.5, MGC: 99.5 } };
+const EUA = new Set(['ES', 'NQ', 'MNQ', 'MYM', 'QQQ', 'MCL', 'MGC']);
 // "tick de leitura": as folgas em ticks foram estudadas no WIN (~20 ticks por vela de 1 min). No MNQ a vela de 1 min tem
 // ~60 a 100 ticks de 0,25: 4 ticks de folga = 1 ponto, nada. Nos EUA a folga vira uma fracao do range normal da vela
 // (range mediano de 1 min / 20), nunca menor que o tick do ativo.
@@ -271,6 +271,8 @@ export default {
     { key: 'maxDiaEua2', label: 'EUA: no maximo N bolhas por dia (as maiores; 0 = sem limite)', type: 'int', default: 10, min: 0, max: 500 },
     { key: 'ativoEua', label: 'Grafico do Nasdaq: dados do', type: 'select', default: 'MNQ', options: ['MNQ', 'NQ'] },
     { key: 'minMYM', label: 'Manual: minimo de contratos no MYM (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MYM, min: 1 },
+    { key: 'minMCL', label: 'Manual: minimo de contratos no MCL (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MCL, min: 1 },
+    { key: 'minMGC', label: 'Manual: minimo de contratos no MGC (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.MGC, min: 1 },
     { key: 'minQQQ', label: 'Manual: minimo de acoes no QQQ (BlackArrow)', type: 'int', default: ATIVOS_PADRAO.QQQ, min: 1 },
     { key: 'leitura', label: 'Leitura', type: 'select', default: 'Bolhas das ordens grandes', options: ['Automatico: preso no pavio/topo (nao passou do ultimo topo)', 'Bolhas das ordens grandes', 'So agressao sem recompensa (preco nao deslocou)', 'Niveis GEX + fluxo (setas)'] },
     { key: 'prPctWIN', label: 'Preso automatico WIN: maiores X% das ordens', type: 'float', default: 99.99, min: 95, max: 99.9999, step: 0.001 },

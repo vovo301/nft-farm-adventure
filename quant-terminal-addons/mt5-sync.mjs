@@ -21,7 +21,8 @@ const ATIVOS = { WIN: { tick: 5, maxLote: 30000 }, WDO: { tick: 0.5, maxLote: 10
   // EUA pelo BlackArrow (profit-ponte -> qt_ES_<dia>.csv...): so footprint, bolhas e big trades; as velas (CSV) sao do us-sync
   // piso = menor ordem guardada para o Big Trades (custom/bigtrades-vivo.json)
   ES: { tick: 0.25, maxLote: 20000, eua: true, piso: 5 }, NQ: { tick: 0.25, maxLote: 10000, eua: true, piso: 3 }, MNQ: { tick: 0.25, maxLote: 20000, eua: true, piso: 10 },
-  MYM: { tick: 1, maxLote: 20000, eua: true, piso: 5 }, QQQ: { tick: 0.01, maxLote: 5000000, eua: true, piso: 500 } };
+  MYM: { tick: 1, maxLote: 20000, eua: true, piso: 5 }, QQQ: { tick: 0.01, maxLote: 5000000, eua: true, piso: 500 },
+  MCL: { tick: 0.01, maxLote: 20000, eua: true, piso: 10 }, MGC: { tick: 0.1, maxLote: 20000, eua: true, piso: 5 } };
 const BT_VIVO = path.join(RAIZ, 'custom', 'bigtrades-vivo.json');
 const IMPORTS = path.join(RAIZ, 'data', 'imports');
 const VIVO = path.join(RAIZ, 'custom', 'qt-vivo.json');

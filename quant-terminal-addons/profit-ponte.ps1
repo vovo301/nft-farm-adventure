@@ -116,7 +116,8 @@ function FontesDaPasta($wb) {
         $a = if ($nome -like 'WIN*') { 'WIN' } elseif ($nome -like 'WDO*') { 'WDO' } elseif ($nome -like 'DOL*' -and -not $temWdo) { 'WDO' } elseif ($nome -like 'BIT*') { 'BIT' }
           # EUA (BlackArrow): negocios com agressao -> footprint e big trades do CSV:ES, NQ, MYM e QQQ (o micro MES/MNQ fica so no preco)
           elseif ($nome -match '^ES(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'ES' } elseif ($nome -match '^NQ(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'NQ' } elseif ($nome -match '^MNQ(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'MNQ' }
-          elseif ($nome -match '^MYM(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'MYM' } elseif ($nome -eq 'QQQ') { 'QQQ' } else { $null }
+          elseif ($nome -match '^MYM(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'MYM' } elseif ($nome -eq 'QQQ') { 'QQQ' }
+          elseif ($nome -match '^MCL(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'MCL' } elseif ($nome -match '^MGC(FUT|[FGHJKMNQUVXZ]\d{1,2})$') { 'MGC' } else { $null }
         # as outras linhas (DI1F29, INDZ26, DOLF27, VALE3...): so o ultimo preco, para o termometro do Radar
         if ($a -and $soPreco) { $a = $null }
         # as linhas dos EUA do BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...) tambem: o us-sync le o preco e o grafico anda ao vivo
