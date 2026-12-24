@@ -125,6 +125,16 @@
   .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 6px; display: flex; }
   .meter i { display: block; height: 100%; }
 
+  /* Abas de mercado (EUA grande / Brasil) */
+  .abasMerc { display: flex; gap: 8px; margin: 4px 0 10px; flex-wrap: wrap; }
+  .abasMerc button { background: var(--panel); border: 1px solid var(--border); color: var(--muted); border-radius: 8px; padding: 7px 14px; font-weight: 800; font-size: .8rem; cursor: pointer; }
+  .abasMerc button.on { border-color: var(--accent); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .assets.big { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+  .assets.big .asset { padding: 14px 16px 12px; }
+  .assets.big .asset .tk, .assets.big .asset .px { font-size: 1.3rem; }
+  .assets.big .asset .ln { font-size: .8rem; }
+  .assets.big .reg { font-size: .72rem; }
+  @media (max-width: 420px) { .assets.big { grid-template-columns: 1fr; } }
   /* Grade de ativos */
   .assets { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 10px; }
   .asset { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px 10px; cursor: pointer; min-width: 0; }
@@ -174,7 +184,7 @@
   <!-- CABEÇALHO -->
   <div class="card row between">
     <div>
-      <h1>RADAR GEX MULTI-ATIVOS — B3 + EUA (EWZ, ES, NQ, MNQ, MYM, QQQ) <span id="versaoRadar" style="font-size:.55em;opacity:.5;font-weight:600"></span></h1>
+      <h1>RADAR GEX MULTI-ATIVOS — EUA (ES, NQ, MNQ, MYM, QQQ, MCL, MGC) + B3 <span id="versaoRadar" style="font-size:.55em;opacity:.5;font-weight:600"></span></h1>
       <div class="sub">Cotações ao vivo (B3 · Yahoo · Finnhub · Brapi) • Níveis GEX Investorama / B3Lab • 6L1 CME • S&amp;P 500 • Analista IA Groq</div>
     </div>
     <div class="row">
@@ -349,6 +359,7 @@
   </div>
 
   <!-- GRADE DE ATIVOS -->
+  <div class="abasMerc" id="abasMerc"><button type="button" data-merc="EUA">🇺🇸 EUA · índices, petróleo e ouro</button><button type="button" data-merc="BR">🇧🇷 Brasil · B3, EWZ e BIT</button></div>
   <div class="assets" id="assets"></div>
 
   <!-- DETALHE + 6L1 -->
@@ -429,7 +440,7 @@ function fmtN(v, dec) {
   if (v === null || v === undefined || !isFinite(v)) return '—';
   return Number(v).toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
-const decOf = (tk) => (tk === 'WIN' || tk === 'BIT' || tk === 'IBOV' || tk === 'SPX' || tk === 'MYM') ? 0 : tk === 'WDO' ? 1 : (tk === '6L' ? 5 : (tk === 'USDBRL' ? 4 : 2));
+const decOf = (tk) => (tk === 'WIN' || tk === 'BIT' || tk === 'IBOV' || tk === 'SPX' || tk === 'MYM') ? 0 : (tk === 'WDO' || tk === 'MGC') ? 1 : (tk === '6L' ? 5 : (tk === 'USDBRL' ? 4 : 2));
 const pct = (a, b) => (isFinite(a) && isFinite(b) && b) ? (a / b - 1) * 100 : NaN;
 
 function brt(date = new Date()) {
@@ -541,7 +552,7 @@ function vencIbov(y, m) {
 function vencEwz(y, m) { const d = terceiraSexta(y, m); while (feriadoEUA(d) || d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1); return d; }
 // Opções de dólar (DOL/WDO): vencem junto com o futuro, no 1º dia útil do mês
 function vencDolar(y, m) { const d = D(y, m, 1); while (!util(d)) d.setUTCDate(d.getUTCDate() + 1); return d; }
-const EUA = ['ES', 'NQ', 'MNQ', 'MYM', 'QQQ'];   // ativos americanos com GEX (opções nos EUA)
+const EUA = ['ES', 'NQ', 'MNQ', 'MYM', 'QQQ', 'MCL', 'MGC'];   // ativos americanos com GEX (opções nos EUA)
 function tipoVenc(tk) { return (tk === 'EWZ' || EUA.includes(tk)) ? 'ewz' : tk === 'WIN' ? 'ibov' : tk === 'WDO' ? 'wdo' : 'b3'; }
 const REGRA = { b3: vencAcoesB3, ibov: vencIbov, ewz: vencEwz, wdo: vencDolar };
 const HORA_VENC = { b3: '18:00:00-03:00', ibov: '18:00:00-03:00', ewz: '17:00:00-05:00', wdo: '18:00:00-03:00' };
@@ -611,15 +622,15 @@ function precoAtivo(tk) {
 }
 // Sem o terminal mandando o preco, o futuro andaria travado no preco de referencia do GEX: estima pelo ETF da Finnhub
 // (QQQ, SPY, DIA) x razao futuro/ETF (a ultima vista com o terminal ao vivo; sem ela, a do gex.json)
-const PROXY_EUA = { ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA' };
+const PROXY_EUA = { ES: 'SPY', NQ: 'QQQ', MNQ: 'QQQ', MYM: 'DIA', MCL: 'USO', MGC: 'GLD' };
 function razaoEua(tk) {
   const a = (S.razaoEua || {})[tk]; if (a && Date.now() - a.em < 3 * 864e5) return a.r;
   const g = S.gex && S.gex.ativos, f = g && g[tk]; if (!f) return NaN;
-  if (tk === 'ES' || tk === 'MYM') return f.escala > 1.5 ? f.escala : NaN; // o gex do ES/MYM ja e convertido do SPY/DIA
+  if (tk !== 'NQ' && tk !== 'MNQ') return f.escala > 0 && f.escala !== 1 ? f.escala : NaN; // ES/MYM/MCL/MGC: o gex ja e convertido do proprio ETF
   const qq = g.QQQ; return f.futRef > 0 && qq && qq.spotRef > 0 && Math.abs(Date.parse(f.geradoEm) - Date.parse(qq.geradoEm)) < 10 * 60e3 ? f.futRef / qq.spotRef : NaN;
 }
 function estimarEua(tk) {
-  const e = S.quotes[PROXY_EUA[tk]], r = razaoEua(tk), passo = tk === 'MYM' ? 1 : 0.25;
+  const e = S.quotes[PROXY_EUA[tk]], r = razaoEua(tk), passo = tk === 'MYM' ? 1 : tk === 'MCL' ? 0.01 : tk === 'MGC' ? 0.1 : 0.25;
   if (!e || !(e.price > 0) || !(r > 0) || Date.now() - (e.time || 0) > 20 * 60e3) return null;
   const x = (v) => (v > 0 ? Math.round(v * r / passo) * passo : null);
   return { price: x(e.price), prev: x(e.prev), time: e.time, src: 'EST. ' + PROXY_EUA[tk] };
@@ -661,7 +672,7 @@ async function getJSON(url, ms = 10000) {
 }
 // curva de juros (DI) e ativos de fora (Finnhub, plano gratuito: ETFs e ADRs dos EUA)
 const CURVA_DI = (() => { const y = new Date().getUTCFullYear() % 100; return [y + 1, y + 3, y + 5, y + 7].map((a) => 'DI1F' + String(a).padStart(2, '0')); })();
-const FINNHUB_LISTA = ['EWZ', 'SPY', 'QQQ', 'DIA', 'VIXY', 'UUP', 'TLT', 'EWG', 'EWJ', 'FXI', 'VALE', 'PBR', 'ITUB', 'NU', 'EEM', 'EWW', 'ECH', 'EZA', 'INDA', 'CEW'];
+const FINNHUB_LISTA = ['EWZ', 'SPY', 'QQQ', 'DIA', 'USO', 'GLD', 'VIXY', 'UUP', 'TLT', 'EWG', 'EWJ', 'FXI', 'VALE', 'PBR', 'ITUB', 'NU', 'EEM', 'EWW', 'ECH', 'EZA', 'INDA', 'CEW'];
 const B3_TICKERS = ['BOVA11', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
 const BRAPI_TESTE = ['PETR4', 'VALE3', 'ITUB4'];
 S.diag = {}; S.lastBrapi = 0; S.b3 = 'off';
@@ -955,7 +966,13 @@ function mapaEspacial(a, grande) {
   return `<div class="sp${grande ? ' big' : ''}" data-zk="${esc(zk)}" title="Roda do mouse: zoom · arraste: mover · ⟲ ou duplo clique: ver tudo" style="margin-bottom:${mb}px"><div class="zs" style="width:${fxz}%"></div><div class="zl" style="width:${100 - fxz}%"></div>${em}${htmlMarcas}${pin}${zinfo}</div>`;
 }
 const L0auto = (a) => !!(a.L && a.L.auto);
+const ehEua = (tk) => EUA.includes(tk);
 function renderAssets(list) {
+  if (!S.merc) S.merc = load('mercado', 'EUA') === 'BR' ? 'BR' : 'EUA';
+  const eua = S.merc === 'EUA';
+  document.querySelectorAll('#abasMerc button').forEach((b) => b.classList.toggle('on', b.dataset.merc === S.merc));
+  $('assets').classList.toggle('big', eua);
+  list = list.filter((a) => ehEua(a.L.tk) === eua);
   $('assets').innerHTML = list.map(a => {
     const L = a.L, d = decOf(L.tk);
     const p = a.q ? pct(a.price, a.q.prev) : NaN;
@@ -1846,6 +1863,7 @@ async function carregarEwz() {
 async function carregarUsa() {
   const m = await import('./api/_gex.js?v=' + Math.floor(Date.now() / 3600e3)), ok = [], falha = [];
   for (const tk of EUA) {
+    if (tk === 'MCL' || tk === 'MGC') continue; // so pelo gex.json (opcoes do USO/GLD na Nasdaq)
     try {
       const fut = S.quotes[tk] && S.quotes[tk].price, e = await m.gexUsCboe(tk, fut, (S.escalaUs || {})[tk]);
       if (!e) { falha.push(tk + ' sem opções'); continue; }
@@ -1947,7 +1965,7 @@ function montarNiveis() {
     const nv = (v) => (typeof v === 'number' && isFinite(v)) ? v : NaN;
     const auto = Object.entries(g).map(([tk, a]) => ({ tk, regime: a.regime, flip: nv(a.flip), emMin: nv(a.emMin), emMax: nv(a.emMax), pw1: nv(a.pw1), cw1: nv(a.cw1), block: nv(a.block), sig1: nv(a.sig1), auto: true, unit: tk === 'WIN' ? 'ibov' : 'nat', g: a }));
     base = base.filter(l => !g[l.tk] && !(l.placeholder && g[l.tk]));
-    const ordem = ['WIN', 'WDO', 'BIT', 'ES', 'NQ', 'MNQ', 'MYM', 'QQQ', 'BOVA11', 'EWZ', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
+    const ordem = ['WIN', 'WDO', 'BIT', 'ES', 'NQ', 'MNQ', 'MYM', 'QQQ', 'MCL', 'MGC', 'BOVA11', 'EWZ', 'PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'BBAS3', 'B3SA3', 'ABEV3'];
     base = auto.concat(base).sort((a, b) => (ordem.indexOf(a.tk) + 1 || 99) - (ordem.indexOf(b.tk) + 1 || 99));
   }
   return base;
@@ -1998,6 +2016,12 @@ function agendar() {
   S.timer = setInterval(atualizar, s * 1000);
 }
 const MINI = new URLSearchParams(location.search).has('semaforo');
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest && ev.target.closest('#abasMerc button'); if (!b) return;
+  S.merc = b.dataset.merc; save('mercado', S.merc);
+  const L = (S.levels || []).find((l) => ehEua(l.tk) === (S.merc === 'EUA')); if (L) S.sel = L.tk;
+  render();
+});
 window.addEventListener('DOMContentLoaded', () => {
   if (MINI) {
     document.body.classList.add('mini'); document.documentElement.classList.add('mini');

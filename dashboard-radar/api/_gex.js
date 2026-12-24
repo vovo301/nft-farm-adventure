@@ -313,7 +313,7 @@ export async function calcularGex({ data, comAcoes = true, janelaDias = 75, maxS
     const bit = await gexBitcoin(posicoes, refPric, log);
     if (bit) out.ativos.BIT = bit; else out.avisos.push('BIT: sem dados de opcoes da Deribit');
   } catch (e) { out.avisos.push('BIT: Deribit indisponivel (' + e.message + ')'); }
-  for (const tk of ['ES', 'NQ', 'MNQ', 'MYM', 'QQQ', 'EWZ']) {
+  for (const tk of ['ES', 'NQ', 'MNQ', 'MYM', 'QQQ', 'EWZ', 'MCL', 'MGC']) {
     try { const u = await gexUsNasdaq(tk); if (u) out.ativos[tk] = u; else out.avisos.push(tk + ': sem opcoes da Nasdaq'); }
     catch (e) { out.avisos.push(tk + ': Nasdaq indisponivel (' + e.message + ')'); }
   }
@@ -384,6 +384,7 @@ export async function gexUsCboe(tk, precoFut, escala) {
 // contrato atual (o que vence primeiro, como no BlackArrow): o "NQ=F" do Yahoo passa para o proximo uns dias antes do vencimento
 function terceiraSexta(ano, mes) { const d1 = new Date(Date.UTC(ano, mes, 1)).getUTCDay(); return Date.UTC(ano, mes, 1 + ((5 - d1 + 7) % 7) + 14, 13, 30); }
 export function contratoAtual(raiz, agora = Date.now()) {
+  if (raiz === 'MCL' || raiz === 'MGC') return raiz + '=F'; // petroleo (mensal) e ouro (bimestral): o continuo do Yahoo
   const d = new Date(agora), suf = raiz === 'MYM' ? '.CBT' : '.CME';
   for (let k = 0; k < 8; k++) {
     const m0 = d.getUTCMonth() + k, ano = d.getUTCFullYear() + Math.floor(m0 / 12), mes = m0 % 12;
@@ -397,6 +398,9 @@ const US_NASDAQ = {
   MYM: { sym: 'DIA', classe: 'etf', fut: 'MYM=F', nome: 'DIA (Dow Jones)', passo: 1 },
   QQQ: { sym: 'QQQ', classe: 'etf', fut: null, nome: 'QQQ (Nasdaq 100)', passo: 0.01 },
   EWZ: { sym: 'EWZ', classe: 'etf', fut: null, nome: 'EWZ (Brasil)', passo: 0.01 },
+  // micro petroleo e micro ouro: opcoes dos ETFs (USO e GLD) convertidas para o futuro pela razao no mesmo minuto
+  MCL: { sym: 'USO', classe: 'etf', fut: 'MCL=F', nome: 'USO (petróleo WTI)', passo: 0.01 },
+  MGC: { sym: 'GLD', classe: 'etf', fut: 'MGC=F', nome: 'GLD (ouro)', passo: 0.1 },
 };
 const MES_US = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 export async function gexUsNasdaq(tk) {
