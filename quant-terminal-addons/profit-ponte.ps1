@@ -93,7 +93,7 @@ function FontesDaPasta($wb) {
   $todas = @() # todas as abas: Profit (WIN, WDO...) e BlackArrow (ESFUT, NQFUT, MYMZ6, QQQ...) podem estar em abas diferentes
   foreach ($sh in $wb.Worksheets) {
     $uso = $sh.UsedRange
-    $nl = [Math]::Min($uso.Rows.Count + $uso.Row, 60); $nc = [Math]::Min($uso.Columns.Count + $uso.Column, 40)
+    $nl = [Math]::Min($uso.Rows.Count + $uso.Row, 400); $nc = [Math]::Min($uso.Columns.Count + $uso.Column, 40) # ate 400 linhas (antes 60: ativo no fim da planilha ficava de fora)
     for ($l = 1; $l -le $nl; $l++) {
       $col = @{}
       for ($c = 1; $c -le $nc; $c++) {
@@ -234,8 +234,26 @@ $quedas = @{ WIN = 0; WDO = 0; BIT = 0 }
 $ultimaCot = [DateTime]::MinValue; $ultimoRefazer = [DateTime]::MinValue; $arqCot = Join-Path $pasta 'cotacoes.json'; $tmpCot = Join-Path $pasta 'cotacoes.tmp'
 $principais = @($fontes | Where-Object { -not $_.extra })
 $saltos = @{ WIN = 0; WDO = 0; BIT = 0 } # saltos de preco suspeitos seguidos # "Quantidade" que cai = e a do ultimo negocio, nao o total do dia
+$ultimaBusca = [DateTime]::UtcNow
 while ($true) {
   $dia = [DateTime]::UtcNow.AddHours(-3).ToString('yyyyMMdd')
+  # linha nova na planilha (ex.: MGC/MCL acrescentados com a ponte ligada): procura a cada 30 s, sem precisar religar
+  if (([DateTime]::UtcNow - $ultimaBusca).TotalSeconds -ge 30) {
+    $ultimaBusca = [DateTime]::UtcNow
+    $livrosNovos = @()
+    foreach ($w in @($wb, $(if ($arqBA) { $wbBA } else { $null }))) {
+      if (-not $w) { continue }
+      $novas = $null; try { $novas = FontesDaPasta $w } catch { }
+      foreach ($x in @($novas)) {
+        if (-not $x) { continue }
+        if ($fontes | Where-Object { $_.nome -eq $x.nome }) { continue }
+        if (-not $x.extra -and ($fontes | Where-Object { $_.ativo -eq $x.ativo })) { $x.ativo = 'X:' + $x.nome; $x.extra = $true }
+        if ($fontes | Where-Object { $_.ativo -eq $x.ativo }) { continue }
+        $fontes = @($fontes) + $x
+        Write-Host ("Linha nova na planilha: " + $x.nome + $(if ($x.extra) { ' (so o preco)' } else { ' (negocios: footprint e big trades)' }))
+      }
+    }
+  }
   foreach ($f in $fontes) {
     if ($f.extra) { continue }
     $a = $f.ativo
