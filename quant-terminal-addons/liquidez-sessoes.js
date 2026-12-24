@@ -1,4 +1,4 @@
-// versao: 3
+// versao: 4
 // LIQUIDEZ DAS SESSOES + SWEEP — mapeia onde estao os stops (liquidez) e segue o movimento depois que ela e varrida.
 // SESSOES (horario de Nova York): ASIA 18h-3h, LONDRES 3h-9h30, NOVA YORK 9h30-16h. Fundo colorido + caixa com a
 // faixa (maxima/minima) de cada sessao e os pontos de range.
@@ -59,7 +59,7 @@ export default {
     { key: 'minTicks', label: 'Sweep: passar pelo menos X ticks do nivel', type: 'int', default: 2, min: 1, max: 200 },
     { key: 'confirmar', label: 'Reversao: deslocamento em ate N velas depois do sweep', type: 'int', default: 5, min: 1, max: 30 },
     { key: 'filtroVol', label: 'Filtro: volume da vela do sweep >= X vezes a media de 20 (0 = desligado)', type: 'float', default: 0, min: 0, max: 5, step: 0.1 },
-    { key: 'filtroTend', label: 'Filtro de tendencia (EMA 200 melhorou o acerto no teste do MNQ)', type: 'select', default: 'EMA 200 a favor', options: ['Nenhum', 'EMA 200 a favor'] },
+    { key: 'filtroTend2', label: 'Filtro de tendencia (EMA 200: menos sinais, acerto maior no teste do MNQ)', type: 'select', default: 'Nenhum', options: ['Nenhum', 'EMA 200 a favor'] },
     { key: 'janelaSinal', label: 'So sinais nas sessoes', type: 'select', default: 'Londres e NY', options: ['Todas', 'Londres e NY', 'So NY'] },
     { key: 'maxDia', label: 'No maximo N sinais por dia', type: 'int', default: 4, min: 1, max: 30 },
     { key: 'operacao', label: 'Desenhar a operacao (risco, alvo, 1R e resultado)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
@@ -103,7 +103,8 @@ function calcular(bars, p) {
   const alvoDe = (dir, preco) => { let m = null; for (const L of todos) if (L.ate == null && L.forte && (dir > 0 ? L.tipo === 'H' && L.p > preco : L.tipo === 'L' && L.p < preco) && (!m || Math.abs(L.p - preco) < Math.abs(m.p - preco))) m = L; return m; };
   const abrir = (i, dir, stop, motivo, iSweep) => {
     const d = ss[i].d; if (d < dMostrar || !okSessao(ss[i].s)) return;
-    if (p.filtroTend === 'EMA 200 a favor' && dir * (bars[i].close - ema[i]) < 0) return;
+    if (ops.length && ops[ops.length - 1].i === i) return; // dois niveis varridos na mesma vela: um sinal so
+    if (p.filtroTend2 === 'EMA 200 a favor' && dir * (bars[i].close - ema[i]) < 0) return;
     if (p.filtroVol > 0 && vMed[iSweep] > 0 && vol(bars[iSweep]) < p.filtroVol * vMed[iSweep]) return;
     if ((sinaisDia[d] || 0) >= p.maxDia) return; sinaisDia[d] = (sinaisDia[d] || 0) + 1;
     const ent = bars[i].close, R = Math.abs(ent - stop); if (!(R > 0)) return;
