@@ -1,4 +1,4 @@
-// versao: 5
+// versao: 6
 // LIQUIDEZ DAS SESSOES + SWEEP — mapeia onde estao os stops (liquidez) e segue o movimento depois que ela e varrida.
 // SESSOES (horario de Nova York): ASIA 18h-3h, LONDRES 3h-9h30, NOVA YORK 9h30-16h. Fundo colorido + caixa com a
 // faixa (maxima/minima) de cada sessao e os pontos de range.
@@ -51,9 +51,9 @@ export default {
     { key: 'eq', label: 'Topos/fundos iguais (EQH/EQL)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'fvg', label: 'FVG (vazios)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'ob', label: 'Order blocks', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
-    { key: 'maxZonas', label: 'FVG/order blocks: mostrar os N mais perto do preco', type: 'int', default: 4, min: 1, max: 30 },
+    { key: 'maxZonas2', label: 'FVG/order blocks: mostrar os N mais perto do preco', type: 'int', default: 2, min: 1, max: 30 },
     { key: 'fvgMin', label: 'FVG: tamanho minimo (% do range medio da vela)', type: 'int', default: 60, min: 10, max: 500 },
-    { key: 'maxEq', label: 'Iguais: mostrar as N mais perto do preco', type: 'int', default: 4, min: 1, max: 40 },
+    { key: 'maxEq2', label: 'Iguais: mostrar as N mais perto do preco', type: 'int', default: 2, min: 1, max: 40 },
     { key: 'piv', label: 'Pivo: velas de cada lado', type: 'int', default: 5, min: 2, max: 30 },
     { key: 'tolEq', label: 'Iguais: tolerancia (% do range medio da vela)', type: 'int', default: 30, min: 5, max: 200 },
     { key: 'minTicks', label: 'Sweep: passar pelo menos X ticks do nivel', type: 'int', default: 2, min: 1, max: 200 },
@@ -224,7 +224,7 @@ function calcular(bars, p) {
   }
   // FVG e order blocks ativos mais perto do preco (+ os que fecharam hoje, apagados)
   const px = bars[n - 1].close, dist = (z) => Math.min(Math.abs(z.pmin - px), Math.abs(z.pmax - px));
-  const vivas = zonas.filter((z) => z.ate == null && vis(z.de)).sort((a, b) => dist(a) - dist(b)).slice(0, p.maxZonas);
+  const vivas = zonas.filter((z) => z.ate == null && vis(z.de)).sort((a, b) => dist(a) - dist(b)).slice(0, p.maxZonas2);
   for (const z of vivas) {
     const cor = z.dir > 0 ? '0,200,83' : '255,23,68', ob = z.tipo === 'OB';
     caixas.push({ de: T(z.de), ate: T(n - 1), pmin: z.pmin, pmax: z.pmax, cor: `rgba(${cor},${ob ? 0.16 : 0.1})`, borda: `rgba(${cor},${ob ? 0.8 : 0.45})`, larg: ob ? 1.5 : 1, txt: `${ob ? 'ORDER BLOCK' : 'FVG'} ${z.dir > 0 ? 'compra' : 'venda'}`, txtCor: `rgb(${cor})`, txtBaixo: z.dir > 0 });
@@ -234,7 +234,7 @@ function calcular(bars, p) {
   const recente = (L) => L.grupo === 'PW' ? ss[L.de].d >= dU - 6 : ss[L.de].d >= dMostrar;
   const juntos = new Map();
   for (const L of todos) { if (!L.nome || !recente(L)) continue; const kk = L.tipo + '|' + L.p + '|' + (L.ate ?? 'v'); const g = juntos.get(kk); if (g) { if (!g.nome.includes(L.nome)) g.nome += ' / ' + L.nome; L.dup = true; } else juntos.set(kk, L); }
-  const eqVivas = new Set(todos.filter((L) => L.grupo === 'EQ' && L.nome && L.ate == null).sort((a, b) => Math.abs(a.p - px) - Math.abs(b.p - px)).slice(0, p.maxEq));
+  const eqVivas = new Set(todos.filter((L) => L.grupo === 'EQ' && L.nome && L.ate == null).sort((a, b) => Math.abs(a.p - px) - Math.abs(b.p - px)).slice(0, p.maxEq2));
   for (const L of todos) {
     if (!L.nome || L.dup || !recente(L)) continue;
     const fim = L.ate == null ? n - 1 : L.ate; if (!vis(fim)) continue;
@@ -245,7 +245,7 @@ function calcular(bars, p) {
   if (p.aberturas === 'Sim') for (let a = 0; a < aberturas.length; a++) {
     const A = aberturas[a]; if (A.d < dMostrar) continue;
     const prox = aberturas.slice(a + 1).find((x) => x.nome === A.nome), fim = prox ? prox.i - 1 : n - 1;
-    niveis.push({ de: T(A.i), ate: T(fim), p: A.p, cor: A.nome.startsWith('00') ? 'rgba(144,164,174,0.8)' : 'rgba(255,202,40,0.6)', larg: 1, tracejado: true, txt: `abertura ${A.nome} ${f(A.p)}` });
+    niveis.push({ de: T(A.i), ate: T(fim), p: A.p, cor: A.nome.startsWith('00') ? 'rgba(144,164,174,0.8)' : 'rgba(255,202,40,0.6)', larg: 1, tracejado: true, txt: `${A.nome} ${f(A.p)}` });
   }
   // operacoes
   if (p.operacao === 'Sim') for (const o of ops) {
@@ -270,7 +270,7 @@ function calcular(bars, p) {
     for (const L of hoje.sort((a, b) => b.p - a.p)) {
       const c = `rgb(${RGB[L.grupo]})`;
       if (L.ate == null) { const dd = L.p - px; linhas.push({ txt: `${L.tipo === 'H' ? '▲' : '▼'} ${L.nome} ${f(L.p)}   ${dd >= 0 ? '+' : '−'}${f(Math.abs(dd))}`, cor: c }); }
-      else linhas.push({ txt: `✔ ${L.nome} ${f(L.p)}   ${L.varreu ? 'varrido' : 'rompido'} ${hBR(bars[L.ate].time)}`, cor: '#78909c' });
+      // os ja varridos/rompidos ficam so na contagem de cima (painel mais enxuto)
     }
     const o = ops[ops.length - 1];
     if (o) linhas.push({ txt: `Ultimo sinal: ${o.dir > 0 ? 'COMPRA' : 'VENDE'} ${hBR(bars[o.i].time)} ${f(o.ent)} · ${o.res === 'alvo' ? 'bateu o alvo' : o.res === 'stop' ? 'bateu o stop' : o.res === 'tempo' ? 'encerrado' : 'em andamento'}`, cor: o.res === 'alvo' ? '#69f0ae' : o.res === 'stop' ? '#ff8a80' : '#ffffff', negrito: true });
