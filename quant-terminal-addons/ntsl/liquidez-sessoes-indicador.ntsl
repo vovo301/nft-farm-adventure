@@ -1,46 +1,61 @@
-// LIQUIDEZ DAS SESSOES + SWEEP (Asia, Londres, NY) em NTSL - INDICADOR (BlackArrow / Profit)
-// Mesmas regras do Quant Terminal (liquidez-sessoes.js):
-//  - Linhas de liquidez: maxima e minima de cada sessao (Asia, Londres, Nova York), do dia anterior e de
-//    topos/fundos iguais (EQH/EQL). Cada linha nasce quando a sessao fecha e SOME quando o preco varre o nivel.
-//  - Sweep: o pavio passa do nivel (pega os stops) e a vela FECHA de volta para dentro.
-//  - Sinal "Reversao confirmada": depois do sweep, uma vela fecha alem da vela do sweep (abaixo da minima dela no
-//    sweep de topo = V; acima da maxima no sweep de fundo = C) em ate N velas. Stop: alem do pavio do sweep.
-// HORARIOS EM BRASILIA (o grafico do BlackArrow). Padrao = inverno dos EUA (novembro a marco):
-//    Asia 20:00-05:00 | Londres 05:00-11:30 | Nova York 11:30-18:00
-//  No horario de verao dos EUA (2o domingo de marco ate o 1o domingo de novembro) tudo 1 hora mais cedo:
-//    AsiaIni 1900, LondresIni 400, NYIni 1030, NYFim 1700.
-// IMPORTANTE: ao inserir, marque para sobrepor ao grafico de precos. Se o texto sair no lugar trocado
-// (C em cima, V embaixo), troque PosCompra e PosVenda. Use em grafico de 1 a 5 minutos.
+// LIQUIDEZ DAS SESSOES + SWEEP (Asia, Londres, NY) em NTSL - INDICADOR (BlackArrow / Profit) - versao 2
+// Mesmas regras do Quant Terminal (liquidez-sessoes.js). O NTSL nao desenha caixas nem painel: aqui tudo vira linha.
+// LINHAS DE LIQUIDEZ (somem quando o preco varre o nivel):
+//   Asia (roxo), Londres (azul), NY (amarelo): maxima e minima de cada sessao
+//   dia anterior (branco), semana anterior (salmao), topos/fundos iguais (laranja)
+// FAIXA DA SESSAO ATUAL: maxima e minima da sessao em andamento, na cor da sessao (linha fina)
+// ABERTURAS: meia-noite de NY (cinza) e 9h30 de NY (amarelo fino). Acima da meia-noite = premio, abaixo = desconto.
+// ZONAS DE RETORNO: FVG (vazio de 3 velas; par de linhas verde = compra, vermelho = venda; some no meio do vazio)
+//   e ORDER BLOCK (ultima vela contraria antes do deslocamento que rompeu o pivo; linhas grossas; some ao fechar alem)
+// SINAL: sweep (pavio passa do nivel e a vela fecha de volta) + deslocamento em ate N velas -> "C sweep ..." / "V sweep ...".
+//   Desenha a OPERACAO: entrada (branco), stop alem do pavio (vermelho), 1R (prata) e alvo (verde) = a proxima linha de
+//   liquidez do outro lado (se estiver entre 1R e MaxR) ou 2R. Escreve "alvo" ou "stop" quando bate.
+//   Filtro EMA 200 (melhorou o acerto no teste do MNQ): compra so acima da EMA 200, venda so abaixo.
+// HORARIOS EM BRASILIA. Padrao = inverno dos EUA (novembro a marco):
+//   Asia 20:00-05:00 | Londres 05:00-11:30 | NY 11:30-18:00 | meia-noite de NY = 02:00
+// No horario de verao dos EUA (2o domingo de marco ate o 1o domingo de novembro) tudo 1 hora mais cedo:
+//   AsiaIni 1900, LondresIni 400, NYIni 1030, NYFim 1700, MeiaNoiteNY 100.
+// Insira sobreposto ao grafico de precos (1 a 5 minutos). Se o texto sair trocado, inverta PosCompra e PosVenda.
 // Modo: 1 = reversao confirmada (padrao), 2 = na vela do sweep, 0 = so as linhas.
 input
   AsiaIni(2000);
   LondresIni(500);
   NYIni(1130);
   NYFim(1800);
+  MeiaNoiteNY(200);
   Modo(1);
-  TamTick(0.25);         // MNQ/NQ/ES 0,25 | MYM 1 | WIN 5 | WDO 0,5
+  TamTick(0.25);      // MNQ/NQ/ES 0,25 | MYM 1 | MCL 0,01 | MGC 0,1 | WIN 5 | WDO 0,5
   MinTicks(2);        // o pavio precisa passar pelo menos X ticks do nivel
   Confirmar(5);       // reversao: deslocamento em ate N velas depois do sweep
+  FiltroEMA200(1);    // 1 = so a favor da EMA 200
   SoLondresNY(1);     // 1 = sinais so em Londres e NY
   MaxSinaisDia(4);
-  Pivo(5);            // topos/fundos iguais: velas de cada lado do pivo
+  MaxR(5);            // alvo na proxima liquidez se ficar ate MaxR (senao 2R)
+  Pivo(5);            // topos/fundos iguais e estrutura: velas de cada lado do pivo
   TolIguais(8);       // topos/fundos iguais: diferenca maxima em ticks
+  FVGMin(8);          // FVG: tamanho minimo em ticks
   MostrarIguais(1);
   MostrarDiaAnterior(1);
+  MostrarSemana(1);
+  MostrarAberturas(1);
+  MostrarSessao(1);
+  MostrarFVG(1);
+  MostrarOB(1);
   PosCompra(1);
   PosVenda(0);
   TamanhoTexto(9);
 var
-  n, sess, sH, sL, dH, dL, lastPH, lastPL, pendDir, pendRef, pendStop, pendCnt, pendNome, sinaisDia, aH, aL, lH, lL, nH, nL, pH, pL, eH, eL, aHon, aLon, lHon, lLon, nHon, nLon, pHon, pLon, eHon, eLon, t, novaSess, pivH, pivL, okP, okSinal : Float;
+  n, sess, sH, sL, dH, dL, wkH, wkL, lastPH, lastPL, pendDir, pendRef, pendStop, pendCnt, pendNome, sinaisDia, ema, mo, no, fbT, fbB, fbOn, fsT, fsB, fsOn, obbT, obbB, obbOn, obsT, obsB, obsOn, opDir, opEnt, opStop, opAlvo, op1R, aH, aL, lH, lL, nH, nL, pH, pL, wH, wL, eH, eL, aHon, aLon, lHon, lLon, nHon, nLon, pHon, pLon, wHon, wLon, eHon, eLon, t, novaSess, pivH, pivL, okP, okSinal, okEma, cand, dc, rr, achou : Float;
   i : Integer;
 begin
-  // estado da vela anterior (as variaveis seguem de uma vela para a outra)
   n := n[1];
   sess := sess[1];
   sH := sH[1];
   sL := sL[1];
   dH := dH[1];
   dL := dL[1];
+  wkH := wkH[1];
+  wkL := wkL[1];
   lastPH := lastPH[1];
   lastPL := lastPL[1];
   pendDir := pendDir[1];
@@ -49,6 +64,26 @@ begin
   pendCnt := pendCnt[1];
   pendNome := pendNome[1];
   sinaisDia := sinaisDia[1];
+  ema := ema[1];
+  mo := mo[1];
+  no := no[1];
+  fbT := fbT[1];
+  fbB := fbB[1];
+  fbOn := fbOn[1];
+  fsT := fsT[1];
+  fsB := fsB[1];
+  fsOn := fsOn[1];
+  obbT := obbT[1];
+  obbB := obbB[1];
+  obbOn := obbOn[1];
+  obsT := obsT[1];
+  obsB := obsB[1];
+  obsOn := obsOn[1];
+  opDir := opDir[1];
+  opEnt := opEnt[1];
+  opStop := opStop[1];
+  opAlvo := opAlvo[1];
+  op1R := op1R[1];
   aH := aH[1];
   aL := aL[1];
   lH := lH[1];
@@ -57,6 +92,8 @@ begin
   nL := nL[1];
   pH := pH[1];
   pL := pL[1];
+  wH := wH[1];
+  wL := wL[1];
   eH := eH[1];
   eL := eL[1];
   aHon := aHon[1];
@@ -67,38 +104,50 @@ begin
   nLon := nLon[1];
   pHon := pHon[1];
   pLon := pLon[1];
+  wHon := wHon[1];
+  wLon := wLon[1];
   eHon := eHon[1];
   eLon := eLon[1];
   n := n + 1;
   t := Time;
-  // sessao: 1 Asia, 2 Londres, 3 NY, 0 fora (depois do fechamento de NY)
+  if n = 1 then ema := Close else ema := ema + (2 / 201) * (Close - ema);
   if (t >= AsiaIni) or (t < LondresIni) then novaSess := 1
   else if t < NYIni then novaSess := 2
   else if t < NYFim then novaSess := 3
   else novaSess := 0;
 
-  // fechou a sessao: a maxima e a minima dela viram niveis de liquidez
+  // fechou a sessao: maxima e minima viram niveis
   if (n > 1) and (novaSess <> sess) then
   begin
     if sess = 1 then begin aH := sH; aHon := 1; aL := sL; aLon := 1; end;
     if sess = 2 then begin lH := sH; lHon := 1; lL := sL; lLon := 1; end;
     if sess = 3 then begin nH := sH; nHon := 1; nL := sL; nLon := 1; end;
-    // comecou a Asia = dia novo de negociacao (como na CME)
-    if (novaSess = 1) and (dH > 0) then
+    if (novaSess = 1) and (dH > 0) then // comecou a Asia = dia novo de negociacao
     begin
       if MostrarDiaAnterior = 1 then begin pH := dH; pHon := 1; pL := dL; pLon := 1; end;
       dH := 0; dL := 0; sinaisDia := 0;
     end;
     sH := 0; sL := 0;
   end;
+  // semana nova (o dia da semana voltou: domingo/segunda depois de sexta)
+  if (n > 1) and (DayOfWeek(Date) < DayOfWeek(Date[1])) then
+  begin
+    if (MostrarSemana = 1) and (wkH > 0) then begin wH := wkH; wHon := 1; wL := wkL; wLon := 1; end;
+    wkH := 0; wkL := 0;
+  end;
+  // aberturas de NY
+  if (n > 1) and (t >= MeiaNoiteNY) and (t[1] < MeiaNoiteNY) then mo := Open;
+  if (n > 1) and (t >= NYIni) and (t[1] < NYIni) then no := Open;
   sess := novaSess;
   if (sH = 0) or (High > sH) then sH := High;
   if (sL = 0) or (Low < sL) then sL := Low;
   if (dH = 0) or (High > dH) then dH := High;
   if (dL = 0) or (Low < dL) then dL := Low;
+  if (wkH = 0) or (High > wkH) then wkH := High;
+  if (wkL = 0) or (Low < wkL) then wkL := Low;
 
-  // topos e fundos iguais: pivo confirmado Pivo velas atras, perto do pivo anterior (ate TolIguais ticks)
-  if (MostrarIguais = 1) and (n > 2 * Pivo + 1) then
+  // pivos: topos/fundos iguais e estrutura (ultimo topo/fundo) para o order block
+  if n > 2 * Pivo + 1 then
   begin
     okP := 1;
     for i := 0 to 2 * Pivo do
@@ -106,7 +155,7 @@ begin
     if okP = 1 then
     begin
       pivH := High[Pivo];
-      if (lastPH > 0) and (Abs(pivH - lastPH) <= TolIguais * TamTick) then begin eH := Max(pivH, lastPH); eHon := 1; end;
+      if (MostrarIguais = 1) and (lastPH > 0) and (Abs(pivH - lastPH) <= TolIguais * TamTick) then begin eH := Max(pivH, lastPH); eHon := 1; end;
       lastPH := pivH;
     end;
     okP := 1;
@@ -115,136 +164,516 @@ begin
     if okP = 1 then
     begin
       pivL := Low[Pivo];
-      if (lastPL > 0) and (Abs(pivL - lastPL) <= TolIguais * TamTick) then begin eL := Min(pivL, lastPL); eLon := 1; end;
+      if (MostrarIguais = 1) and (lastPL > 0) and (Abs(pivL - lastPL) <= TolIguais * TamTick) then begin eL := Min(pivL, lastPL); eLon := 1; end;
       lastPL := pivL;
     end;
+  end;
+
+  // FVG (vazio entre a vela de 2 atras e esta) e order block
+  if n > 3 then
+  begin
+    if Low - High[2] >= FVGMin * TamTick then
+    begin
+      fbT := Low; fbB := High[2]; fbOn := 1;
+      if (lastPH > 0) and (Close[1] > lastPH) then
+      begin
+        achou := 0;
+        for i := 2 to 8 do
+          if (achou = 0) and (Close[i] < Open[i]) then begin obbT := High[i]; obbB := Low[i]; obbOn := 1; achou := 1; end;
+      end;
+    end;
+    if Low[2] - High >= FVGMin * TamTick then
+    begin
+      fsT := Low[2]; fsB := High; fsOn := 1;
+      if (lastPL > 0) and (Close[1] < lastPL) then
+      begin
+        achou := 0;
+        for i := 2 to 8 do
+          if (achou = 0) and (Close[i] > Open[i]) then begin obsT := High[i]; obsB := Low[i]; obsOn := 1; achou := 1; end;
+      end;
+    end;
+  end;
+  if (fbOn = 1) and (Low <= (fbT + fbB) / 2) and (fbT <> Low) then fbOn := 0;
+  if (fsOn = 1) and (High >= (fsT + fsB) / 2) and (fsB <> High) then fsOn := 0;
+  if (obbOn = 1) and (Close < obbB) then obbOn := 0;
+  if (obsOn = 1) and (Close > obsT) then obsOn := 0;
+
+  // operacao aberta: alvo ou stop
+  if opDir > 0 then
+  begin
+    if Low <= opStop then begin PlotText("stop", clRed, PosCompra, TamanhoTexto); opDir := 0; end
+    else if High >= opAlvo then begin PlotText("alvo", clLime, PosVenda, TamanhoTexto); opDir := 0; end;
+  end
+  else if opDir < 0 then
+  begin
+    if High >= opStop then begin PlotText("stop", clRed, PosVenda, TamanhoTexto); opDir := 0; end
+    else if Low <= opAlvo then begin PlotText("alvo", clLime, PosCompra, TamanhoTexto); opDir := 0; end;
   end;
 
   okSinal := 1;
   if (SoLondresNY = 1) and (sess <> 2) and (sess <> 3) then okSinal := 0;
   if sinaisDia >= MaxSinaisDia then okSinal := 0;
+  if opDir <> 0 then okSinal := 0;
 
   // reversao confirmada: espera o deslocamento depois do sweep
   if pendDir <> 0 then
   begin
     pendCnt := pendCnt + 1;
     if pendCnt > Confirmar then pendDir := 0
-    else if (pendDir < 0) and (Close < pendRef) then
+    else if ((pendDir < 0) and (Close < pendRef)) or ((pendDir > 0) and (Close > pendRef)) then
     begin
-      if okSinal = 1 then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
-      pendDir := 0;
-    end
-    else if (pendDir > 0) and (Close > pendRef) then
-    begin
-      if okSinal = 1 then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+    okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := pendStop; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
       pendDir := 0;
     end
     else if (pendDir < 0) and (High > pendStop) then pendDir := 0
     else if (pendDir > 0) and (Low < pendStop) then pendDir := 0;
   end;
 
-  // ASIA MAX
+  // Asia max
   if (aHon = 1) and (High >= aH + MinTicks * TamTick) then
   begin
     aHon := 0;
-    if Close < aH then
+    if (Close < aH) and (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High + TamTick; pendCnt := 0; pendNome := 1; end;
+    if (Close < aH) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+      pendNome := 1; pendDir := -1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := High + TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // ASIA MIN
+  // Asia min
   if (aLon = 1) and (Low <= aL - MinTicks * TamTick) then
   begin
     aLon := 0;
-    if Close > aL then
+    if (Close > aL) and (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low - TamTick; pendCnt := 0; pendNome := 2; end;
+    if (Close > aL) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+      pendNome := 2; pendDir := 1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := Low - TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // LONDRES MAX
+  // Londres max
   if (lHon = 1) and (High >= lH + MinTicks * TamTick) then
   begin
     lHon := 0;
-    if Close < lH then
+    if (Close < lH) and (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High + TamTick; pendCnt := 0; pendNome := 3; end;
+    if (Close < lH) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+      pendNome := 3; pendDir := -1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := High + TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // LONDRES MIN
+  // Londres min
   if (lLon = 1) and (Low <= lL - MinTicks * TamTick) then
   begin
     lLon := 0;
-    if Close > lL then
+    if (Close > lL) and (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low - TamTick; pendCnt := 0; pendNome := 4; end;
+    if (Close > lL) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+      pendNome := 4; pendDir := 1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := Low - TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // NY MAX
+  // NY max
   if (nHon = 1) and (High >= nH + MinTicks * TamTick) then
   begin
     nHon := 0;
-    if Close < nH then
+    if (Close < nH) and (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High + TamTick; pendCnt := 0; pendNome := 5; end;
+    if (Close < nH) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+      pendNome := 5; pendDir := -1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := High + TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // NY MIN
+  // NY min
   if (nLon = 1) and (Low <= nL - MinTicks * TamTick) then
   begin
     nLon := 0;
-    if Close > nL then
+    if (Close > nL) and (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low - TamTick; pendCnt := 0; pendNome := 6; end;
+    if (Close > nL) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+      pendNome := 6; pendDir := 1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := Low - TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // DIA ANT MAX
+  // Dia ant max
   if (pHon = 1) and (High >= pH + MinTicks * TamTick) then
   begin
     pHon := 0;
-    if Close < pH then
+    if (Close < pH) and (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High + TamTick; pendCnt := 0; pendNome := 7; end;
+    if (Close < pH) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+      pendNome := 7; pendDir := -1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := High + TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // DIA ANT MIN
+  // Dia ant min
   if (pLon = 1) and (Low <= pL - MinTicks * TamTick) then
   begin
     pLon := 0;
-    if Close > pL then
+    if (Close > pL) and (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low - TamTick; pendCnt := 0; pendNome := 8; end;
+    if (Close > pL) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+      pendNome := 8; pendDir := 1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := Low - TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // TOPOS IGUAIS
+  // Semana ant max
+  if (wHon = 1) and (High >= wH + MinTicks * TamTick) then
+  begin
+    wHon := 0;
+    if (Close < wH) and (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High + TamTick; pendCnt := 0; pendNome := 9; end;
+    if (Close < wH) and (Modo = 2) then
+    begin
+      pendNome := 9; pendDir := -1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := High + TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
+    end;
+  end;
+  // Semana ant min
+  if (wLon = 1) and (Low <= wL - MinTicks * TamTick) then
+  begin
+    wLon := 0;
+    if (Close > wL) and (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low - TamTick; pendCnt := 0; pendNome := 10; end;
+    if (Close > wL) and (Modo = 2) then
+    begin
+      pendNome := 10; pendDir := 1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := Low - TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
+    end;
+  end;
+  // Topos iguais
   if (eHon = 1) and (High >= eH + MinTicks * TamTick) then
   begin
     eHon := 0;
-    if Close < eH then
+    if (Close < eH) and (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High + TamTick; pendCnt := 0; pendNome := 11; end;
+    if (Close < eH) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+      pendNome := 11; pendDir := -1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := High + TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
-  // FUNDOS IGUAIS
+  // Fundos iguais
   if (eLon = 1) and (Low <= eL - MinTicks * TamTick) then
   begin
     eLon := 0;
-    if Close > eL then
+    if (Close > eL) and (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low - TamTick; pendCnt := 0; pendNome := 12; end;
+    if (Close > eL) and (Modo = 2) then
     begin
-      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
-      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+      pendNome := 12; pendDir := 1;
+      okEma := 1;
+      if (FiltroEMA200 = 1) and (pendDir > 0) and (Close < ema) then okEma := 0;
+      if (FiltroEMA200 = 1) and (pendDir < 0) and (Close > ema) then okEma := 0;
+      if (okSinal = 1) and (okEma = 1) then
+      begin
+        opDir := pendDir; opEnt := Close; opStop := Low - TamTick; rr := Abs(opEnt - opStop);
+        op1R := opEnt + opDir * rr; opAlvo := opEnt + opDir * 2 * rr; dc := 0;
+        if (opDir > 0) and (aHon = 1) and (aH > opEnt) and ((dc = 0) or (aH - opEnt < dc)) then dc := aH - opEnt;
+        if (opDir < 0) and (aLon = 1) and (aL < opEnt) and ((dc = 0) or (opEnt - aL < dc)) then dc := opEnt - aL;
+        if (opDir > 0) and (lHon = 1) and (lH > opEnt) and ((dc = 0) or (lH - opEnt < dc)) then dc := lH - opEnt;
+        if (opDir < 0) and (lLon = 1) and (lL < opEnt) and ((dc = 0) or (opEnt - lL < dc)) then dc := opEnt - lL;
+        if (opDir > 0) and (nHon = 1) and (nH > opEnt) and ((dc = 0) or (nH - opEnt < dc)) then dc := nH - opEnt;
+        if (opDir < 0) and (nLon = 1) and (nL < opEnt) and ((dc = 0) or (opEnt - nL < dc)) then dc := opEnt - nL;
+        if (opDir > 0) and (pHon = 1) and (pH > opEnt) and ((dc = 0) or (pH - opEnt < dc)) then dc := pH - opEnt;
+        if (opDir < 0) and (pLon = 1) and (pL < opEnt) and ((dc = 0) or (opEnt - pL < dc)) then dc := opEnt - pL;
+        if (opDir > 0) and (wHon = 1) and (wH > opEnt) and ((dc = 0) or (wH - opEnt < dc)) then dc := wH - opEnt;
+        if (opDir < 0) and (wLon = 1) and (wL < opEnt) and ((dc = 0) or (opEnt - wL < dc)) then dc := opEnt - wL;
+        if (opDir > 0) and (eHon = 1) and (eH > opEnt) and ((dc = 0) or (eH - opEnt < dc)) then dc := eH - opEnt;
+        if (opDir < 0) and (eLon = 1) and (eL < opEnt) and ((dc = 0) or (opEnt - eL < dc)) then dc := opEnt - eL;
+        if (rr > 0) and (dc >= rr) and (dc <= MaxR * rr) then opAlvo := opEnt + opDir * dc;
+        sinaisDia := sinaisDia + 1;
+        if opDir > 0 then begin PaintBar(clLime); if pendNome = 1 then PlotText("C sweep Asia max", clLime, PosCompra, TamanhoTexto) else if pendNome = 2 then PlotText("C sweep Asia min", clLime, PosCompra, TamanhoTexto) else if pendNome = 3 then PlotText("C sweep Londres max", clLime, PosCompra, TamanhoTexto) else if pendNome = 4 then PlotText("C sweep Londres min", clLime, PosCompra, TamanhoTexto) else if pendNome = 5 then PlotText("C sweep NY max", clLime, PosCompra, TamanhoTexto) else if pendNome = 6 then PlotText("C sweep NY min", clLime, PosCompra, TamanhoTexto) else if pendNome = 7 then PlotText("C sweep Dia ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 8 then PlotText("C sweep Dia ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 9 then PlotText("C sweep Semana ant max", clLime, PosCompra, TamanhoTexto) else if pendNome = 10 then PlotText("C sweep Semana ant min", clLime, PosCompra, TamanhoTexto) else if pendNome = 11 then PlotText("C sweep Topos iguais", clLime, PosCompra, TamanhoTexto) else if pendNome = 12 then PlotText("C sweep Fundos iguais", clLime, PosCompra, TamanhoTexto); end
+        else begin PaintBar(clFuchsia); if pendNome = 1 then PlotText("V sweep Asia max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 2 then PlotText("V sweep Asia min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 3 then PlotText("V sweep Londres max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 4 then PlotText("V sweep Londres min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 5 then PlotText("V sweep NY max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 6 then PlotText("V sweep NY min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 7 then PlotText("V sweep Dia ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 8 then PlotText("V sweep Dia ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 9 then PlotText("V sweep Semana ant max", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 10 then PlotText("V sweep Semana ant min", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 11 then PlotText("V sweep Topos iguais", clFuchsia, PosVenda, TamanhoTexto) else if pendNome = 12 then PlotText("V sweep Fundos iguais", clFuchsia, PosVenda, TamanhoTexto); end;
+      end;
+      pendDir := 0;
     end;
   end;
 
-  // linhas: so enquanto o nivel nao foi varrido
+  // linhas
   if aHon = 1 then Plot(aH) else NoPlot(1);
   if aLon = 1 then Plot2(aL) else NoPlot(2);
   if lHon = 1 then Plot3(lH) else NoPlot(3);
@@ -253,8 +682,26 @@ begin
   if nLon = 1 then Plot6(nL) else NoPlot(6);
   if pHon = 1 then Plot7(pH) else NoPlot(7);
   if pLon = 1 then Plot8(pL) else NoPlot(8);
-  if eHon = 1 then Plot9(eH) else NoPlot(9);
-  if eLon = 1 then Plot10(eL) else NoPlot(10);
+  if wHon = 1 then Plot9(wH) else NoPlot(9);
+  if wLon = 1 then Plot10(wL) else NoPlot(10);
+  if eHon = 1 then Plot11(eH) else NoPlot(11);
+  if eLon = 1 then Plot12(eL) else NoPlot(12);
+  if (MostrarAberturas = 1) and (mo > 0) then Plot13(mo) else NoPlot(13);
+  if (MostrarAberturas = 1) and (no > 0) then Plot14(no) else NoPlot(14);
+  if (MostrarSessao = 1) and (sess <> 0) then Plot15(sH) else NoPlot(15);
+  if (MostrarSessao = 1) and (sess <> 0) then Plot16(sL) else NoPlot(16);
+  if (MostrarFVG = 1) and (fbOn = 1) then Plot17(fbT) else NoPlot(17);
+  if (MostrarFVG = 1) and (fbOn = 1) then Plot18(fbB) else NoPlot(18);
+  if (MostrarFVG = 1) and (fsOn = 1) then Plot19(fsT) else NoPlot(19);
+  if (MostrarFVG = 1) and (fsOn = 1) then Plot20(fsB) else NoPlot(20);
+  if (MostrarOB = 1) and (obbOn = 1) then Plot21(obbT) else NoPlot(21);
+  if (MostrarOB = 1) and (obbOn = 1) then Plot22(obbB) else NoPlot(22);
+  if (MostrarOB = 1) and (obsOn = 1) then Plot23(obsT) else NoPlot(23);
+  if (MostrarOB = 1) and (obsOn = 1) then Plot24(obsB) else NoPlot(24);
+  if opDir <> 0 then Plot25(opEnt) else NoPlot(25);
+  if opDir <> 0 then Plot26(opStop) else NoPlot(26);
+  if opDir <> 0 then Plot27(opAlvo) else NoPlot(27);
+  if opDir <> 0 then Plot28(op1R) else NoPlot(28);
   SetPlotColor(1, RGB(171,71,188)); SetPlotWidth(1, 2);
   SetPlotColor(2, RGB(171,71,188)); SetPlotWidth(2, 2);
   SetPlotColor(3, RGB(41,182,246)); SetPlotWidth(3, 2);
@@ -263,6 +710,27 @@ begin
   SetPlotColor(6, RGB(255,202,40)); SetPlotWidth(6, 2);
   SetPlotColor(7, clWhite); SetPlotWidth(7, 1);
   SetPlotColor(8, clWhite); SetPlotWidth(8, 1);
-  SetPlotColor(9, RGB(255,112,40)); SetPlotWidth(9, 2);
-  SetPlotColor(10, RGB(255,112,40)); SetPlotWidth(10, 2);
+  SetPlotColor(9, RGB(255,138,101)); SetPlotWidth(9, 2);
+  SetPlotColor(10, RGB(255,138,101)); SetPlotWidth(10, 2);
+  SetPlotColor(11, RGB(255,112,40)); SetPlotWidth(11, 2);
+  SetPlotColor(12, RGB(255,112,40)); SetPlotWidth(12, 2);
+  SetPlotColor(13, clGray); SetPlotWidth(13, 1);
+  SetPlotColor(14, RGB(255,202,40)); SetPlotWidth(14, 1);
+  SetPlotColor(17, RGB(0,200,83)); SetPlotWidth(17, 1);
+  SetPlotColor(18, RGB(0,200,83)); SetPlotWidth(18, 1);
+  SetPlotColor(19, RGB(255,23,68)); SetPlotWidth(19, 1);
+  SetPlotColor(20, RGB(255,23,68)); SetPlotWidth(20, 1);
+  SetPlotColor(21, RGB(0,230,118)); SetPlotWidth(21, 2);
+  SetPlotColor(22, RGB(0,230,118)); SetPlotWidth(22, 2);
+  SetPlotColor(23, RGB(255,82,82)); SetPlotWidth(23, 2);
+  SetPlotColor(24, RGB(255,82,82)); SetPlotWidth(24, 2);
+  SetPlotColor(25, clWhite); SetPlotWidth(25, 1);
+  SetPlotColor(26, clRed); SetPlotWidth(26, 2);
+  SetPlotColor(27, clLime); SetPlotWidth(27, 2);
+  SetPlotColor(28, clSilver); SetPlotWidth(28, 1);
+  // faixa da sessao atual na cor da sessao
+  if sess = 1 then begin SetPlotColor(15, RGB(171,71,188)); SetPlotColor(16, RGB(171,71,188)); end
+  else if sess = 2 then begin SetPlotColor(15, RGB(41,182,246)); SetPlotColor(16, RGB(41,182,246)); end
+  else begin SetPlotColor(15, RGB(255,202,40)); SetPlotColor(16, RGB(255,202,40)); end;
+  SetPlotWidth(15, 1); SetPlotWidth(16, 1);
 end;
