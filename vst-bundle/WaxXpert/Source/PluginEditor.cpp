@@ -3094,40 +3094,58 @@ namespace
             }
             repaint();
         }
-        /** Looks for Ollama in the background; then offers the installed models (or explains how to install). */
+        /** Looks for Ollama in the background; then offers the installed models (or explains what is missing). */
         void checkOllama (bool pick)
         {
             juce::Component::SafePointer<PromptPanel> safe (this);
             const auto host = wax::ai::Settings::ollamaHost();
+            keyBtn.setButtonText ("SEARCHING OLLAMA...");
             juce::Thread::launch ([safe, host, pick]
             {
-                const auto models = wax::ai::ollamaModels (host);
-                juce::MessageManager::callAsync ([safe, models, pick]
+                const auto probe = wax::ai::probeOllama (host);
+                juce::MessageManager::callAsync ([safe, probe, pick]
                 {
-                    if (safe != nullptr) safe->ollamaDialog (models, pick);
+                    if (safe == nullptr) return;
+                    if (probe.reachable && probe.host != wax::ai::Settings::ollamaHost()) wax::ai::Settings::setOllamaHost (probe.host);
+                    safe->ollamaDialog (probe, pick);
+                    safe->updateEngine();
                 });
             });
         }
-        void ollamaDialog (const juce::StringArray& models, bool pick)
+        void ollamaDialog (const wax::ai::OllamaProbe& probe, bool pick)
         {
             const auto current = proc.getOllamaModel();
-            if (models.isEmpty())
+            const auto& models = probe.models;
+            if (! probe.reachable)
             {
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Ollama not found",
-                    "To use the free AI engine:\n\n"
-                    "1. Install Ollama from ollama.com and open it.\n"
-                    "2. In a terminal (cmd), download a model:\n      ollama pull " + current + "\n"
-                    "3. Press GENERATE again.\n\n"
-                    "The model runs on your computer: free, no key, no limits. 16 GB of RAM or more recommended.", "OK", this);
+                    "WaxXpert could not reach Ollama on this computer.\n\n"
+                    "1. Check that Ollama is open (llama icon next to the clock). If not, open it from the Start menu.\n"
+                    "2. Test it: open http://127.0.0.1:11434 in your browser. It should say \"Ollama is running\".\n"
+                    "3. Then choose ENGINE > OLLAMA again.\n\n"
+                    "Not installed yet? Get it at ollama.com, then in cmd run:\n      ollama pull " + current, "OK", this);
                 return;
             }
-            if (! pick && models.contains (current)) return;   // all set
+            if (models.isEmpty())
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Ollama has no model",
+                    "Ollama is running, but no model is installed yet.\n\nIn cmd run:\n      ollama pull " + current
+                    + "\n\nWhen it says success, press GENERATE.", "OK", this);
+                return;
+            }
+            if (! models.contains (current) && models.size() == 1)   // only one model: just use it
+            {
+                proc.setOllamaModel (models[0]);
+                updateEngine();
+                if (! pick) return;
+            }
+            if (! pick && models.contains (proc.getOllamaModel())) return;   // all set
             auto* w = new juce::AlertWindow ("Ollama model",
-                                             models.contains (current) ? "Choose the model that designs the sound."
-                                                                       : current + " is not installed. Pick an installed model, or run: ollama pull " + current,
+                                             models.contains (proc.getOllamaModel()) ? "Choose the model that designs the sound."
+                                                                                     : current + " is not installed. Pick one of your installed models.",
                                              juce::MessageBoxIconType::NoIcon, this);
             w->addComboBox ("model", models, "Installed models");
-            if (auto* c = w->getComboBoxComponent ("model")) c->setSelectedItemIndex (juce::jmax (0, models.indexOf (current)));
+            if (auto* c = w->getComboBoxComponent ("model")) c->setSelectedItemIndex (juce::jmax (0, models.indexOf (proc.getOllamaModel())));
             w->addButton ("USE", 1, juce::KeyPress (juce::KeyPress::returnKey));
             w->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
             juce::Component::SafePointer<PromptPanel> safe (this);

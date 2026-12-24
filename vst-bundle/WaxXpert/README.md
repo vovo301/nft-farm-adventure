@@ -1,4 +1,4 @@
-# WaxXpert 1.5.1 — sintetizador wavetable (VST3)
+# WaxXpert 1.5.2 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
@@ -55,7 +55,7 @@ O loop analisado fica salvo na sessão. Os presets de fábrica não mexem nos aj
 
 **Motor de IA grátis (OLLAMA, no seu computador):** a IA roda no próprio PC, sem chave, sem custo e sem limite de uso.
 1. Instale o Ollama (ollama.com) e deixe-o aberto.
-2. No terminal (cmd), baixe um modelo: `ollama pull qwen3:8b` (uns 5 GB).
+2. No terminal (cmd), baixe um modelo: `ollama pull qwen3:8b-q4_K_M` (uns 5 GB).
 3. No WaxXpert, escolha **ENGINE → OLLAMA**. O botão **MODEL** mostra o modelo em uso e lista os que estão instalados.
 
 O que esperar:
@@ -136,7 +136,7 @@ Os presets do usuário ficam em `%APPDATA%\YourCompany\WaxXpert\Presets`.
 
 ## Compilar no Windows
 
-Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.1.exe`.
+Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.2.exe`.
 
 ## Ainda não incluído (próximas versões)
 

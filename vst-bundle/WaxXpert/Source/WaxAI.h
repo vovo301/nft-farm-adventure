@@ -222,9 +222,11 @@ namespace wax::ai
         enum Engine { Offline = 0, Ollama = 1, Claude = 2 };
         static int engine()                  { return juce::jlimit (0, 2, file().getIntValue ("engine", Offline)); }
         static void setEngine (int e)        { file().setValue ("engine", e); file().saveIfNeeded(); }
-        static juce::String ollamaModel()    { return file().getValue ("ollamaModel", "qwen3:8b").trim(); }
+        static juce::String ollamaModel()    { return file().getValue ("ollamaModel", "qwen3:8b-q4_K_M").trim(); }
         static void setOllamaModel (const juce::String& m) { file().setValue ("ollamaModel", m.trim()); file().saveIfNeeded(); }
-        static juce::String ollamaHost()     { return file().getValue ("ollamaHost", "http://localhost:11434").trim().trimCharactersAtEnd ("/"); }
+        // 127.0.0.1, not "localhost": on Windows localhost can resolve to IPv6 (::1), where Ollama doesn't listen
+        static juce::String ollamaHost()     { return file().getValue ("ollamaHost", "http://127.0.0.1:11434").trim().trimCharactersAtEnd ("/"); }
+        static void setOllamaHost (const juce::String& h) { file().setValue ("ollamaHost", h); file().saveIfNeeded(); }
         static juce::String masked()
         {
             const auto k = key();
@@ -418,7 +420,7 @@ namespace wax::ai
     {
         Reply r;
         const auto j = juce::JSON::parse (body);
-        if (status <= 0) { r.error = "Ollama is not running. Open the Ollama app and try again."; return r; }
+        if (status <= 0) { r.error = "Could not reach Ollama. Check that it is open (llama icon by the clock) and try again."; return r; }
         if (status != 200)
         {
             const auto e = j.getProperty ("error", juce::var()).toString();
@@ -436,24 +438,38 @@ namespace wax::ai
         return r;
     }
 
-    /** Models installed in Ollama (empty when it is not running). Blocking, short timeout. */
-    inline juce::StringArray ollamaModels (const juce::String& host)
+    struct OllamaProbe { bool reachable = false; juce::String host; juce::StringArray models; };
+
+    /** Looks for a running Ollama (configured address, then 127.0.0.1 and localhost) and lists its models.
+        Blocking - call it from a background thread. The first connection on Windows can be slow (proxy detection). */
+    inline OllamaProbe probeOllama (const juce::String& configured, int timeoutMs = 6000)
     {
-        juce::StringArray names;
-        int status = 0;
-        auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                        .withConnectionTimeoutMs (1500).withStatusCode (&status);
-        if (auto stream = juce::URL (host + "/api/tags").createInputStream (opts))
-            if (auto* models = juce::JSON::parse (stream->readEntireStreamAsString()).getProperty ("models", juce::var()).getArray())
-                for (auto& m : *models) names.add (m.getProperty ("name", juce::var()).toString());
-        return names;
+        OllamaProbe p;
+        juce::StringArray hosts { configured, "http://127.0.0.1:11434", "http://localhost:11434" };
+        hosts.removeDuplicates (true);
+        for (auto& host : hosts)
+        {
+            int status = 0;
+            auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                            .withConnectionTimeoutMs (timeoutMs).withStatusCode (&status);
+            auto stream = juce::URL (host + "/api/tags").createInputStream (opts);
+            if (stream == nullptr || status != 200) continue;
+            const auto j = juce::JSON::parse (stream->readEntireStreamAsString());
+            p.reachable = true;
+            p.host = host;
+            if (auto* models = j.getProperty ("models", juce::var()).getArray())
+                for (auto& m : *models) p.models.add (m.getProperty ("name", juce::var()).toString());
+            break;
+        }
+        return p;
     }
+    inline juce::StringArray ollamaModels (const juce::String& host) { return probeOllama (host, 1500).models; }
 
     inline Reply callOllama (const juce::String& host, const juce::String& modelName, const juce::String& body, std::function<bool()> shouldStop)
     {
         int status = 0;
         auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
-                        .withExtraHeaders ("Content-Type: application/json\r\n")
+                        .withExtraHeaders ("Content-Type: application/json")   // no trailing CRLF: JUCE adds it
                         .withConnectionTimeoutMs (900000)   // a local model on a CPU can take minutes
                         .withStatusCode (&status)
                         .withHttpRequestCmd ("POST")
@@ -471,7 +487,7 @@ namespace wax::ai
         const juce::String headers = "Content-Type: application/json\r\n"
                                      "x-api-key: " + key + "\r\n"
                                      "anthropic-version: 2026-10-21\r\n"
-                                     "anthropic-beta: server-side-fallback-2026-07-01\r\n";
+                                     "anthropic-beta: server-side-fallback-2026-07-01";   // no trailing CRLF: JUCE adds it
         auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
                         .withExtraHeaders (headers)
                         .withConnectionTimeoutMs (180000)

@@ -485,7 +485,8 @@ int main (int argc, char** argv)
         check (p.getValueTreeState().state.getProperty ("presetName").toString() == "AI: Rusty Reese", "AI design shows as the current preset");
         // Ollama (free, local): request, response, errors
         {
-            const auto ob = juce::JSON::parse (p.buildAiRequest ("pad escuro", false, true));
+            const auto obText = p.buildAiRequest ("pad escuro", false, true);
+            const auto ob = juce::JSON::parse (obText);
             const auto fmt = ob.getProperty ("format", juce::var());
             const auto tbl = fmt.getProperty ("properties", juce::var()).getProperty ("oscA_wavetable", juce::var());
             check (ob.getProperty ("stream", true).equals (false) && (int) ob.getProperty ("options", juce::var()).getProperty ("num_ctx", 0) >= 16384
@@ -500,10 +501,28 @@ int main (int argc, char** argv)
             WaxXpertAudioProcessor q; q.prepareToPlay (sr, block);
             check (lr.ok && q.applyDesign (lr.design, "pad escuro", e2) && q.getGenTableSpec (0).isEmpty() && q.getGenTableSpec (1).isNotEmpty(),
                    "reads and applies a local model's design (empty table = keep factory)");
-            check (wax::ai::parseOllama (0, {}, "qwen3:8b").error.contains ("not running")
+            check (wax::ai::parseOllama (0, {}, "qwen3:8b").error.contains ("Could not reach Ollama")
                    && wax::ai::parseOllama (404, R"({"error":"model \"qwen3:8b\" not found"})", "qwen3:8b").error.contains ("ollama pull qwen3:8b"),
                    "explains when Ollama is closed or the model is missing");
-            check (wax::ai::ollamaModels ("http://127.0.0.1:9").isEmpty(), "no Ollama running -> empty model list, no hang");
+            check ((juce::SystemStats::getEnvironmentVariable ("WAX_FAKE_OLLAMA", {}).isNotEmpty() || ! wax::ai::probeOllama ("http://127.0.0.1:9", 1500).reachable)
+                   && wax::ai::Settings::ollamaHost().contains ("127.0.0.1"),
+                   "no Ollama running -> not reachable, no hang; default address is 127.0.0.1");
+        }
+        if (juce::SystemStats::getEnvironmentVariable ("WAX_FAKE_OLLAMA", {}).isNotEmpty())   // end-to-end over HTTP against a stand-in server
+        {
+            const auto probe = wax::ai::probeOllama (wax::ai::Settings::ollamaHost());
+            check (probe.reachable && probe.models.contains ("qwen3:8b-q4_K_M"), "finds a running Ollama and its models over HTTP");
+            wax::ai::Settings::setEngine (wax::ai::Settings::Ollama);
+            WaxXpertAudioProcessor q; q.prepareToPlay (sr, block);
+            check (q.generateWithAI ("baixo reese", false), "starts a local AI design");
+            for (int i = 0; i < 200 && q.getAiStatus().state == 1; ++i)
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            const auto st = q.getAiStatus();
+            std::printf ("    end-to-end: %s (%.1f s)\n", st.message.toRawUTF8(), st.seconds);
+            check (st.state == 2 && q.getUserWavetableName (0) == "AI: fk"
+                   && q.getValueTreeState().state.getProperty ("presetName").toString() == "AI: Fake Reese",
+                   "local AI design arrives over HTTP and is applied");
+            wax::ai::Settings::setEngine (wax::ai::Settings::Offline);
         }
         const auto again = p.buildAiRequest ("som de baixo reese sujo", true);
         check (again.contains ("Rusty Reese") && again.contains ("clearly different"), "VARIATE tells Claude what it already designed");
