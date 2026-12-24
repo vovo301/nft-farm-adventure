@@ -1,0 +1,268 @@
+// LIQUIDEZ DAS SESSOES + SWEEP (Asia, Londres, NY) em NTSL - INDICADOR (BlackArrow / Profit)
+// Mesmas regras do Quant Terminal (liquidez-sessoes.js):
+//  - Linhas de liquidez: maxima e minima de cada sessao (Asia, Londres, Nova York), do dia anterior e de
+//    topos/fundos iguais (EQH/EQL). Cada linha nasce quando a sessao fecha e SOME quando o preco varre o nivel.
+//  - Sweep: o pavio passa do nivel (pega os stops) e a vela FECHA de volta para dentro.
+//  - Sinal "Reversao confirmada": depois do sweep, uma vela fecha alem da vela do sweep (abaixo da minima dela no
+//    sweep de topo = V; acima da maxima no sweep de fundo = C) em ate N velas. Stop: alem do pavio do sweep.
+// HORARIOS EM BRASILIA (o grafico do BlackArrow). Padrao = inverno dos EUA (novembro a marco):
+//    Asia 20:00-05:00 | Londres 05:00-11:30 | Nova York 11:30-18:00
+//  No horario de verao dos EUA (2o domingo de marco ate o 1o domingo de novembro) tudo 1 hora mais cedo:
+//    AsiaIni 1900, LondresIni 400, NYIni 1030, NYFim 1700.
+// IMPORTANTE: ao inserir, marque para sobrepor ao grafico de precos. Se o texto sair no lugar trocado
+// (C em cima, V embaixo), troque PosCompra e PosVenda. Use em grafico de 1 a 5 minutos.
+// Modo: 1 = reversao confirmada (padrao), 2 = na vela do sweep, 0 = so as linhas.
+input
+  AsiaIni(2000);
+  LondresIni(500);
+  NYIni(1130);
+  NYFim(1800);
+  Modo(1);
+  TamTick(0.25);         // MNQ/NQ/ES 0,25 | MYM 1 | WIN 5 | WDO 0,5
+  MinTicks(2);        // o pavio precisa passar pelo menos X ticks do nivel
+  Confirmar(5);       // reversao: deslocamento em ate N velas depois do sweep
+  SoLondresNY(1);     // 1 = sinais so em Londres e NY
+  MaxSinaisDia(4);
+  Pivo(5);            // topos/fundos iguais: velas de cada lado do pivo
+  TolIguais(8);       // topos/fundos iguais: diferenca maxima em ticks
+  MostrarIguais(1);
+  MostrarDiaAnterior(1);
+  PosCompra(1);
+  PosVenda(0);
+  TamanhoTexto(9);
+var
+  n, sess, sH, sL, dH, dL, lastPH, lastPL, pendDir, pendRef, pendStop, pendCnt, pendNome, sinaisDia, aH, aL, lH, lL, nH, nL, pH, pL, eH, eL, aHon, aLon, lHon, lLon, nHon, nLon, pHon, pLon, eHon, eLon, t, novaSess, pivH, pivL, okP, okSinal : Float;
+  i : Integer;
+begin
+  // estado da vela anterior (as variaveis seguem de uma vela para a outra)
+  n := n[1];
+  sess := sess[1];
+  sH := sH[1];
+  sL := sL[1];
+  dH := dH[1];
+  dL := dL[1];
+  lastPH := lastPH[1];
+  lastPL := lastPL[1];
+  pendDir := pendDir[1];
+  pendRef := pendRef[1];
+  pendStop := pendStop[1];
+  pendCnt := pendCnt[1];
+  pendNome := pendNome[1];
+  sinaisDia := sinaisDia[1];
+  aH := aH[1];
+  aL := aL[1];
+  lH := lH[1];
+  lL := lL[1];
+  nH := nH[1];
+  nL := nL[1];
+  pH := pH[1];
+  pL := pL[1];
+  eH := eH[1];
+  eL := eL[1];
+  aHon := aHon[1];
+  aLon := aLon[1];
+  lHon := lHon[1];
+  lLon := lLon[1];
+  nHon := nHon[1];
+  nLon := nLon[1];
+  pHon := pHon[1];
+  pLon := pLon[1];
+  eHon := eHon[1];
+  eLon := eLon[1];
+  n := n + 1;
+  t := Time;
+  // sessao: 1 Asia, 2 Londres, 3 NY, 0 fora (depois do fechamento de NY)
+  if (t >= AsiaIni) or (t < LondresIni) then novaSess := 1
+  else if t < NYIni then novaSess := 2
+  else if t < NYFim then novaSess := 3
+  else novaSess := 0;
+
+  // fechou a sessao: a maxima e a minima dela viram niveis de liquidez
+  if (n > 1) and (novaSess <> sess) then
+  begin
+    if sess = 1 then begin aH := sH; aHon := 1; aL := sL; aLon := 1; end;
+    if sess = 2 then begin lH := sH; lHon := 1; lL := sL; lLon := 1; end;
+    if sess = 3 then begin nH := sH; nHon := 1; nL := sL; nLon := 1; end;
+    // comecou a Asia = dia novo de negociacao (como na CME)
+    if (novaSess = 1) and (dH > 0) then
+    begin
+      if MostrarDiaAnterior = 1 then begin pH := dH; pHon := 1; pL := dL; pLon := 1; end;
+      dH := 0; dL := 0; sinaisDia := 0;
+    end;
+    sH := 0; sL := 0;
+  end;
+  sess := novaSess;
+  if (sH = 0) or (High > sH) then sH := High;
+  if (sL = 0) or (Low < sL) then sL := Low;
+  if (dH = 0) or (High > dH) then dH := High;
+  if (dL = 0) or (Low < dL) then dL := Low;
+
+  // topos e fundos iguais: pivo confirmado Pivo velas atras, perto do pivo anterior (ate TolIguais ticks)
+  if (MostrarIguais = 1) and (n > 2 * Pivo + 1) then
+  begin
+    okP := 1;
+    for i := 0 to 2 * Pivo do
+      if (i <> Pivo) and (High[i] >= High[Pivo]) then okP := 0;
+    if okP = 1 then
+    begin
+      pivH := High[Pivo];
+      if (lastPH > 0) and (Abs(pivH - lastPH) <= TolIguais * TamTick) then begin eH := Max(pivH, lastPH); eHon := 1; end;
+      lastPH := pivH;
+    end;
+    okP := 1;
+    for i := 0 to 2 * Pivo do
+      if (i <> Pivo) and (Low[i] <= Low[Pivo]) then okP := 0;
+    if okP = 1 then
+    begin
+      pivL := Low[Pivo];
+      if (lastPL > 0) and (Abs(pivL - lastPL) <= TolIguais * TamTick) then begin eL := Min(pivL, lastPL); eLon := 1; end;
+      lastPL := pivL;
+    end;
+  end;
+
+  okSinal := 1;
+  if (SoLondresNY = 1) and (sess <> 2) and (sess <> 3) then okSinal := 0;
+  if sinaisDia >= MaxSinaisDia then okSinal := 0;
+
+  // reversao confirmada: espera o deslocamento depois do sweep
+  if pendDir <> 0 then
+  begin
+    pendCnt := pendCnt + 1;
+    if pendCnt > Confirmar then pendDir := 0
+    else if (pendDir < 0) and (Close < pendRef) then
+    begin
+      if okSinal = 1 then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+      pendDir := 0;
+    end
+    else if (pendDir > 0) and (Close > pendRef) then
+    begin
+      if okSinal = 1 then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+      pendDir := 0;
+    end
+    else if (pendDir < 0) and (High > pendStop) then pendDir := 0
+    else if (pendDir > 0) and (Low < pendStop) then pendDir := 0;
+  end;
+
+  // ASIA MAX
+  if (aHon = 1) and (High >= aH + MinTicks * TamTick) then
+  begin
+    aHon := 0;
+    if Close < aH then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // ASIA MIN
+  if (aLon = 1) and (Low <= aL - MinTicks * TamTick) then
+  begin
+    aLon := 0;
+    if Close > aL then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // LONDRES MAX
+  if (lHon = 1) and (High >= lH + MinTicks * TamTick) then
+  begin
+    lHon := 0;
+    if Close < lH then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // LONDRES MIN
+  if (lLon = 1) and (Low <= lL - MinTicks * TamTick) then
+  begin
+    lLon := 0;
+    if Close > lL then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // NY MAX
+  if (nHon = 1) and (High >= nH + MinTicks * TamTick) then
+  begin
+    nHon := 0;
+    if Close < nH then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // NY MIN
+  if (nLon = 1) and (Low <= nL - MinTicks * TamTick) then
+  begin
+    nLon := 0;
+    if Close > nL then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // DIA ANT MAX
+  if (pHon = 1) and (High >= pH + MinTicks * TamTick) then
+  begin
+    pHon := 0;
+    if Close < pH then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // DIA ANT MIN
+  if (pLon = 1) and (Low <= pL - MinTicks * TamTick) then
+  begin
+    pLon := 0;
+    if Close > pL then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // TOPOS IGUAIS
+  if (eHon = 1) and (High >= eH + MinTicks * TamTick) then
+  begin
+    eHon := 0;
+    if Close < eH then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := -1; pendRef := Low; pendStop := High; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("V sweep", clFuchsia, PosVenda, TamanhoTexto); PaintBar(clFuchsia); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+  // FUNDOS IGUAIS
+  if (eLon = 1) and (Low <= eL - MinTicks * TamTick) then
+  begin
+    eLon := 0;
+    if Close > eL then
+    begin
+      if (Modo = 1) and (pendDir = 0) then begin pendDir := 1; pendRef := High; pendStop := Low; pendCnt := 0; end;
+      if (Modo = 2) and (okSinal = 1) then begin PlotText("C sweep", clLime, PosCompra, TamanhoTexto); PaintBar(clLime); sinaisDia := sinaisDia + 1; end;
+    end;
+  end;
+
+  // linhas: so enquanto o nivel nao foi varrido
+  if aHon = 1 then Plot(aH) else NoPlot(1);
+  if aLon = 1 then Plot2(aL) else NoPlot(2);
+  if lHon = 1 then Plot3(lH) else NoPlot(3);
+  if lLon = 1 then Plot4(lL) else NoPlot(4);
+  if nHon = 1 then Plot5(nH) else NoPlot(5);
+  if nLon = 1 then Plot6(nL) else NoPlot(6);
+  if pHon = 1 then Plot7(pH) else NoPlot(7);
+  if pLon = 1 then Plot8(pL) else NoPlot(8);
+  if eHon = 1 then Plot9(eH) else NoPlot(9);
+  if eLon = 1 then Plot10(eL) else NoPlot(10);
+  SetPlotColor(1, RGB(171,71,188)); SetPlotWidth(1, 2);
+  SetPlotColor(2, RGB(171,71,188)); SetPlotWidth(2, 2);
+  SetPlotColor(3, RGB(41,182,246)); SetPlotWidth(3, 2);
+  SetPlotColor(4, RGB(41,182,246)); SetPlotWidth(4, 2);
+  SetPlotColor(5, RGB(255,202,40)); SetPlotWidth(5, 2);
+  SetPlotColor(6, RGB(255,202,40)); SetPlotWidth(6, 2);
+  SetPlotColor(7, clWhite); SetPlotWidth(7, 1);
+  SetPlotColor(8, clWhite); SetPlotWidth(8, 1);
+  SetPlotColor(9, RGB(255,112,40)); SetPlotWidth(9, 2);
+  SetPlotColor(10, RGB(255,112,40)); SetPlotWidth(10, 2);
+end;
