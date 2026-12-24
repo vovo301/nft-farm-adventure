@@ -1,4 +1,4 @@
-# WaxXpert 1.5.4 — sintetizador wavetable (VST3)
+# WaxXpert 1.5.5 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
@@ -80,6 +80,7 @@ O que esperar:
 - A IA monta o patch e cria wavetables novas.
 - Cada VARIATE pede um desenho diferente.
 - Leva de 1 a 5 minutos, conforme o PC. Recomendado: 16 GB de RAM ou mais; com placa de vídeo fica bem mais rápido.
+- Se o Ollama travar (ex.: `exit status 0xc0000409`, falta de memória ou driver de vídeo), o WaxXpert tenta de novo sozinho só no processador e depois com configurações mais leves. Se ainda assim falhar: atualize o Ollama e o driver de vídeo, feche programas pesados ou use um modelo menor (`ollama pull qwen3:4b`).
 
 **Motor de IA (CLAUDE, online):** clique em **SET AI KEY** e cole sua chave da API da Anthropic (console.anthropic.com).
 - A chave fica só nas configurações do seu usuário neste computador, não no projeto nem nos presets, e aparece apenas pelos 4 últimos caracteres.
@@ -154,7 +155,7 @@ Os presets do usuário ficam em `%APPDATA%\YourCompany\WaxXpert\Presets`.
 
 ## Compilar no Windows
 
-Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.4.exe`.
+Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.5.exe`.
 
 ## Ainda não incluído (próximas versões)
 

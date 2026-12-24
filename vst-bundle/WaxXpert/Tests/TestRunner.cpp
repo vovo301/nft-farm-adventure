@@ -528,7 +528,27 @@ int main (int argc, char** argv)
                    && wax::ai::Settings::ollamaHost().contains ("127.0.0.1"),
                    "no Ollama running -> not reachable, no hang; default address is 127.0.0.1");
         }
-        if (juce::SystemStats::getEnvironmentVariable ("WAX_FAKE_OLLAMA", {}).isNotEmpty())   // end-to-end over HTTP against a stand-in server
+        {
+            const juce::String crash = "{\"error\":\"llama-server process has terminated: exit status 0xc0000409: The system detected an overrun of a stack-based buffer in this application.\"}";
+            const auto light1 = juce::JSON::parse (wax::ai::lighterOllamaBody (p.buildAiRequest ("baixo", false, true), 1));
+            const auto light2 = juce::JSON::parse (wax::ai::lighterOllamaBody (p.buildAiRequest ("baixo", false, true), 2));
+            check (wax::ai::ollamaCrashed (500, crash) && ! wax::ai::ollamaCrashed (404, "{\"error\":\"model not found\"}")
+                   && (int) light1["options"]["num_gpu"] == 0 && (int) light1["options"]["num_ctx"] == 16384
+                   && (int) light2["options"]["num_ctx"] == 12288 && light2["format"].isObject(),
+                   "an Ollama crash (0xc0000409) is recognised and retried on the CPU, then lighter");
+        }
+        if (juce::SystemStats::getEnvironmentVariable ("WAX_FAKE_OLLAMA", {}) == "crash")   // Ollama dies unless the GPU is off
+        {
+            wax::ai::Settings::setEngine (wax::ai::Settings::Ollama);
+            WaxXpertAudioProcessor q; q.prepareToPlay (sr, block);
+            q.generateWithAI ("baixo reese", false);
+            for (int i = 0; i < 300 && q.getAiStatus().state == 1; ++i)
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            std::printf ("    crash end-to-end: %s\n", q.getAiStatus().message.toRawUTF8());
+            check (q.getAiStatus().state == 2, "after an Ollama crash the design is retried on the CPU and arrives");
+            wax::ai::Settings::setEngine (wax::ai::Settings::Offline);
+        }
+        else if (juce::SystemStats::getEnvironmentVariable ("WAX_FAKE_OLLAMA", {}).isNotEmpty())   // end-to-end over HTTP against a stand-in server
         {
             const auto probe = wax::ai::probeOllama (wax::ai::Settings::ollamaHost());
             {

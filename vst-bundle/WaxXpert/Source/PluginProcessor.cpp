@@ -255,7 +255,8 @@ bool WaxXpertAudioProcessor::generateWithAI (const juce::String& prompt, bool va
     juce::Thread::launch ([this, shared, apiKey, body, prompt, local, host, modelName]
     {
         auto stop = [shared] { return ! shared->alive.load(); };
-        auto send = [&] { return local ? wax::ai::callOllama (host, modelName, body, stop) : wax::ai::call (apiKey, body, stop); };
+        auto note = [shared] (const juce::String& m) { const juce::ScopedLock sl (shared->lock); shared->message = m; };
+        auto send = [&] { return local ? wax::ai::callOllama (host, modelName, body, stop, note) : wax::ai::call (apiKey, body, stop); };
         auto reply = send();
         if (! reply.ok && reply.retry && ! stop()) reply = send();
         if (stop()) return;

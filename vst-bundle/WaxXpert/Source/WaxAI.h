@@ -554,7 +554,35 @@ namespace wax::ai
     }
     inline juce::StringArray ollamaModels (const juce::String& host) { return probeOllama (host, 1500).models; }
 
-    inline Reply callOllama (const juce::String& host, const juce::String& modelName, const juce::String& body, std::function<bool()> shouldStop)
+    /** True when Ollama's model runner died (out of memory, GPU driver, 0xc0000409 on Windows...). */
+    inline bool ollamaCrashed (int status, const juce::String& body)
+    {
+        if (status < 500) return false;
+        const auto e = juce::JSON::parse (body).getProperty ("error", juce::var()).toString() + body;
+        return e.containsIgnoreCase ("terminated") || e.containsIgnoreCase ("0xc0000") || e.containsIgnoreCase ("memory")
+            || e.containsIgnoreCase ("exit status") || e.containsIgnoreCase ("unexpectedly") || e.containsIgnoreCase ("cuda")
+            || e.containsIgnoreCase ("vulkan") || e.containsIgnoreCase ("llama runner");
+    }
+
+    /** Same request with lighter settings for Ollama: step 1 runs on the CPU only (a GPU driver or a small
+        graphics card is the usual crash), step 2 also shrinks the context, the batch and the answer. */
+    inline juce::String lighterOllamaBody (const juce::String& body, int step)
+    {
+        auto j = juce::JSON::parse (body);
+        auto* opts = j.getProperty ("options", juce::var()).getDynamicObject();
+        if (opts == nullptr) return body;
+        opts->setProperty ("num_gpu", 0);
+        if (step >= 2)
+        {
+            opts->setProperty ("num_ctx", 12288);
+            opts->setProperty ("num_batch", 128);
+            opts->setProperty ("num_predict", 3500);
+        }
+        return juce::JSON::toString (j, true);
+    }
+
+    inline Reply callOllamaOnce (const juce::String& host, const juce::String& modelName, const juce::String& body,
+                                 std::function<bool()> shouldStop, int* statusOut = nullptr, juce::String* rawOut = nullptr)
     {
         // a local model on a CPU can take minutes
         auto res = socketHttp (host, "POST", "/api/chat", body, 5000, 900000, shouldStop);
@@ -567,11 +595,36 @@ namespace wax::ai
                             .withStatusCode (&status)
                             .withHttpRequestCmd ("POST")
                             .withProgressCallback ([shouldStop] (int, int) { return ! shouldStop(); });
-            auto stream = juce::URL (host + "/api/chat").withPOSTData (body).createInputStream (opts);
-            if (stream == nullptr) return parseOllama (status, {}, modelName);
-            return parseOllama (status, stream->readEntireStreamAsString(), modelName);
+            if (auto stream = juce::URL (host + "/api/chat").withPOSTData (body).createInputStream (opts))
+                res.body = stream->readEntireStreamAsString();
+            res.status = status;
         }
+        if (statusOut != nullptr) *statusOut = res.status;
+        if (rawOut != nullptr) *rawOut = res.body;
         return parseOllama (res.status, res.body, modelName);
+    }
+
+    inline Reply callOllama (const juce::String& host, const juce::String& modelName, const juce::String& body, std::function<bool()> shouldStop,
+                             std::function<void (const juce::String&)> onRetry = {})
+    {
+        int status = 0; juce::String raw;
+        auto r = callOllamaOnce (host, modelName, body, shouldStop, &status, &raw);
+        for (int step = 1; step <= 2 && ! r.ok && ! shouldStop() && ollamaCrashed (status, raw); ++step)
+        {
+            if (onRetry) onRetry (step == 1 ? "Ollama crashed - retrying on the CPU only..." : "Retrying with lighter settings...");
+            juce::Thread::sleep (1500);   // let Ollama restart its runner
+            r = callOllamaOnce (host, modelName, lighterOllamaBody (body, step), shouldStop, &status, &raw);
+        }
+        if (! r.ok && ollamaCrashed (status, raw))
+        {
+            r.retry = false;
+            const auto code = raw.fromFirstOccurrenceOf ("0x", true, true).initialSectionContainingOnly ("0123456789abcdefABCDEFx");
+            r.error = "Ollama crashed while running " + modelName + (code.length() > 3 ? " (error " + code + ")" : juce::String())
+                    + ". This happens inside Ollama, usually from memory or the graphics driver. Fixes: update Ollama (ollama.com), "
+                      "update the graphics driver, close other heavy programs, or use a smaller model: in cmd run  ollama pull qwen3:4b  "
+                      "then pick it in ENGINE > OLLAMA.";
+        }
+        return r;
     }
 
     /** One blocking HTTPS call (run it on a background thread). shouldStop cancels it. */

@@ -3022,7 +3022,7 @@ namespace
             {
                 g.setFont (mono (10.0f));
                 g.setColour (st.state == 3 ? col::magenta : st.state == 1 ? col::lime : col::neon);
-                g.drawText (st.message.toUpperCase() + (st.seconds > 0.0 ? "  " + juce::String (st.seconds, st.state == 1 ? 0 : 1) + " s" : juce::String()),
+                g.drawText ((st.state == 3 && st.message.length() > 60 ? juce::String ("ERROR") : st.message.toUpperCase()) + (st.seconds > 0.0 ? "  " + juce::String (st.seconds, st.state == 1 ? 0 : 1) + " s" : juce::String()),
                             (int) res.getX() + 90, (int) res.getY() + 9, (int) res.getWidth() - 104, 14, juce::Justification::centredRight, false);
             }
             if (st.state == 1)
@@ -3033,6 +3033,13 @@ namespace
                 g.drawText (local ? "DESIGNING ON YOUR COMPUTER..." : "DESIGNING WITH CLAUDE...", res.reduced (14.0f).toNearestInt(), juce::Justification::centred, false);
                 g.setFont (font (11.0f, false, 0.03f)); g.setColour (col::muted);
                 g.drawText (local ? "a local model can take 1-5 minutes - you can keep playing" : "usually 20-60 s - you can keep playing", res.reduced (14.0f).withTrimmedTop (60.0f).toNearestInt(), juce::Justification::centred, false);
+                return;
+            }
+            if (st.state == 3 && st.message.length() > 60)   // a long error: show all of it, wrapped
+            {
+                g.setColour (col::magenta);
+                g.setFont (font (13.0f, false, 0.02f));
+                g.drawFittedText (st.message, res.reduced (24.0f).withTrimmedTop (16.0f).toNearestInt(), juce::Justification::centred, 6, 1.0f);
                 return;
             }
             if (sound.isEmpty())
