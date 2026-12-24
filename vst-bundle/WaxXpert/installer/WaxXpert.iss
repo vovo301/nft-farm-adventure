@@ -2,7 +2,7 @@
 ; Gerado pelo build.bat. Para compilar manualmente: ISCC.exe installer\WaxXpert.iss
 
 #define AppName      "WaxXpert"
-#define AppVersion   "1.5.3"
+#define AppVersion   "1.5.4"
 #define AppPublisher "YourCompany"
 #define VstBundle    "..\build\WaxXpert_artefacts\Release\VST3\WaxXpert.vst3"
 

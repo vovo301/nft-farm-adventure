@@ -531,6 +531,13 @@ int main (int argc, char** argv)
         if (juce::SystemStats::getEnvironmentVariable ("WAX_FAKE_OLLAMA", {}).isNotEmpty())   // end-to-end over HTTP against a stand-in server
         {
             const auto probe = wax::ai::probeOllama (wax::ai::Settings::ollamaHost());
+            {
+                const auto g = wax::ai::socketHttp ("http://127.0.0.1:11434", "GET", "/api/tags", {}, 2000, 5000);
+                const auto pr = wax::ai::socketHttp ("http://127.0.0.1:11434", "POST", "/api/chat", p.buildAiRequest ("baixo", false, true), 2000, 20000);
+                std::printf ("    direct socket: GET %d (%d chars), POST %d (%d chars)\n", g.status, g.body.length(), pr.status, pr.body.length());
+                check (g.status == 200 && pr.status == 200 && wax::ai::parseOllama (pr.status, pr.body, "x").ok,
+                       "talks to Ollama over a direct socket (no system proxy), chunked answers included");
+            }
             check (probe.reachable && probe.models.contains ("qwen3:8b-q4_K_M"), "finds a running Ollama and its models over HTTP");
             wax::ai::Settings::setEngine (wax::ai::Settings::Ollama);
             WaxXpertAudioProcessor q; q.prepareToPlay (sr, block);

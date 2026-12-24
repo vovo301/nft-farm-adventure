@@ -438,10 +438,92 @@ namespace wax::ai
         return r;
     }
 
+    //==========================================================================
+    //  Plain HTTP over a socket, for Ollama on this computer. The system web stack (WinINet on Windows)
+    //  applies proxy / browser settings that can refuse or misroute even 127.0.0.1; a direct socket can't.
+    //==========================================================================
+    struct HttpResult { int status = 0; juce::String body; };
+
+    inline bool splitHost (const juce::String& url, juce::String& hostOut, int& portOut)
+    {
+        auto h = url.fromFirstOccurrenceOf ("://", false, false);
+        if (h.isEmpty()) h = url;
+        h = h.upToFirstOccurrenceOf ("/", false, false);
+        hostOut = h.upToLastOccurrenceOf (":", false, false);
+        portOut = h.contains (":") ? h.fromLastOccurrenceOf (":", false, false).getIntValue() : 80;
+        if (hostOut.isEmpty()) { hostOut = h; portOut = 80; }
+        if (hostOut == "localhost") hostOut = "127.0.0.1";
+        return hostOut.isNotEmpty() && portOut > 0;
+    }
+
+    inline HttpResult socketHttp (const juce::String& url, const juce::String& method, const juce::String& path, const juce::String& body,
+                                  int connectMs, int totalMs, std::function<bool()> shouldStop = {})
+    {
+        HttpResult r;
+        juce::String host; int port = 0;
+        if (! splitHost (url, host, port)) return r;
+        juce::StreamingSocket sock;
+        if (! sock.connect (host, port, connectMs)) return r;
+
+        juce::MemoryOutputStream req;
+        const juce::MemoryBlock payload (body.toRawUTF8(), body.getNumBytesAsUTF8());
+        req << method << " " << path << " HTTP/1.1\r\nHost: " << host << ":" << port << "\r\n"
+            << "Accept: application/json\r\nConnection: close\r\n";
+        if (method == "POST") req << "Content-Type: application/json\r\nContent-Length: " << (int) payload.getSize() << "\r\n";
+        req << "\r\n";
+        req.write (payload.getData(), payload.getSize());
+        const auto& out = req.getMemoryBlock();
+        for (size_t sent = 0; sent < out.getSize();)
+        {
+            const int n = sock.write (static_cast<const char*> (out.getData()) + sent, (int) (out.getSize() - sent));
+            if (n <= 0) return r;
+            sent += (size_t) n;
+        }
+
+        juce::MemoryOutputStream in;
+        const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) totalMs;
+        char buf[16384];
+        for (;;)
+        {
+            if (shouldStop && shouldStop()) return r;
+            if (juce::Time::getMillisecondCounter() > deadline) return r;
+            const int ready = sock.waitUntilReady (true, 200);
+            if (ready < 0) break;
+            if (ready == 0) continue;
+            const int n = sock.read (buf, (int) sizeof (buf), false);
+            if (n <= 0) break;   // closed: the whole answer is in
+            in.write (buf, (size_t) n);
+        }
+        const auto all = in.toString();
+        const auto head = all.upToFirstOccurrenceOf ("\r\n\r\n", false, false);
+        auto content = all.fromFirstOccurrenceOf ("\r\n\r\n", false, false);
+        r.status = head.fromFirstOccurrenceOf (" ", false, false).getIntValue();
+        if (head.containsIgnoreCase ("transfer-encoding: chunked"))
+        {
+            juce::String joined;
+            for (auto rest = content; rest.isNotEmpty();)
+            {
+                const auto sizeLine = rest.upToFirstOccurrenceOf ("\r\n", false, false);
+                const int len = sizeLine.trim().getHexValue32();
+                if (len <= 0) break;
+                // sizes count bytes: cut on the UTF-8 bytes, not on characters
+                const auto afterSize = rest.fromFirstOccurrenceOf ("\r\n", false, false);
+                const auto bytes = juce::MemoryBlock (afterSize.toRawUTF8(), afterSize.getNumBytesAsUTF8());
+                const int take = juce::jmin (len, (int) bytes.getSize());
+                joined += juce::String::fromUTF8 (static_cast<const char*> (bytes.getData()), take);
+                rest = juce::String::fromUTF8 (static_cast<const char*> (bytes.getData()) + take, (int) bytes.getSize() - take)
+                           .fromFirstOccurrenceOf ("\r\n", false, false);
+            }
+            content = joined;
+        }
+        r.body = content;
+        return r;
+    }
+
     struct OllamaProbe { bool reachable = false; juce::String host; juce::StringArray models; };
 
     /** Looks for a running Ollama (configured address, then 127.0.0.1 and localhost) and lists its models.
-        Blocking - call it from a background thread. The first connection on Windows can be slow (proxy detection). */
+        Blocking - call it from a background thread. */
     inline OllamaProbe probeOllama (const juce::String& configured, int timeoutMs = 6000)
     {
         OllamaProbe p;
@@ -449,12 +531,19 @@ namespace wax::ai
         hosts.removeDuplicates (true);
         for (auto& host : hosts)
         {
-            int status = 0;
-            auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                            .withConnectionTimeoutMs (timeoutMs).withStatusCode (&status);
-            auto stream = juce::URL (host + "/api/tags").createInputStream (opts);
-            if (stream == nullptr || status != 200) continue;
-            const auto j = juce::JSON::parse (stream->readEntireStreamAsString());
+            juce::String text;
+            auto res = socketHttp (host, "GET", "/api/tags", {}, juce::jmin (timeoutMs, 3000), timeoutMs);
+            if (res.status == 200) text = res.body;
+            else
+            {
+                int status = 0;   // fall back to the system web stack (a remote host, a proxy that is needed)
+                auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                .withConnectionTimeoutMs (timeoutMs).withStatusCode (&status);
+                auto stream = juce::URL (host + "/api/tags").createInputStream (opts);
+                if (stream == nullptr || status != 200) continue;
+                text = stream->readEntireStreamAsString();
+            }
+            const auto j = juce::JSON::parse (text);
             p.reachable = true;
             p.host = host;
             if (auto* models = j.getProperty ("models", juce::var()).getArray())
@@ -467,16 +556,22 @@ namespace wax::ai
 
     inline Reply callOllama (const juce::String& host, const juce::String& modelName, const juce::String& body, std::function<bool()> shouldStop)
     {
-        int status = 0;
-        auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
-                        .withExtraHeaders ("Content-Type: application/json")   // no trailing CRLF: JUCE adds it
-                        .withConnectionTimeoutMs (900000)   // a local model on a CPU can take minutes
-                        .withStatusCode (&status)
-                        .withHttpRequestCmd ("POST")
-                        .withProgressCallback ([shouldStop] (int, int) { return ! shouldStop(); });
-        auto stream = juce::URL (host + "/api/chat").withPOSTData (body).createInputStream (opts);
-        if (stream == nullptr) return parseOllama (status, {}, modelName);
-        return parseOllama (status, stream->readEntireStreamAsString(), modelName);
+        // a local model on a CPU can take minutes
+        auto res = socketHttp (host, "POST", "/api/chat", body, 5000, 900000, shouldStop);
+        if (res.status == 0 && ! shouldStop())
+        {
+            int status = 0;
+            auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
+                            .withExtraHeaders ("Content-Type: application/json")
+                            .withConnectionTimeoutMs (900000)
+                            .withStatusCode (&status)
+                            .withHttpRequestCmd ("POST")
+                            .withProgressCallback ([shouldStop] (int, int) { return ! shouldStop(); });
+            auto stream = juce::URL (host + "/api/chat").withPOSTData (body).createInputStream (opts);
+            if (stream == nullptr) return parseOllama (status, {}, modelName);
+            return parseOllama (status, stream->readEntireStreamAsString(), modelName);
+        }
+        return parseOllama (res.status, res.body, modelName);
     }
 
     /** One blocking HTTPS call (run it on a background thread). shouldStop cancels it. */
