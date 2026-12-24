@@ -1,4 +1,4 @@
-// versao: 4
+// versao: 5
 // LIQUIDEZ DAS SESSOES + SWEEP — mapeia onde estao os stops (liquidez) e segue o movimento depois que ela e varrida.
 // SESSOES (horario de Nova York): ASIA 18h-3h, LONDRES 3h-9h30, NOVA YORK 9h30-16h. Fundo colorido + caixa com a
 // faixa (maxima/minima) de cada sessao e os pontos de range.
@@ -65,7 +65,8 @@ export default {
     { key: 'operacao', label: 'Desenhar a operacao (risco, alvo, 1R e resultado)', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'maxR', label: 'Alvo na proxima liquidez se estiver ate X R (senao 2R)', type: 'float', default: 5, min: 1, max: 20, step: 0.5 },
     { key: 'painel', label: 'Painel de status', type: 'select', default: 'Esquerda', options: ['Esquerda', 'Direita', 'Nao'] },
-    { key: 'dias', label: 'Mostrar os ultimos N dias', type: 'int', default: 2, min: 1, max: 10 },
+    { key: 'dias', label: 'Zonas: mostrar os ultimos N dias', type: 'int', default: 2, min: 1, max: 10 },
+    { key: 'diasSinais', label: 'Sinais de compra/venda: mostrar os ultimos N dias', type: 'int', default: 5, min: 1, max: 20 },
   ],
   outputs: [{ key: 'liq', label: 'Liquidez', kind: 'line', color: '#00000000' }],
   calc(bars, p) {
@@ -83,7 +84,7 @@ function calcular(bars, p) {
   const tick = tickDe(bars), minPassa = p.minTicks * tick, f = (v) => fmtP(v, tick);
   const rngs = bars.slice(-500).map((b) => b.high - b.low).sort((a, b) => a - b), rMed = rngs[Math.floor(rngs.length / 2)] || tick;
   const usar = { ASIA: p.sessoes !== 'So NY', LONDRES: p.sessoes !== 'So NY', NY: p.sessoes !== 'Asia e Londres' };
-  const ss = bars.map((b) => sessao(b.time)), dU = ss[n - 1].d, dMostrar = dU - p.dias + 1, vis = (i) => ss[i].d >= dMostrar;
+  const ss = bars.map((b) => sessao(b.time)), dU = ss[n - 1].d, dMostrar = dU - p.dias + 1, vis = (i) => ss[i].d >= dMostrar, dSin = dU - (p.diasSinais || p.dias) + 1;
   const okSessao = (s) => p.janelaSinal === 'Todas' || (p.janelaSinal === 'So NY' ? s === 'NY' : s === 'LONDRES' || s === 'NY');
   // EMA 200 e media de volume
   const ema = new Array(n); { const a = 2 / 201; ema[0] = bars[0].close; for (let i = 1; i < n; i++) ema[i] = ema[i - 1] + a * (bars[i].close - ema[i - 1]); }
@@ -102,7 +103,7 @@ function calcular(bars, p) {
   let pend = []; const sinaisDia = {}, ops = out.ops;
   const alvoDe = (dir, preco) => { let m = null; for (const L of todos) if (L.ate == null && L.forte && (dir > 0 ? L.tipo === 'H' && L.p > preco : L.tipo === 'L' && L.p < preco) && (!m || Math.abs(L.p - preco) < Math.abs(m.p - preco))) m = L; return m; };
   const abrir = (i, dir, stop, motivo, iSweep) => {
-    const d = ss[i].d; if (d < dMostrar || !okSessao(ss[i].s)) return;
+    const d = ss[i].d; if (d < dSin || !okSessao(ss[i].s)) return;
     if (ops.length && ops[ops.length - 1].i === i) return; // dois niveis varridos na mesma vela: um sinal so
     if (p.filtroTend2 === 'EMA 200 a favor' && dir * (bars[i].close - ema[i]) < 0) return;
     if (p.filtroVol > 0 && vMed[iSweep] > 0 && vol(bars[iSweep]) < p.filtroVol * vMed[iSweep]) return;
@@ -248,7 +249,7 @@ function calcular(bars, p) {
   }
   // operacoes
   if (p.operacao === 'Sim') for (const o of ops) {
-    if (!vis(o.i)) continue;
+    if (ss[o.i].d < dSin) continue;
     const fim = o.fim != null ? o.fim : Math.min(n - 1, o.i + 30), up = o.dir > 0;
     caixas.push({ de: T(o.i), ate: T(fim), pmin: Math.min(o.ent, o.stop), pmax: Math.max(o.ent, o.stop), cor: 'rgba(255,23,68,0.18)', borda: 'rgba(255,23,68,0.6)', txt: `stop ${f(o.stop)}${o.res === 'stop' ? '  ✘ stopado' : ''}`, txtCor: '#ff8a80', txtBaixo: up });
     const Rr = Math.abs(o.alvo - o.ent) / Math.abs(o.ent - o.stop);
@@ -273,7 +274,7 @@ function calcular(bars, p) {
     }
     const o = ops[ops.length - 1];
     if (o) linhas.push({ txt: `Ultimo sinal: ${o.dir > 0 ? 'COMPRA' : 'VENDE'} ${hBR(bars[o.i].time)} ${f(o.ent)} · ${o.res === 'alvo' ? 'bateu o alvo' : o.res === 'stop' ? 'bateu o stop' : o.res === 'tempo' ? 'encerrado' : 'em andamento'}`, cor: o.res === 'alvo' ? '#69f0ae' : o.res === 'stop' ? '#ff8a80' : '#ffffff', negrito: true });
-    const fd = ops.filter((x) => x.res && ss[x.i].d >= dMostrar), g = fd.filter((x) => x.res === 'alvo').length;
+    const fd = ops.filter((x) => x.res && ss[x.i].d >= dSin), g = fd.filter((x) => x.res === 'alvo').length;
     if (fd.length) linhas.push({ txt: `Sinais no periodo: ${g} alvo · ${fd.filter((x) => x.res === 'stop').length} stop`, cor: '#90a4ae' });
     out.nos.painel = { titulo: `LIQUIDEZ · sessao ${S.s === 'POS' ? 'fechada' : NOME[S.s] || S.s} · ${hBR(bars[n - 1].time)} (Brasilia)`, linhas, lado: p.painel === 'Direita' ? 'dir' : 'esq' };
   }
