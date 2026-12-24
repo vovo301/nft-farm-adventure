@@ -88,7 +88,7 @@ public:
     juce::String getOllamaModel() const { return wax::ai::Settings::ollamaModel(); }
     void setOllamaModel (const juce::String& m) { wax::ai::Settings::setOllamaModel (m); }
     AiStatus getAiStatus() const;
-    juce::String aiCatalog() const;
+    juce::String aiCatalog (bool compact = false) const;
     juce::String buildAiRequest (const juce::String& prompt, bool variation, bool local = false);
     /** Applies a design (the JSON Claude returns). Public for tests. */
     bool applyDesign (const juce::var& design, const juce::String& prompt, juce::String& error);

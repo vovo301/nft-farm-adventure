@@ -509,10 +509,31 @@ int main (int argc, char** argv)
             const auto ob = juce::JSON::parse (obText);
             const auto fmt = ob.getProperty ("format", juce::var());
             const auto tbl = fmt.getProperty ("properties", juce::var()).getProperty ("oscA_wavetable", juce::var());
-            check (ob.getProperty ("stream", true).equals (false) && (int) ob.getProperty ("options", juce::var()).getProperty ("num_ctx", 0) >= 16384
+            const auto sysText = ob.getProperty ("messages", juce::var())[0].getProperty ("content", "").toString();
+            const int estTokens = (sysText.length() + ob.getProperty ("messages", juce::var())[1].getProperty ("content", "").toString().length()) / 3;
+            std::printf ("    local request: %d chars of prompt (~%d tokens), full catalog %d chars\n", sysText.length(), estTokens, p.aiCatalog().length());
+            check (ob.getProperty ("stream", false).equals (true) && (int) ob["options"]["num_ctx"] >= estTokens + 4000
                    && tbl.getProperty ("type", "").toString() == "object" && ! juce::JSON::toString (fmt).contains ("anyOf")
-                   && ob.getProperty ("messages", juce::var())[0].getProperty ("content", "").toString().contains ("f1Cut |"),
-                   "Ollama request: JSON schema format, big enough context, full catalog");
+                   && sysText.contains ("f1Cut |") && sysText.contains ("DEST list (mNDst):") && ! sysText.contains ("m12Dst")
+                   && sysText.length() < p.aiCatalog().length() / 2,
+                   "Ollama request: streamed, compact catalog (less than half), context fits prompt + answer");
+            {
+                juce::String nd;   // a streamed answer, cut mid-word across lines
+                const auto full = juce::String ("{\"name\":\"S\",\"description\":\"d\",\"params\":[{\"id\":\"f1Cut\",\"value\":500}],"
+                                                "\"oscA_wavetable\":{\"name\":\"\",\"frames\":[]},\"oscB_wavetable\":{\"name\":\"\",\"frames\":[]}}");
+                for (int i = 0; i < full.length(); i += 7)
+                {
+                    auto* mm = new juce::DynamicObject(); mm->setProperty ("role", "assistant"); mm->setProperty ("content", full.substring (i, i + 7));
+                    auto* oo = new juce::DynamicObject(); oo->setProperty ("message", juce::var (mm)); oo->setProperty ("done", false);
+                    nd << juce::JSON::toString (juce::var (oo), true) << "\n";
+                }
+                nd << "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n";
+                const auto sr2 = wax::ai::parseOllama (200, nd, "x");
+                const auto er2 = wax::ai::parseOllama (200, "{\"message\":{\"content\":\"{\"},\"done\":false}\n{\"error\":\"llama runner process has terminated: exit status 0xc0000409\"}\n", "x");
+                check (sr2.ok && (int) sr2.design["params"][0]["value"] == 500 && ! er2.ok
+                       && wax::ai::ollamaCrashed (200, "{\"message\":{}}\n{\"error\":\"llama runner process has terminated\"}"),
+                       "reads a streamed answer piece by piece, and a crash reported mid-stream");
+            }
             auto* m = new juce::DynamicObject(); m->setProperty ("role", "assistant");
             m->setProperty ("content", "```json\n" + design.replace ("\"oscA_wavetable\":null", "\"oscA_wavetable\":{\"name\":\"\",\"frames\":[]}") + "\n```");
             auto* o = new juce::DynamicObject(); o->setProperty ("message", juce::var (m)); o->setProperty ("done", true);
@@ -533,8 +554,8 @@ int main (int argc, char** argv)
             const auto light1 = juce::JSON::parse (wax::ai::lighterOllamaBody (p.buildAiRequest ("baixo", false, true), 1));
             const auto light2 = juce::JSON::parse (wax::ai::lighterOllamaBody (p.buildAiRequest ("baixo", false, true), 2));
             check (wax::ai::ollamaCrashed (500, crash) && ! wax::ai::ollamaCrashed (404, "{\"error\":\"model not found\"}")
-                   && (int) light1["options"]["num_gpu"] == 0 && (int) light1["options"]["num_ctx"] == 16384
-                   && (int) light2["options"]["num_ctx"] == 12288 && light2["format"].isObject(),
+                   && (int) light1["options"]["num_gpu"] == 0 && (int) light1["options"]["num_ctx"] == 10240
+                   && (int) light2["options"]["num_ctx"] == 8192 && light2["format"].isObject(),
                    "an Ollama crash (0xc0000409) is recognised and retried on the CPU, then lighter");
         }
         if (juce::SystemStats::getEnvironmentVariable ("WAX_FAKE_OLLAMA", {}) == "crash")   // Ollama dies unless the GPU is off

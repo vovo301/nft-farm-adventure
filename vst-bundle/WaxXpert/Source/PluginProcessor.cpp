@@ -197,15 +197,40 @@ bool WaxXpertAudioProcessor::installSpec (int osc, const wax::ai::TableSpec& spe
 }
 
 //==============================================================================
-juce::String WaxXpertAudioProcessor::aiCatalog() const
+juce::String WaxXpertAudioProcessor::aiCatalog (bool compact) const
 {
-    juce::String out;
+    // compact: for a local model on a CPU every prompt token costs time, so keep what shapes a sound and
+    // write the matrix source / destination lists once instead of for each of the slots
+    static const juce::StringArray skip { "aHold", "aPhase", "aRand", "bPhase", "bRand", "subF1", "subF2", "noiseF1", "noiseF2", "noisePan", "subPan",
+                                          "macro1", "macro2", "macro3", "macro4", "poly", "legato", "glideLegato", "bend", "velAmp", "eco",
+                                          "transpose", "noteLo", "noteHi", "velCurve", "arpLatch", "arpSteps", "arpSwing",
+                                          "l1Phase", "l2Phase", "l3Phase", "l4Phase", "l1Smooth", "l2Smooth", "l3Smooth", "l4Smooth",
+                                          "l1Uni", "l2Uni", "l3Uni", "l4Uni", "dlyLo", "dlyHi", "revWidth" };
+    juce::String out, srcList, dstList;
     for (auto* p : getParameters())
     {
         auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p);
         if (rp == nullptr) continue;
         const auto id = rp->getParameterID();
         if (id.startsWith ("kick") || (id.startsWith ("st") && id.containsAnyOf ("0123456789"))) continue;   // track settings, arp steps
+        if (compact)
+        {
+            const bool slot = id.startsWithChar ('m') && id.substring (1, 2).containsOnly ("0123456789");
+            if (skip.contains (id) || id.contains ("Curve") || id.startsWith ("e4") || id.startsWith ("l4") || id.startsWith ("arp")) continue;
+            if (slot && id.substring (1).getIntValue() > 6) continue;
+            if (slot && ! id.endsWith ("Amt"))
+            {
+                auto* c = dynamic_cast<juce::AudioParameterChoice*> (rp);
+                if (c != nullptr && (id.endsWith ("Src") ? srcList : dstList).isEmpty())
+                {
+                    juce::StringArray opts;
+                    for (int i = 0; i < c->choices.size(); ++i) opts.add (juce::String (i) + "=" + c->choices[i]);
+                    (id.endsWith ("Src") ? srcList : dstList) = opts.joinIntoString (", ");
+                }
+                out << id << " | " << (id.endsWith ("Dst") ? "DEST list" : "SOURCE list") << "\n";
+                continue;
+            }
+        }
         out << id << " | " << rp->getName (64) << " | ";
         if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (rp))
         {
@@ -221,6 +246,8 @@ juce::String WaxXpertAudioProcessor::aiCatalog() const
         }
         out << " | " << rp->getText (rp->getDefaultValue(), 32) << "\n";
     }
+    if (compact)
+        out << "\nSOURCE list (mNSrc, mNVia): " << srcList << "\nDEST list (mNDst): " << dstList << "\n";
     return out;
 }
 
@@ -228,7 +255,7 @@ juce::String WaxXpertAudioProcessor::buildAiRequest (const juce::String& prompt,
 {
     const auto key = prompt.trim().toLowerCase();
     if (! variation) aiHistory[key].clear();
-    const auto system = wax::ai::systemPrompt (aiCatalog());
+    const auto system = wax::ai::systemPrompt (aiCatalog (local));
     const auto user = wax::ai::userPrompt (prompt, aiHistory[key], juce::Random::getSystemRandom().nextInt (1000000));
     return local ? wax::ai::ollamaBody (wax::ai::Settings::ollamaModel(), system, user)
                  : wax::ai::requestBody (system, user);

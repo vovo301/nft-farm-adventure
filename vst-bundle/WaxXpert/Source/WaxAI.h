@@ -367,15 +367,16 @@ namespace wax::ai
             auto* m = new juce::DynamicObject(); m->setProperty ("role", role); m->setProperty ("content", text); return juce::var (m);
         };
         auto* opts = new juce::DynamicObject();
-        opts->setProperty ("num_ctx", 16384);    // the parameter catalog is ~10k tokens
-        opts->setProperty ("num_predict", 6000);
+        opts->setProperty ("num_ctx", 10240);    // compact catalog ~4k tokens + the answer
+        opts->setProperty ("num_predict", 4000);
         opts->setProperty ("temperature", 0.9);  // variety between presses
         auto* body = new juce::DynamicObject();
         body->setProperty ("model", modelName);
         body->setProperty ("messages", juce::Array<juce::var> { msg ("system", system + localNotes()), msg ("user", user) });
         body->setProperty ("format", localSchema());
-        body->setProperty ("stream", false);
+        body->setProperty ("stream", true);      // pieces arrive as they are written: progress, and no timeout while it works
         body->setProperty ("think", false);
+        body->setProperty ("keep_alive", "30m"); // the next press skips loading the model
         body->setProperty ("options", juce::var (opts));
         return juce::JSON::toString (juce::var (body), true);
     }
@@ -416,10 +417,39 @@ namespace wax::ai
         return r;
     }
 
-    inline Reply parseOllama (int status, const juce::String& body, const juce::String& modelName)
+    /** A streamed answer is one JSON object per line: join the pieces of message.content. */
+    inline juce::String joinOllamaStream (const juce::String& body)
+    {
+        juce::StringArray lines;
+        lines.addLines (body.trim());
+        lines.removeEmptyStrings();
+        // one object per line = streamed; a single (possibly pretty-printed) object = whole answer
+        if (lines.size() < 2 || ! juce::JSON::parse (lines[0]).isObject()) return body;
+        juce::String content, error;
+        for (auto& l : lines)
+        {
+            const auto j = juce::JSON::parse (l);
+            if (! j.isObject()) continue;
+            if (j.hasProperty ("error")) error = j["error"].toString();
+            content += j.getProperty ("message", juce::var()).getProperty ("content", juce::var()).toString();
+        }
+        auto* m = new juce::DynamicObject(); m->setProperty ("content", content);
+        auto* o = new juce::DynamicObject(); o->setProperty ("message", juce::var (m));
+        if (error.isNotEmpty()) o->setProperty ("error", error);
+        return juce::JSON::toString (juce::var (o), true);
+    }
+
+    inline Reply parseOllama (int status, const juce::String& rawBody, const juce::String& modelName)
     {
         Reply r;
+        const auto body = joinOllamaStream (rawBody);
         const auto j = juce::JSON::parse (body);
+        if (status == 200 && j.hasProperty ("error"))
+        {
+            const auto e = j["error"].toString();
+            r.error = "Ollama error: " + e;
+            return r;
+        }
         if (status <= 0) { r.error = "Could not reach Ollama. Check that it is open (llama icon by the clock) and try again."; return r; }
         if (status != 200)
         {
@@ -456,8 +486,11 @@ namespace wax::ai
         return hostOut.isNotEmpty() && portOut > 0;
     }
 
+    /** idleMs: give up when nothing arrives for that long (a streamed answer can take many minutes in total).
+        onBytes: called with the raw bytes as they arrive (progress). */
     inline HttpResult socketHttp (const juce::String& url, const juce::String& method, const juce::String& path, const juce::String& body,
-                                  int connectMs, int totalMs, std::function<bool()> shouldStop = {})
+                                  int connectMs, int idleMs, std::function<bool()> shouldStop = {},
+                                  std::function<void (const char*, int)> onBytes = {})
     {
         HttpResult r;
         juce::String host; int port = 0;
@@ -481,7 +514,7 @@ namespace wax::ai
         }
 
         juce::MemoryOutputStream in;
-        const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) totalMs;
+        auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) idleMs;
         char buf[16384];
         for (;;)
         {
@@ -493,6 +526,8 @@ namespace wax::ai
             const int n = sock.read (buf, (int) sizeof (buf), false);
             if (n <= 0) break;   // closed: the whole answer is in
             in.write (buf, (size_t) n);
+            if (onBytes) onBytes (buf, n);
+            deadline = juce::Time::getMillisecondCounter() + (juce::uint32) idleMs;
         }
         const auto all = in.toString();
         const auto head = all.upToFirstOccurrenceOf ("\r\n\r\n", false, false);
@@ -557,7 +592,7 @@ namespace wax::ai
     /** True when Ollama's model runner died (out of memory, GPU driver, 0xc0000409 on Windows...). */
     inline bool ollamaCrashed (int status, const juce::String& body)
     {
-        if (status < 500) return false;
+        if (status < 500 && ! body.contains ("\"error\"")) return false;   // a streamed answer reports it in a line
         const auto e = juce::JSON::parse (body).getProperty ("error", juce::var()).toString() + body;
         return e.containsIgnoreCase ("terminated") || e.containsIgnoreCase ("0xc0000") || e.containsIgnoreCase ("memory")
             || e.containsIgnoreCase ("exit status") || e.containsIgnoreCase ("unexpectedly") || e.containsIgnoreCase ("cuda")
@@ -574,18 +609,28 @@ namespace wax::ai
         opts->setProperty ("num_gpu", 0);
         if (step >= 2)
         {
-            opts->setProperty ("num_ctx", 12288);
+            opts->setProperty ("num_ctx", 8192);
             opts->setProperty ("num_batch", 128);
-            opts->setProperty ("num_predict", 3500);
+            opts->setProperty ("num_predict", 3000);
         }
         return juce::JSON::toString (j, true);
     }
 
     inline Reply callOllamaOnce (const juce::String& host, const juce::String& modelName, const juce::String& body,
-                                 std::function<bool()> shouldStop, int* statusOut = nullptr, juce::String* rawOut = nullptr)
+                                 std::function<bool()> shouldStop, int* statusOut = nullptr, juce::String* rawOut = nullptr,
+                                 std::function<void (const juce::String&)> progress = {})
     {
-        // a local model on a CPU can take minutes
-        auto res = socketHttp (host, "POST", "/api/chat", body, 5000, 900000, shouldStop);
+        // loading the model and reading the prompt send nothing for a while (10 min allowed); after that
+        // a piece arrives every fraction of a second, so the total time is not limited
+        int pieces = 0;
+        auto lastReport = juce::Time::getMillisecondCounter();
+        auto onBytes = [&] (const char* data, int n)
+        {
+            for (int i = 0; i + 9 < n; ++i) if (std::memcmp (data + i, "\"content\"", 9) == 0) ++pieces;
+            const auto now = juce::Time::getMillisecondCounter();
+            if (progress && pieces > 0 && now - lastReport > 500) { lastReport = now; progress ("Writing the patch... " + juce::String (pieces) + " tokens"); }
+        };
+        auto res = socketHttp (host, "POST", "/api/chat", body, 5000, 600000, shouldStop, onBytes);
         if (res.status == 0 && ! shouldStop())
         {
             int status = 0;
@@ -608,12 +653,13 @@ namespace wax::ai
                              std::function<void (const juce::String&)> onRetry = {})
     {
         int status = 0; juce::String raw;
-        auto r = callOllamaOnce (host, modelName, body, shouldStop, &status, &raw);
+        if (onRetry) onRetry ("Loading the model and reading the request...");
+        auto r = callOllamaOnce (host, modelName, body, shouldStop, &status, &raw, onRetry);
         for (int step = 1; step <= 2 && ! r.ok && ! shouldStop() && ollamaCrashed (status, raw); ++step)
         {
             if (onRetry) onRetry (step == 1 ? "Ollama crashed - retrying on the CPU only..." : "Retrying with lighter settings...");
             juce::Thread::sleep (1500);   // let Ollama restart its runner
-            r = callOllamaOnce (host, modelName, lighterOllamaBody (body, step), shouldStop, &status, &raw);
+            r = callOllamaOnce (host, modelName, lighterOllamaBody (body, step), shouldStop, &status, &raw, onRetry);
         }
         if (! r.ok && ollamaCrashed (status, raw))
         {
