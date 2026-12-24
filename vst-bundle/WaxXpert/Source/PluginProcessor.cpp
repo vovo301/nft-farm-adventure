@@ -223,34 +223,42 @@ juce::String WaxXpertAudioProcessor::aiCatalog() const
     return out;
 }
 
-juce::String WaxXpertAudioProcessor::buildAiRequest (const juce::String& prompt, bool variation)
+juce::String WaxXpertAudioProcessor::buildAiRequest (const juce::String& prompt, bool variation, bool local)
 {
     const auto key = prompt.trim().toLowerCase();
     if (! variation) aiHistory[key].clear();
-    return wax::ai::requestBody (wax::ai::systemPrompt (aiCatalog()),
-                                 wax::ai::userPrompt (prompt, aiHistory[key], juce::Random::getSystemRandom().nextInt (1000000)));
+    const auto system = wax::ai::systemPrompt (aiCatalog());
+    const auto user = wax::ai::userPrompt (prompt, aiHistory[key], juce::Random::getSystemRandom().nextInt (1000000));
+    return local ? wax::ai::ollamaBody (wax::ai::Settings::ollamaModel(), system, user)
+                 : wax::ai::requestBody (system, user);
 }
 
 bool WaxXpertAudioProcessor::generateWithAI (const juce::String& prompt, bool variation)
 {
+    const int engine = wax::ai::Settings::engine();
+    const bool local = engine == wax::ai::Settings::Ollama;
     const auto apiKey = wax::ai::Settings::key();
-    if (apiKey.isEmpty() || prompt.trim().isEmpty() || ai->state.load() == 1) return false;
-    const auto body = buildAiRequest (prompt, variation);
+    if (engine == wax::ai::Settings::Offline || (! local && apiKey.isEmpty())) return false;
+    if (prompt.trim().isEmpty() || ai->state.load() == 1) return false;
+    const auto body = buildAiRequest (prompt, variation, local);
+    const auto host = wax::ai::Settings::ollamaHost();
+    const auto modelName = wax::ai::Settings::ollamaModel();
     {
         const juce::ScopedLock sl (ai->lock);
-        ai->message = "Claude is designing the sound...";
+        ai->message = local ? "Designing on your computer (" + modelName + ")..." : juce::String ("Claude is designing the sound...");
         ai->description = {};
         ai->started = juce::Time::getMillisecondCounterHiRes();
     }
     ai->state = 1;
     auto shared = ai;
-    juce::Thread::launch ([this, shared, apiKey, body, prompt]
+    juce::Thread::launch ([this, shared, apiKey, body, prompt, local, host, modelName]
     {
         auto stop = [shared] { return ! shared->alive.load(); };
-        auto reply = wax::ai::call (apiKey, body, stop);
-        if (! reply.ok && reply.retry && ! stop()) reply = wax::ai::call (apiKey, body, stop);
+        auto send = [&] { return local ? wax::ai::callOllama (host, modelName, body, stop) : wax::ai::call (apiKey, body, stop); };
+        auto reply = send();
+        if (! reply.ok && reply.retry && ! stop()) reply = send();
         if (stop()) return;
-        juce::MessageManager::callAsync ([this, shared, reply, prompt]
+        juce::MessageManager::callAsync ([this, shared, reply, prompt, local, modelName]
         {
             if (! shared->alive.load()) return;   // the plugin was closed meanwhile
             juce::String err;
@@ -259,7 +267,7 @@ bool WaxXpertAudioProcessor::generateWithAI (const juce::String& prompt, bool va
             shared->finished = juce::Time::getMillisecondCounterHiRes();
             if (ok)
             {
-                shared->message = "Designed by Claude";
+                shared->message = local ? "Designed by " + modelName : juce::String ("Designed by Claude");
                 shared->description = reply.design.getProperty ("description", juce::var()).toString();
                 shared->state = 2;
             }
@@ -334,7 +342,7 @@ bool WaxXpertAudioProcessor::applyDesign (const juce::var& d, const juce::String
     const auto description = d.getProperty ("description", juce::var()).toString().trim();
     aiHistory[prompt.trim().toLowerCase()].add (name + ": " + description);
     res.sound = name;
-    res.tags.add ("claude");
+    res.tags.add ("claude");   // marks an AI design (shows the description instead of tags)
     res.preset.category = "Generated";
     res.preset.name = "AI: " + name.substring (0, 28);
     parameters.state.setProperty ("presetName", res.preset.name, nullptr);

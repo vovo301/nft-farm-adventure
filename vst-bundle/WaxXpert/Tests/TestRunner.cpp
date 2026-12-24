@@ -444,6 +444,7 @@ int main (int argc, char** argv)
         // Claude: request
         const auto body = p.buildAiRequest ("som de baixo reese sujo", false);
         const auto j = juce::JSON::parse (body);
+        std::printf ("    request: %d chars, catalog %d chars\n", body.length(), p.aiCatalog().length());
         const auto sys = j.getProperty ("system", juce::var())[0].getProperty ("text", juce::var()).toString();
         check (j.getProperty ("model", "").toString() == "claude-opus-5-6"
                && j.getProperty ("output_config", juce::var()).getProperty ("format", juce::var()).getProperty ("type", "").toString() == "json_schema"
@@ -482,6 +483,28 @@ int main (int argc, char** argv)
         auto r = play (p, { 36 }, 24000, 0);
         check (sane (r) && rms (r.l, 4000, 24000) > 0.01f, "Claude's design plays");
         check (p.getValueTreeState().state.getProperty ("presetName").toString() == "AI: Rusty Reese", "AI design shows as the current preset");
+        // Ollama (free, local): request, response, errors
+        {
+            const auto ob = juce::JSON::parse (p.buildAiRequest ("pad escuro", false, true));
+            const auto fmt = ob.getProperty ("format", juce::var());
+            const auto tbl = fmt.getProperty ("properties", juce::var()).getProperty ("oscA_wavetable", juce::var());
+            check (ob.getProperty ("stream", true).equals (false) && (int) ob.getProperty ("options", juce::var()).getProperty ("num_ctx", 0) >= 16384
+                   && tbl.getProperty ("type", "").toString() == "object" && ! juce::JSON::toString (fmt).contains ("anyOf")
+                   && ob.getProperty ("messages", juce::var())[0].getProperty ("content", "").toString().contains ("f1Cut |"),
+                   "Ollama request: JSON schema format, big enough context, full catalog");
+            auto* m = new juce::DynamicObject(); m->setProperty ("role", "assistant");
+            m->setProperty ("content", "```json\n" + design.replace ("\"oscA_wavetable\":null", "\"oscA_wavetable\":{\"name\":\"\",\"frames\":[]}") + "\n```");
+            auto* o = new juce::DynamicObject(); o->setProperty ("message", juce::var (m)); o->setProperty ("done", true);
+            const auto lr = wax::ai::parseOllama (200, juce::JSON::toString (juce::var (o)), "qwen3:8b");
+            juce::String e2;
+            WaxXpertAudioProcessor q; q.prepareToPlay (sr, block);
+            check (lr.ok && q.applyDesign (lr.design, "pad escuro", e2) && q.getGenTableSpec (0).isEmpty() && q.getGenTableSpec (1).isNotEmpty(),
+                   "reads and applies a local model's design (empty table = keep factory)");
+            check (wax::ai::parseOllama (0, {}, "qwen3:8b").error.contains ("not running")
+                   && wax::ai::parseOllama (404, R"({"error":"model \"qwen3:8b\" not found"})", "qwen3:8b").error.contains ("ollama pull qwen3:8b"),
+                   "explains when Ollama is closed or the model is missing");
+            check (wax::ai::ollamaModels ("http://127.0.0.1:9").isEmpty(), "no Ollama running -> empty model list, no hang");
+        }
         const auto again = p.buildAiRequest ("som de baixo reese sujo", true);
         check (again.contains ("Rusty Reese") && again.contains ("clearly different"), "VARIATE tells Claude what it already designed");
     }

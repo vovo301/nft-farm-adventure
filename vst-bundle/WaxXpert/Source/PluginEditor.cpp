@@ -2940,16 +2940,25 @@ namespace
             again.setTooltip ("Same description, different details");
             again.onClick = [this] { run (++variation); };
             addAndMakeVisible (go); addAndMakeVisible (again);
-            engine.setClickingTogglesState (true);
-            engine.setToggleState (proc.hasAiKey(), juce::dontSendNotification);
-            engine.setTooltip ("CLAUDE designs the patch and new wavetables online (needs an Anthropic API key). OFFLINE uses the built-in generator.");
+            engine.setTooltip ("Who designs the sound. OFFLINE: built-in generator. OLLAMA: free AI running on your computer. CLAUDE: online, needs an Anthropic API key.");
             engine.onClick = [this]
             {
-                if (engine.getToggleState() && ! proc.hasAiKey()) { engine.setToggleState (false, juce::dontSendNotification); askKey(); }
-                updateEngine();
+                juce::PopupMenu m;
+                const int cur = proc.getAiEngine();
+                m.addItem (1, "OFFLINE - built-in generator", true, cur == 0);
+                m.addItem (2, "OLLAMA - free AI on this computer", true, cur == 1);
+                m.addItem (3, "CLAUDE - online (API key)", true, cur == 2);
+                juce::Component::SafePointer<PromptPanel> safe (this);
+                m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&engine), [safe] (int r)
+                {
+                    if (safe == nullptr || r == 0) return;
+                    safe->proc.setAiEngine (r - 1);
+                    if (r == 3 && ! safe->proc.hasAiKey()) safe->askKey();
+                    if (r == 2) safe->checkOllama (false);
+                    safe->updateEngine();
+                });
             };
-            keyBtn.setTooltip ("Anthropic API key for the CLAUDE engine. Stored in your user settings, never in the project or presets.");
-            keyBtn.onClick = [this] { askKey(); };
+            keyBtn.onClick = [this] { if (proc.getAiEngine() == 1) checkOllama (true); else askKey(); };
             addAndMakeVisible (engine); addAndMakeVisible (keyBtn);
             updateEngine();
             for (auto* t : { "laser zap", "corda organica", "dark evolving pad", "acid bass", "glass bells", "wobble growl",
@@ -2997,8 +3006,8 @@ namespace
         {
             g.setColour (col::muted);
             g.setFont (font (10.0f, false, 0.04f));
-            g.drawText (useClaude() ? "Portuguese or English. CLAUDE designs the whole patch and new wavetables from your words; VARIATE asks for a different design."
-                                    : "Portuguese or English. Words pick the sound family; every press also builds a new wavetable. VARIATE = new seed each time.",
+            g.drawText (useAI() ? "Portuguese or English. The AI designs the whole patch and new wavetables from your words; VARIATE asks for a different design."
+                                : "Portuguese or English. Words pick the sound family; every press also builds a new wavetable. VARIATE = new seed each time.",
                         20, 44, getWidth() - 40, 18, juce::Justification::centredLeft, true);
             g.setFont (font (9.0f, true, 0.2f));
             g.drawText ("TRY", 20, 178, 100, 14, juce::Justification::centredLeft, false);
@@ -3020,9 +3029,10 @@ namespace
             {
                 g.setColour (col::lime);
                 g.setFont (font (20.0f, true, 0.12f));
-                g.drawText ("DESIGNING WITH CLAUDE...", res.reduced (14.0f).toNearestInt(), juce::Justification::centred, false);
+                const bool local = proc.getAiEngine() == 1;
+                g.drawText (local ? "DESIGNING ON YOUR COMPUTER..." : "DESIGNING WITH CLAUDE...", res.reduced (14.0f).toNearestInt(), juce::Justification::centred, false);
                 g.setFont (font (11.0f, false, 0.03f)); g.setColour (col::muted);
-                g.drawText ("usually 20-60 s - you can keep playing", res.reduced (14.0f).withTrimmedTop (60.0f).toNearestInt(), juce::Justification::centred, false);
+                g.drawText (local ? "a local model can take 1-5 minutes - you can keep playing" : "usually 20-60 s - you can keep playing", res.reduced (14.0f).withTrimmedTop (60.0f).toNearestInt(), juce::Justification::centred, false);
                 return;
             }
             if (sound.isEmpty())
@@ -3066,13 +3076,67 @@ namespace
         }
 
     private:
-        bool useClaude() const { return engine.getToggleState() && proc.hasAiKey(); }
+        bool useAI() const { const int e = proc.getAiEngine(); return e == 1 || (e == 2 && proc.hasAiKey()); }
         void updateEngine()
         {
-            const bool c = useClaude();
-            engine.setButtonText (c ? "ENGINE: CLAUDE" : "ENGINE: OFFLINE");
-            keyBtn.setButtonText (proc.hasAiKey() ? "AI KEY " + proc.getAiKeyMasked() : "SET AI KEY");
+            const int e = proc.getAiEngine();
+            engine.setButtonText (e == 1 ? "ENGINE: OLLAMA" : e == 2 && proc.hasAiKey() ? "ENGINE: CLAUDE" : "ENGINE: OFFLINE");
+            keyBtn.setVisible (e != 0);
+            if (e == 1)
+            {
+                keyBtn.setButtonText ("MODEL " + proc.getOllamaModel());
+                keyBtn.setTooltip ("The Ollama model that designs the sound. Click to pick one of the models installed on this computer.");
+            }
+            else
+            {
+                keyBtn.setButtonText (proc.hasAiKey() ? "AI KEY " + proc.getAiKeyMasked() : "SET AI KEY");
+                keyBtn.setTooltip ("Anthropic API key for the CLAUDE engine. Stored in your user settings, never in the project or presets.");
+            }
             repaint();
+        }
+        /** Looks for Ollama in the background; then offers the installed models (or explains how to install). */
+        void checkOllama (bool pick)
+        {
+            juce::Component::SafePointer<PromptPanel> safe (this);
+            const auto host = wax::ai::Settings::ollamaHost();
+            juce::Thread::launch ([safe, host, pick]
+            {
+                const auto models = wax::ai::ollamaModels (host);
+                juce::MessageManager::callAsync ([safe, models, pick]
+                {
+                    if (safe != nullptr) safe->ollamaDialog (models, pick);
+                });
+            });
+        }
+        void ollamaDialog (const juce::StringArray& models, bool pick)
+        {
+            const auto current = proc.getOllamaModel();
+            if (models.isEmpty())
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Ollama not found",
+                    "To use the free AI engine:\n\n"
+                    "1. Install Ollama from ollama.com and open it.\n"
+                    "2. In a terminal (cmd), download a model:\n      ollama pull " + current + "\n"
+                    "3. Press GENERATE again.\n\n"
+                    "The model runs on your computer: free, no key, no limits. 16 GB of RAM or more recommended.", "OK", this);
+                return;
+            }
+            if (! pick && models.contains (current)) return;   // all set
+            auto* w = new juce::AlertWindow ("Ollama model",
+                                             models.contains (current) ? "Choose the model that designs the sound."
+                                                                       : current + " is not installed. Pick an installed model, or run: ollama pull " + current,
+                                             juce::MessageBoxIconType::NoIcon, this);
+            w->addComboBox ("model", models, "Installed models");
+            if (auto* c = w->getComboBoxComponent ("model")) c->setSelectedItemIndex (juce::jmax (0, models.indexOf (current)));
+            w->addButton ("USE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            w->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            juce::Component::SafePointer<PromptPanel> safe (this);
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int r)
+            {
+                if (safe == nullptr || r != 1) return;
+                if (auto* c = w->getComboBoxComponent ("model")) safe->proc.setOllamaModel (c->getText());
+                safe->updateEngine();
+            }), true);
         }
         void askKey()
         {
@@ -3090,7 +3154,7 @@ namespace
                 if (safe == nullptr) return;
                 if (r == 1 && w->getTextEditorContents ("key").trim().isNotEmpty()) safe->proc.setAiKey (w->getTextEditorContents ("key"));
                 if (r == 2) safe->proc.setAiKey ({});
-                safe->engine.setToggleState (safe->proc.hasAiKey() && r != 0 ? (r == 1) : safe->engine.getToggleState(), juce::dontSendNotification);
+                if (! safe->proc.hasAiKey() && safe->proc.getAiEngine() == 2) safe->proc.setAiEngine (0);
                 safe->updateEngine();
             }), true);
         }
@@ -3098,7 +3162,7 @@ namespace
         {
             if (input.getText().trim().isEmpty()) return;
             if (var == 0) variation = 0;
-            if (useClaude()) proc.generateWithAI (input.getText(), var > 0);
+            if (useAI()) proc.generateWithAI (input.getText(), var > 0);
             else proc.generateFromPrompt (input.getText(), variation);
             repaint();
         }

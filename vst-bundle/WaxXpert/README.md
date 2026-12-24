@@ -1,4 +1,4 @@
-# WaxXpert 1.5.0 — sintetizador wavetable (VST3)
+# WaxXpert 1.5.1 — sintetizador wavetable (VST3)
 
 Sintetizador wavetable polifônico feito para ser **leve com muitas vozes e muito unison**.
 
@@ -50,6 +50,18 @@ O loop analisado fica salvo na sessão. Os presets de fábrica não mexem nos aj
 ![KICK](docs/waxxpert-kick.png)
 
 ## GEN: motor de IA, gerador e voz
+
+**Botão ENGINE:** escolhe quem desenha o som: OFFLINE, OLLAMA ou CLAUDE.
+
+**Motor de IA grátis (OLLAMA, no seu computador):** a IA roda no próprio PC, sem chave, sem custo e sem limite de uso.
+1. Instale o Ollama (ollama.com) e deixe-o aberto.
+2. No terminal (cmd), baixe um modelo: `ollama pull qwen3:8b` (uns 5 GB).
+3. No WaxXpert, escolha **ENGINE → OLLAMA**. O botão **MODEL** mostra o modelo em uso e lista os que estão instalados.
+
+O que esperar:
+- A IA monta o patch e cria wavetables novas.
+- Cada VARIATE pede um desenho diferente.
+- Leva de 1 a 5 minutos, conforme o PC. Recomendado: 16 GB de RAM ou mais; com placa de vídeo fica bem mais rápido.
 
 **Motor de IA (CLAUDE, online):** clique em **SET AI KEY** e cole sua chave da API da Anthropic (console.anthropic.com).
 - A chave fica só nas configurações do seu usuário neste computador, não no projeto nem nos presets, e aparece apenas pelos 4 últimos caracteres.
@@ -124,7 +136,7 @@ Os presets do usuário ficam em `%APPDATA%\YourCompany\WaxXpert\Presets`.
 
 ## Compilar no Windows
 
-Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.0.exe`.
+Dê dois cliques em `build.bat`. Ele usa o JUCE da pasta do PhaseXpert, se existir, ou baixa o JUCE 8.0.4. Depois compila o VST3 e, se o Inno Setup estiver instalado, gera `dist\WaxXpert-Setup-1.5.1.exe`.
 
 ## Ainda não incluído (próximas versões)
 

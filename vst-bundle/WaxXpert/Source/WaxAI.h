@@ -219,6 +219,12 @@ namespace wax::ai
             if (k.trim().isEmpty()) file().removeValue ("anthropicKey"); else file().setValue ("anthropicKey", k.trim());
             file().saveIfNeeded();
         }
+        enum Engine { Offline = 0, Ollama = 1, Claude = 2 };
+        static int engine()                  { return juce::jlimit (0, 2, file().getIntValue ("engine", Offline)); }
+        static void setEngine (int e)        { file().setValue ("engine", e); file().saveIfNeeded(); }
+        static juce::String ollamaModel()    { return file().getValue ("ollamaModel", "qwen3:8b").trim(); }
+        static void setOllamaModel (const juce::String& m) { file().setValue ("ollamaModel", m.trim()); file().saveIfNeeded(); }
+        static juce::String ollamaHost()     { return file().getValue ("ollamaHost", "http://localhost:11434").trim().trimCharactersAtEnd ("/"); }
         static juce::String masked()
         {
             const auto k = key();
@@ -330,6 +336,48 @@ namespace wax::ai
         return juce::JSON::toString (juce::var (body), true);
     }
 
+    /** A shorter brief for local models (smaller context, slower output). */
+    inline juce::String localNotes()
+    {
+        return "\n\nLocal-model limits: give 3 to 8 frames per wavetable and at most 32 harmonic amplitudes per frame. "
+               "Set an empty frames list to keep the factory wavetable. List only the parameters you change (about 20 to 60).";
+    }
+
+    /** Ollama has no null in its grammar for every version: tables are always objects; empty frames = none. */
+    inline juce::var localSchema()
+    {
+        auto schema = designSchema();
+        auto table = schema.getProperty ("properties", juce::var()).getProperty ("oscA_wavetable", juce::var())
+                           .getProperty ("anyOf", juce::var())[0];
+        if (auto* props = schema.getProperty ("properties", juce::var()).getDynamicObject())
+        {
+            props->setProperty ("oscA_wavetable", table);
+            props->setProperty ("oscB_wavetable", table);
+        }
+        return schema;
+    }
+
+    /** Body of POST {host}/api/chat (Ollama, runs on the user's computer). */
+    inline juce::String ollamaBody (const juce::String& modelName, const juce::String& system, const juce::String& user)
+    {
+        auto msg = [] (const char* role, const juce::String& text)
+        {
+            auto* m = new juce::DynamicObject(); m->setProperty ("role", role); m->setProperty ("content", text); return juce::var (m);
+        };
+        auto* opts = new juce::DynamicObject();
+        opts->setProperty ("num_ctx", 16384);    // the parameter catalog is ~10k tokens
+        opts->setProperty ("num_predict", 6000);
+        opts->setProperty ("temperature", 0.9);  // variety between presses
+        auto* body = new juce::DynamicObject();
+        body->setProperty ("model", modelName);
+        body->setProperty ("messages", juce::Array<juce::var> { msg ("system", system + localNotes()), msg ("user", user) });
+        body->setProperty ("format", localSchema());
+        body->setProperty ("stream", false);
+        body->setProperty ("think", false);
+        body->setProperty ("options", juce::var (opts));
+        return juce::JSON::toString (juce::var (body), true);
+    }
+
     struct Reply
     {
         bool ok = false;
@@ -364,6 +412,55 @@ namespace wax::ai
         if (! r.design.isObject()) { r.error = "Could not read the design."; r.retry = true; return r; }
         r.ok = true;
         return r;
+    }
+
+    inline Reply parseOllama (int status, const juce::String& body, const juce::String& modelName)
+    {
+        Reply r;
+        const auto j = juce::JSON::parse (body);
+        if (status <= 0) { r.error = "Ollama is not running. Open the Ollama app and try again."; return r; }
+        if (status != 200)
+        {
+            const auto e = j.getProperty ("error", juce::var()).toString();
+            if (status == 404 || e.containsIgnoreCase ("not found"))
+                r.error = "Model " + modelName + " is not installed. In a terminal run: ollama pull " + modelName;
+            else
+                r.error = "Ollama error " + juce::String (status) + (e.isNotEmpty() ? ": " + e : juce::String());
+            return r;
+        }
+        auto text = j.getProperty ("message", juce::var()).getProperty ("content", juce::var()).toString().trim();
+        if (text.startsWith ("```")) text = text.fromFirstOccurrenceOf ("\n", false, false).upToLastOccurrenceOf ("```", false, false);
+        r.design = juce::JSON::parse (text);
+        if (! r.design.isObject()) { r.error = "The local model returned something unreadable."; r.retry = true; return r; }
+        r.ok = true;
+        return r;
+    }
+
+    /** Models installed in Ollama (empty when it is not running). Blocking, short timeout. */
+    inline juce::StringArray ollamaModels (const juce::String& host)
+    {
+        juce::StringArray names;
+        int status = 0;
+        auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                        .withConnectionTimeoutMs (1500).withStatusCode (&status);
+        if (auto stream = juce::URL (host + "/api/tags").createInputStream (opts))
+            if (auto* models = juce::JSON::parse (stream->readEntireStreamAsString()).getProperty ("models", juce::var()).getArray())
+                for (auto& m : *models) names.add (m.getProperty ("name", juce::var()).toString());
+        return names;
+    }
+
+    inline Reply callOllama (const juce::String& host, const juce::String& modelName, const juce::String& body, std::function<bool()> shouldStop)
+    {
+        int status = 0;
+        auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
+                        .withExtraHeaders ("Content-Type: application/json\r\n")
+                        .withConnectionTimeoutMs (900000)   // a local model on a CPU can take minutes
+                        .withStatusCode (&status)
+                        .withHttpRequestCmd ("POST")
+                        .withProgressCallback ([shouldStop] (int, int) { return ! shouldStop(); });
+        auto stream = juce::URL (host + "/api/chat").withPOSTData (body).createInputStream (opts);
+        if (stream == nullptr) return parseOllama (status, {}, modelName);
+        return parseOllama (status, stream->readEntireStreamAsString(), modelName);
     }
 
     /** One blocking HTTPS call (run it on a background thread). shouldStop cancels it. */
