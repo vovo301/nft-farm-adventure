@@ -1,4 +1,4 @@
-// DELTA POR VELA (Delta Bars) - INDICADOR (BlackArrow / Profit) - versao 4
+// DELTA POR VELA (Delta Bars) - INDICADOR (BlackArrow / Profit) - versao 5
 // Uma barra por vela com o SALDO DELTA da vela (agressao compradora - vendedora).
 // CORES DAS BARRAS:
 //   verde-limao = compra EXTREMA | verde = compra forte | verde escuro = normal
@@ -8,6 +8,8 @@
 //   AZUL    = ABSORCAO NO FUNDO: vela fez a minima das ultimas N velas com volume alto e corpo pequeno (vendedores presos)
 //   LARANJA = VENDA CONFIRMADA: depois de uma barra amarela, uma vela FECHOU abaixo da minima da vela de absorcao
 //   CIANO   = COMPRA CONFIRMADA: depois de uma barra azul, uma vela FECHOU acima da maxima da vela de absorcao
+//   AFavor = 1: tambem marca absorcao FORA dos extremos quando e a favor da linha branca (pullback): azul com a linha
+//   branca acima de zero (compradores no controle) e amarelo com ela abaixo de zero.
 //   (a absorcao e cancelada se o preco passar da ponta dela, ou se nao confirmar em "Janela" velas)
 // PONTOS (Plots 5 e 6):
 //   ponto em cima (Plot 6) = sinal de VENDA: laranja = absorcao confirmada | rosa = divergencia de baixa
@@ -27,6 +29,7 @@ input
   VolAbs(1.25);    // absorcao: volume acima de VolAbs x o volume medio...
   TamAbs(1.0);     // ...e vela menor que TamAbs x o tamanho medio (0 = desliga a absorcao)
   Extremos(10);    // absorcao so vale se a vela fizer a maxima/minima das ultimas N velas (0 = em qualquer lugar)
+  AFavor(1);       // 1 = aceita absorcao de pullback a favor da pressao, mesmo fora dos extremos
   Janela(5);       // velas para a absorcao ser confirmada
   Suave(8);        // velas da linha de pressao
   PivK(3);         // velas de cada lado para achar topo/fundo (divergencia)
@@ -73,7 +76,9 @@ begin
         if Close >= (High + Low) / 2 then absAgora := 1 else absAgora := -1;
       end
       else if High >= hh then absAgora := 1
-      else if Low <= ll then absAgora := -1;
+      else if Low <= ll then absAgora := -1
+      else if (AFavor = 1) and (pr[1] > 0) and (Close < (High + Low) / 2) then absAgora := -1
+      else if (AFavor = 1) and (pr[1] < 0) and (Close >= (High + Low) / 2) then absAgora := 1;
     end
     else
     begin
