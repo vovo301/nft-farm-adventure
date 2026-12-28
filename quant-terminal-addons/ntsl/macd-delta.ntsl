@@ -1,0 +1,60 @@
+// MACD DO SALDO DELTA (agressao compradora - vendedora) - INDICADOR (BlackArrow / Profit) - versao 1
+// Igual ao MACD, mas calculado sobre o DELTA ACUMULADO (CVD) em vez do preco:
+//   MACD   = media rapida do CVD - media lenta do CVD   (linha branca)
+//   SINAL  = media do MACD                              (linha laranja)
+//   HISTOGRAMA = MACD - SINAL (Plot 1: na configuracao do indicador escolha o estilo "Histograma")
+//     verde forte = compradores acelerando | verde escuro = compradores perdendo forca
+//     vermelho forte = vendedores acelerando | vermelho escuro = vendedores perdendo forca
+// Leitura: MACD cruzando o SINAL para cima = agressao compradora ganhando; para baixo = vendedora ganhando.
+// Divergencia (preco faz topo mais alto e o histograma faz topo mais baixo) = agressao enfraquecendo.
+// Insira em janela SEPARADA (nao sobreposto ao preco).
+// Fonte: 1 = agressao real do BlackArrow (AgressionVolBuy / AgressionVolSell)
+//        2 = estimado pela vela (quantidade x posicao do fechamento entre a minima e a maxima)
+// Se der erro de compilacao na linha da AgressionVol, troque Fonte para 2 e apague as duas linhas marcadas com (*).
+input
+  Rapida(12);
+  Lenta(26);
+  Sinal(9);
+  ZerarNoDia(0);   // 1 = o CVD recomeca do zero a cada dia
+  Fonte(1);
+var
+  d, cvd, eR, eL, macdL, sg, hist, aR, aL, aS : Float;
+  n : Integer;
+begin
+  n := n[1]; cvd := cvd[1]; eR := eR[1]; eL := eL[1]; sg := sg[1];
+  n := n + 1;
+  d := 0;
+  if Fonte = 1 then                                  // (*)
+    d := AgressionVolBuy - AgressionVolSell          // (*)
+  else if High > Low then
+    d := Quantity * (2 * Close - High - Low) / (High - Low);
+  if (ZerarNoDia = 1) and (n > 1) and (Date <> Date[1]) then cvd := 0;
+  cvd := cvd + d;
+  aR := 2 / (Rapida + 1); aL := 2 / (Lenta + 1); aS := 2 / (Sinal + 1);
+  if n = 1 then
+  begin
+    eR := cvd; eL := cvd; sg := 0;
+  end
+  else
+  begin
+    eR := eR + aR * (cvd - eR);
+    eL := eL + aL * (cvd - eL);
+  end;
+  macdL := eR - eL;
+  if n > 1 then sg := sg + aS * (macdL - sg);
+  hist := macdL - sg;
+
+  Plot(hist);
+  Plot2(macdL);
+  Plot3(sg);
+  if hist >= 0 then
+  begin
+    if hist >= hist[1] then SetPlotColor(1, clLime) else SetPlotColor(1, RGB(0, 110, 55));
+  end
+  else
+  begin
+    if hist <= hist[1] then SetPlotColor(1, clRed) else SetPlotColor(1, RGB(130, 0, 0));
+  end;
+  SetPlotColor(2, clWhite); SetPlotWidth(2, 2);
+  SetPlotColor(3, RGB(255, 160, 0)); SetPlotWidth(3, 2);
+end;
