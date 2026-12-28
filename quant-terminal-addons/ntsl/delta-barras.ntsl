@@ -1,0 +1,27 @@
+// DELTA POR VELA (Delta Bars) - INDICADOR (BlackArrow / Profit) - versao 1
+// Uma barra por vela com o SALDO DELTA da vela: verde = compradores agrediram mais, vermelho = vendedores.
+// Barra de cor forte = delta grande (acima de Forte x a media das ultimas 20 velas); cor fraca = delta normal.
+// O delta e ESTIMADO pela vela (a agressao real do NTSL exige o opcional Tape Reading):
+//   quantidade x posicao do fechamento entre a minima e a maxima (fechou na maxima = tudo compra; na minima = tudo venda)
+// Insira em janela SEPARADA e, na configuracao, escolha o estilo "Histograma" para o Plot 1.
+input
+  Forte(1.5);
+var
+  d, med : Float;
+  i : Integer;
+begin
+  d := 0;
+  if High > Low then d := Quantity * (2 * Close - High - Low) / (High - Low);
+  med := 0;
+  for i := 1 to 20 do med := med + Abs(Quantity[i] * (2 * Close[i] - High[i] - Low[i]) / Max(High[i] - Low[i], 0.0000001));
+  med := med / 20;
+  Plot(d);
+  if d >= 0 then
+  begin
+    if (med > 0) and (d >= Forte * med) then SetPlotColor(1, clLime) else SetPlotColor(1, RGB(0, 150, 70));
+  end
+  else
+  begin
+    if (med > 0) and (-d >= Forte * med) then SetPlotColor(1, clRed) else SetPlotColor(1, RGB(170, 30, 30));
+  end;
+end;
