@@ -1,4 +1,4 @@
-// versao: 4
+// versao: 5
 // BIG TRADES EUA (ES, NQ, MYM e QQQ) — ordens grandes a mercado, adaptado ao mercado americano.
 // Dados: custom/bigtrades-vivo.json, que o mt5-sync grava com os negocios do BlackArrow (profit-ponte, RTD 4x/s).
 // Diferencas para o Big Trades do WIN:
@@ -69,6 +69,7 @@ export default {
     { key: 'juntar', label: 'Juntar fatias do mesmo lado e preco em ate (segundos, 0 = nao)', type: 'float', default: 2, min: 0, max: 30, step: 0.5 },
     { key: 'sessao', label: 'Sessao (horario de Nova York)', type: 'select', default: 'Todas', options: ['Todas', 'So NY (9h30-16h)', 'NY e Londres (3h-16h)', 'So Asia (18h-3h)'] },
     { key: 'leitura', label: 'Mostrar', type: 'select', default: 'Todas as ordens grandes', options: ['Todas as ordens grandes', 'So absorcao (nao andou a favor)'] },
+    { key: 'absTexto', label: 'Absorcao: escrever o nome na caixa', type: 'select', default: 'Nao', options: ['Sim', 'Nao'] },
     { key: 'absVelas', label: 'Absorcao: velas seguintes para conferir', type: 'int', default: 3, min: 1, max: 30 },
     { key: 'absTicks', label: 'Absorcao: andou no maximo X ticks a favor', type: 'int', default: 4, min: 0, max: 200 },
     { key: 'lado', label: 'Lado', type: 'select', default: 'Compradores e vendedores', options: ['Compradores e vendedores', 'So compradores', 'So vendedores'] },
@@ -93,7 +94,7 @@ function calcBTE(bars, p) {
   {
     const n = bars.length, corte = new Array(n).fill(NaN), itens = [], zonas = [], markers = [];
     const paleta = p.cores === 'Verde e roxo' ? 'verde' : String(p.cores).startsWith('Azul') ? 'bookmap' : 'ciano';
-    const saida = () => ({ corte, markers, bolhas: { itens, zonas, opacidade: (p.opac ?? 30) / 100, escala: (p.tam ?? 45) / 100, paleta } });
+    const saida = () => ({ corte, markers, bolhas: { itens, zonas, discreto: p.absTexto !== 'Sim', opacidade: (p.opac ?? 30) / 100, escala: (p.tam ?? 45) / 100, paleta } });
     if (!n) return saida();
     const A = escolher(bars);
     if (!A) return saida();
