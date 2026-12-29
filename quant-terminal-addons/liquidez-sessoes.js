@@ -1,4 +1,4 @@
-// versao: 9
+// versao: 10
 // LIQUIDEZ DAS SESSOES + SWEEP — mapeia onde estao os stops (liquidez) e segue o movimento depois que ela e varrida.
 // SESSOES (horario de Nova York): ASIA 18h-3h, LONDRES 3h-9h30, NOVA YORK 9h30-16h. Fundo colorido + caixa com a
 // faixa (maxima/minima) de cada sessao e os pontos de range.
@@ -45,7 +45,7 @@ export default {
   inputs: [
     { key: 'modo', label: 'Sinal', type: 'select', default: 'Reversao confirmada (sweep + deslocamento)', options: ['Reversao confirmada (sweep + deslocamento)', 'Na vela do sweep', 'Rompimento aceito (segue o rompimento)', 'Sem sinais (so as zonas)'] },
     { key: 'sessoes', label: 'Niveis das sessoes', type: 'select', default: 'Asia, Londres e NY', options: ['Asia, Londres e NY', 'Asia e Londres', 'So NY'] },
-    { key: 'fundo', label: 'Fundo e caixa de cada sessao', type: 'select', default: 'Sim', options: ['Sim', 'So a caixa', 'Nao'] },
+    { key: 'sessaoVis', label: 'Marcacao das sessoes', type: 'select', default: 'Faixa colorida no topo', options: ['Faixa colorida no topo', 'Faixa no topo + caixa da maxima/minima', 'Nao'] },
     { key: 'pd', label: 'Maxima/minima do dia anterior', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'pw', label: 'Maxima/minima da semana anterior', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'aberturas', label: 'Abertura da meia-noite e das 9h30 de NY', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
@@ -80,7 +80,7 @@ export default {
 
 function calcular(bars, p) {
   const n = bars.length, sinais = [], niveis = [], caixas = [];
-  const out = { liq: new Array(n).fill(NaN), nos: { sinais, niveis, caixas }, ops: [] };
+  const out = { liq: new Array(n).fill(NaN), nos: { sinais, niveis, caixas, sessoes: [] }, ops: [] };
   if (n < 30) return out;
   const tick = tickDe(bars), minPassa = p.minTicks * tick, f = (v) => fmtP(v, tick);
   const rngs = bars.slice(-500).map((b) => b.high - b.low).sort((a, b) => a - b), rMed = rngs[Math.floor(rngs.length / 2)] || tick;
@@ -228,15 +228,11 @@ function calcular(bars, p) {
   // ---------- desenho ----------
   const T = (i) => bars[Math.min(n - 1, Math.max(0, i))].time;
   // sessoes: fundo + caixa da faixa
-  let faixaMin = Infinity, faixaMax = -Infinity;
-  for (const b of bars) { if (b.low < faixaMin) faixaMin = b.low; if (b.high > faixaMax) faixaMax = b.high; }
-  { const r = faixaMax - faixaMin || 1; faixaMin -= 20 * r; faixaMax += 20 * r; }
-  if (p.fundo !== 'Nao') for (const s of sessoesFeitas) {
+  if (p.sessaoVis !== 'Nao') for (const s of sessoesFeitas) {
     if (s.d < dMostrar) continue;
     const c = RGB[s.s], pts = s.h - s.l;
-    // faixa de fundo da altura toda do grafico: deixa claro onde comeca e termina cada sessao
-    if (p.fundo === 'Sim') caixas.push({ de: T(s.i0), ate: T(s.i1), pmin: faixaMin, pmax: faixaMax, cor: `rgba(${c},0.07)` });
-    caixas.push({ de: T(s.i0), ate: T(s.i1), pmin: s.l, pmax: s.h, cor: p.fundo === 'Sim' ? `rgba(${c},0.10)` : null, borda: `rgba(${c},0.9)`, larg: 2, txt: `${NOME[s.s].toUpperCase()} · ${f(pts)} pts`, txtCor: `rgb(${c})` });
+    out.nos.sessoes.push({ de: T(s.i0), ate: T(s.i1), cor: c, txt: `${NOME[s.s].toUpperCase()} · ${f(pts)} pts` });
+    if (String(p.sessaoVis).includes('caixa')) caixas.push({ de: T(s.i0), ate: T(s.i1), pmin: s.l, pmax: s.h, borda: `rgba(${c},0.7)`, larg: 1.5, tracejado: true });
   }
   // FVG e order blocks ativos mais perto do preco (+ os que fecharam hoje, apagados)
   const px = bars[n - 1].close, dist = (z) => Math.min(Math.abs(z.pmin - px), Math.abs(z.pmax - px));
