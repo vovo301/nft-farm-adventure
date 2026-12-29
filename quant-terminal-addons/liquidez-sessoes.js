@@ -1,4 +1,4 @@
-// versao: 10
+// versao: 11
 // LIQUIDEZ DAS SESSOES + SWEEP — mapeia onde estao os stops (liquidez) e segue o movimento depois que ela e varrida.
 // SESSOES (horario de Nova York): ASIA 18h-3h, LONDRES 3h-9h30, NOVA YORK 9h30-16h. Fundo colorido + caixa com a
 // faixa (maxima/minima) de cada sessao e os pontos de range.
@@ -45,6 +45,7 @@ export default {
   inputs: [
     { key: 'modo', label: 'Sinal', type: 'select', default: 'Reversao confirmada (sweep + deslocamento)', options: ['Reversao confirmada (sweep + deslocamento)', 'Na vela do sweep', 'Rompimento aceito (segue o rompimento)', 'Sem sinais (so as zonas)'] },
     { key: 'sessoes', label: 'Niveis das sessoes', type: 'select', default: 'Asia, Londres e NY', options: ['Asia, Londres e NY', 'Asia e Londres', 'So NY'] },
+    { key: 'opacSessao', label: 'Sessoes: opacidade do fundo (%)', type: 'int', default: 16, min: 0, max: 60 },
     { key: 'sessaoVis', label: 'Marcacao das sessoes', type: 'select', default: 'Faixa colorida no topo', options: ['Faixa colorida no topo', 'Faixa no topo + caixa da maxima/minima', 'Nao'] },
     { key: 'pd', label: 'Maxima/minima do dia anterior', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
     { key: 'pw', label: 'Maxima/minima da semana anterior', type: 'select', default: 'Sim', options: ['Sim', 'Nao'] },
@@ -231,7 +232,7 @@ function calcular(bars, p) {
   if (p.sessaoVis !== 'Nao') for (const s of sessoesFeitas) {
     if (s.d < dMostrar) continue;
     const c = RGB[s.s], pts = s.h - s.l;
-    out.nos.sessoes.push({ de: T(s.i0), ate: T(s.i1), cor: c, txt: `${NOME[s.s].toUpperCase()} · ${f(pts)} pts` });
+    out.nos.sessoes.push({ de: T(s.i0), ate: T(s.i1), cor: c, opac: (p.opacSessao ?? 16) / 100, txt: `${NOME[s.s].toUpperCase()} · ${f(pts)} pts` });
     if (String(p.sessaoVis).includes('caixa')) caixas.push({ de: T(s.i0), ate: T(s.i1), pmin: s.l, pmax: s.h, borda: `rgba(${c},0.7)`, larg: 1.5, tracejado: true });
   }
   // FVG e order blocks ativos mais perto do preco (+ os que fecharam hoje, apagados)
