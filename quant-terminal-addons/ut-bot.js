@@ -1,4 +1,4 @@
-// versao: 12
+// versao: 13
 // UT Bot (ATR trailing stop, credito HPotter) com filtros contra as entradas em correcao.
 // Original: compra quando o preco cruza para cima da linha de stop ATR, vende quando cruza para baixo, sempre virando a mao.
 // O problema: em cada correcao da tendencia ele vira contra ela. Aqui:
@@ -302,6 +302,7 @@ export default {
         if (entradas.has(x.time)) continue;
         const k = bars.findIndex((b) => b.time === x.time); if (k < 0) continue;
         const fechou = k < n - 1, b = bars[k];
+        if (fechou) continue; // vela fechou sem confirmar: nao desenha (poluia o grafico)
         if (grande) sinaisG.push({ time: x.time, p: x.lado > 0 ? b.low : b.high, acima: x.lado < 0, dist: p.afastar, cor: fechou ? '#757575' : x.lado > 0 ? '#00c853' : '#ff1744', txt: x.txt + (fechou ? ' (vela fechou sem confirmar)' : '') });
         else markers.push({ time: x.time, position: x.lado > 0 ? 'belowBar' : 'aboveBar', shape: x.lado > 0 ? 'arrowUp' : 'arrowDown', color: fechou ? '#757575' : x.lado > 0 ? '#26a69a' : '#ef5350', text: fechou ? 'nao confirmou' : x.txt });
       }

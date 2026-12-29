@@ -1,4 +1,4 @@
-// versao: 3
+// versao: 4
 // BIG TRADES EUA (ES, NQ, MYM e QQQ) — ordens grandes a mercado, adaptado ao mercado americano.
 // Dados: custom/bigtrades-vivo.json, que o mt5-sync grava com os negocios do BlackArrow (profit-ponte, RTD 4x/s).
 // Diferencas para o Big Trades do WIN:
@@ -161,7 +161,7 @@ function calcBTE(bars, p) {
       for (const { b, x } of sel) {
         const vezes = x.q / x.c;
         itens.push({ time: bars[b].time, p: x.preco, lado: x.lado, r: Math.min(1, 0.3 + 0.35 * Math.log2(1 + vezes)), txt: p.texto === 'Sim' ? fmt(x.q) : '' });
-        if (x.abs) zonas.push({ de: bars[b].time, ate: bars[Math.min(n - 1, b + p.absVelas)].time, pmin: x.preco - tick, pmax: x.preco + tick, tipo: 'abs' });
+        if (x.abs) zonas.push({ de: bars[b].time, ate: bars[Math.min(n - 1, b + p.absVelas)].time, pmin: x.preco - tick, pmax: x.preco + tick, tipo: 'abs', lado: x.lado, rotulo: x.lado > 0 ? 'ABSORÇÃO compra' : 'ABSORÇÃO venda' });
       }
     }
     return saida();
