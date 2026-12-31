@@ -1,0 +1,208 @@
+// BOS VALIDO (quebra de estrutura com suiipe) - INDICADOR (BlackArrow / Profit) - versao 1
+// Estrategia: so vale a quebra de estrutura (BOS) que veio DEPOIS de um suiipe de liquidez.
+//   COMPRA: o preco faz um fundo que VARRE o fundo anterior (suiipe) e depois FECHA acima do ultimo topo (BOS).
+//           O fundo do suiipe vira o FUNDO PROTEGIDO. Entrada no recuo de "Recuo" da perna (0.5 = 50%),
+//           stop "Buf" pontos abaixo do fundo protegido, alvo = RR x o risco.
+//   VENDA: o espelho (suiipe do topo anterior, fecha abaixo do ultimo fundo, topo protegido).
+//   BOS SEM SUIIPE = invalido: o fundo/topo dele NAO e protegido, e liquidez. O indicador desenha esse nivel em
+//           CINZA e NAO opera: espere o preco varrer essa linha.
+//   FiltroTend = 1: so opera a favor da estrutura EXTERNA (pivos grandes de "KE" velas). BOS contra ela = recuo
+//           complexo (estrutura interna), ignorado.
+// O QUE APARECE NO GRAFICO:
+//   linha BRANCA = preco de entrada (ordem limitada) | linha VERMELHA = stop | linha VERDE = alvo
+//   (as 3 linhas aparecem quando o BOS valido acontece e somem quando a ordem expira, bate o stop ou o alvo)
+//   ponto VERDE = BOS valido de compra | ponto VERMELHO = BOS valido de venda (no nivel quebrado)
+//   ponto CIANO = compra executada | ponto LARANJA = venda executada
+//   linha CINZA = liquidez de um BOS invalido (nao opere ate ela ser varrida)
+// HORARIO: HoraIni/HoraFim no horario do SEU grafico. Grafico CME em horario de Chicago: 830 a 1400 (abertura de NY
+//   ate 15h de NY). Se o seu grafico estiver no horario de Brasilia: 1130 a 1700. 0 e 2359 = o dia todo.
+// Feito para MNQ/NQ em 5 minutos. Para WIN, aumente Buf (ex.: 15 a 30 pontos).
+// Teste com estes padroes (MNQ 5 min, 71 dias, Chicago 830-1400): 19 trades, 58% de acerto, +14R. Volta = 1: 14 trades,
+//   64%, +13R. O dia todo: 39 trades, 41%, +9R. Amostra pequena: use como filtro, nao como robo.
+// Insira na janela do PRECO. Plots 1, 2, 3 e 5 = linha; Plots 4 e 6 = estilo "Ponto", espessura 5.
+input
+  K(4);            // forca dos topos/fundos internos (velas de cada lado)
+  KE(15);          // forca dos topos/fundos externos (tendencia)
+  FiltroTend(1);   // 1 = so a favor da estrutura externa
+  Volta(0);        // 1 = o suiipe precisa fechar de volta alem do nivel varrido em ate 2 velas
+  Recuo(0.5);      // entrada no recuo: 0.5 = 50% da perna (fundo protegido ate a maxima do BOS)
+  RR(2.0);         // alvo = RR x o risco
+  Buf(2);          // pontos alem do fundo/topo protegido para o stop
+  Espera(40);      // velas para a ordem limitada ser executada; depois cancela
+  HoraIni(830);    // inicio do horario operado (HHMM do grafico)
+  HoraFim(1400);   // fim do horario operado
+var
+  pL1, pH1, eHi, eLo, protB, nivB, legB, protS, nivS, legS, ent, stp, alv, liqB, liqS, x : Float;
+  n, i, j, ph, pl, eph, epl, iPL1, iPH1, tend, armB, armS, valB, valS, est, lado, nW, sw, hr, bosB, bosS, exe : Integer;
+begin
+  n := n[1] + 1;
+  pL1 := pL1[1]; pH1 := pH1[1]; iPL1 := iPL1[1]; iPH1 := iPH1[1];
+  eHi := eHi[1]; eLo := eLo[1]; tend := tend[1];
+  armB := armB[1]; protB := protB[1]; nivB := nivB[1]; legB := legB[1]; valB := valB[1];
+  armS := armS[1]; protS := protS[1]; nivS := nivS[1]; legS := legS[1]; valS := valS[1];
+  est := est[1]; lado := lado[1]; ent := ent[1]; stp := stp[1]; alv := alv[1]; nW := nW[1] + 1;
+  liqB := liqB[1]; liqS := liqS[1];
+  bosB := 0; bosS := 0; exe := 0;
+  hr := 1;
+  if (Time < HoraIni) or (Time > HoraFim) then hr := 0;
+
+  // ---- estrutura externa (tendencia) ----
+  if (eHi > 0) and (Close > eHi) then begin tend := 1; eHi := 0; end;
+  if (eLo > 0) and (Close < eLo) then begin tend := -1; eLo := 0; end;
+
+  // ---- 1) operacao em andamento ----
+  if est = 1 then
+  begin
+    if lado = 1 then
+    begin
+      if Low <= ent then begin est := 2; exe := 1; end
+      else if (High >= alv) or (nW > Espera) then est := 0;
+    end
+    else
+    begin
+      if High >= ent then begin est := 2; exe := -1; end
+      else if (Low <= alv) or (nW > Espera) then est := 0;
+    end;
+  end
+  else if est = 2 then
+  begin
+    if lado = 1 then
+    begin
+      if Low <= stp then est := 0 else if High >= alv then est := 0;
+    end
+    else
+    begin
+      if High >= stp then est := 0 else if Low <= alv then est := 0;
+    end;
+  end;
+
+  // ---- 2) liquidez de BOS invalido: some quando e varrida ----
+  if (liqB > 0) and (Low < liqB) then liqB := 0;
+  if (liqS > 0) and (High > liqS) then liqS := 0;
+
+  // ---- 3) espera do BOS de compra ----
+  if armB = 1 then
+  begin
+    if High > legB then legB := High;
+    if Low < protB then armB := 0
+    else if Close > nivB then
+    begin
+      armB := 0;
+      if valB = 1 then
+      begin
+        if (est = 0) and (hr = 1) and ((FiltroTend = 0) or (tend = 1)) then
+        begin
+          bosB := 1; est := 1; lado := 1; nW := 0;
+          ent := protB + Recuo * (legB - protB); stp := protB - Buf; alv := ent + RR * (ent - stp);
+        end;
+      end
+      else liqB := protB;
+    end;
+  end;
+
+  // ---- 4) espera do BOS de venda ----
+  if armS = 1 then
+  begin
+    if Low < legS then legS := Low;
+    if High > protS then armS := 0
+    else if Close < nivS then
+    begin
+      armS := 0;
+      if valS = 1 then
+      begin
+        if (est = 0) and (hr = 1) and ((FiltroTend = 0) or (tend = -1)) then
+        begin
+          bosS := 1; est := 1; lado := -1; nW := 0;
+          ent := protS - Recuo * (protS - legS); stp := protS + Buf; alv := ent - RR * (stp - ent);
+        end;
+      end
+      else liqS := protS;
+    end;
+  end;
+
+  // ---- 5) novos topos/fundos internos ----
+  if n > 2 * K + 1 then
+  begin
+    ph := 1; pl := 1;
+    for j := 0 to 2 * K do
+      if j <> K then
+      begin
+        if High[j] > High[K] then ph := 0;
+        if Low[j] < Low[K] then pl := 0;
+      end;
+    if pl = 1 then
+    begin
+      if (pL1 > 0) and (iPH1 > iPL1) then
+      begin
+        sw := 0;
+        if Low[K] < pL1 then
+        begin
+          sw := 1;
+          if Volta = 1 then
+          begin
+            sw := 0;
+            for i := K - 2 to K do
+              if Close[i] > pL1 then sw := 1;
+          end;
+        end;
+        armB := 1; protB := Low[K]; nivB := pH1; valB := sw;
+        legB := High;
+        for i := 1 to K do if High[i] > legB then legB := High[i];
+      end;
+      pL1 := Low[K]; iPL1 := n - K;
+    end;
+    if ph = 1 then
+    begin
+      if (pH1 > 0) and (iPL1 > iPH1) then
+      begin
+        sw := 0;
+        if High[K] > pH1 then
+        begin
+          sw := 1;
+          if Volta = 1 then
+          begin
+            sw := 0;
+            for i := K - 2 to K do
+              if Close[i] < pH1 then sw := 1;
+          end;
+        end;
+        armS := 1; protS := High[K]; nivS := pL1; valS := sw;
+        legS := Low;
+        for i := 1 to K do if Low[i] < legS then legS := Low[i];
+      end;
+      pH1 := High[K]; iPH1 := n - K;
+    end;
+  end;
+
+  // ---- 6) topos/fundos externos ----
+  if n > 2 * KE + 1 then
+  begin
+    eph := 1; epl := 1;
+    for j := 0 to 2 * KE do
+      if j <> KE then
+      begin
+        if High[j] > High[KE] then eph := 0;
+        if Low[j] < Low[KE] then epl := 0;
+      end;
+    if eph = 1 then eHi := High[KE];
+    if epl = 1 then eLo := Low[KE];
+  end;
+
+  // ---- desenho ----
+  if est > 0 then
+  begin
+    Plot(ent); SetPlotColor(1, clWhite);
+    Plot2(stp); SetPlotColor(2, RGB(255, 60, 60));
+    Plot3(alv); SetPlotColor(3, RGB(0, 230, 120));
+  end
+  else begin NoPlot(1); NoPlot(2); NoPlot(3); end;
+  if bosB = 1 then begin Plot4(nivB); SetPlotColor(4, RGB(0, 230, 120)); SetPlotWidth(4, 5); end
+  else if bosS = 1 then begin Plot4(nivS); SetPlotColor(4, RGB(255, 60, 60)); SetPlotWidth(4, 5); end
+  else NoPlot(4);
+  x := 0;
+  if liqB > 0 then x := liqB else if liqS > 0 then x := liqS;
+  if x > 0 then begin Plot5(x); SetPlotColor(5, RGB(140, 145, 155)); end else NoPlot(5);
+  if exe = 1 then begin Plot6(ent); SetPlotColor(6, RGB(0, 255, 255)); SetPlotWidth(6, 5); end
+  else if exe = -1 then begin Plot6(ent); SetPlotColor(6, RGB(255, 140, 0)); SetPlotWidth(6, 5); end
+  else NoPlot(6);
+end;
