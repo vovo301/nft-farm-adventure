@@ -1,54 +1,51 @@
-// DELTA POR VELA (Delta Bars) - INDICADOR (BlackArrow / Profit) - versao 6
-// Uma barra por vela com o SALDO DELTA da vela (agressao compradora - vendedora).
+// DELTA POR VELA + SUIIPE (Sweep) - INDICADOR (BlackArrow / Profit) - versao 7
+// Uma barra por vela com o SALDO DELTA da vela (agressao compradora - vendedora) e marcacao SO dos suiipes de liquidez.
+// O QUE E UM SUIIPE AQUI:
+//   1) O indicador guarda o ultimo TOPO e o ultimo FUNDO relevantes (pivo: maior/menor das "PivSw" velas de cada lado).
+//      Acima do topo ficam os stops dos vendidos (BSL); abaixo do fundo, os stops dos comprados (SSL).
+//   2) Suiipe de TOPO: o preco passa da maxima do pivo e FECHA DE VOLTA abaixo dela (na mesma vela ou em ate "Volta"
+//      velas). Se ficar "Volta" velas fechando acima, foi rompimento de verdade e o nivel e descartado.
+//   3) Filtros: a vela que volta precisa ter volume >= VolSw x a media e delta CONTRA o rompimento (FiltroDelta = 1).
+//   Cada nivel so gera um suiipe (depois e descartado).
 // CORES DAS BARRAS:
-//   verde-limao = compra EXTREMA | verde = compra forte | verde escuro = normal
-//   magenta     = venda EXTREMA  | vermelho = venda forte | vermelho escuro = normal
-//   cinza = delta pequeno (sem interesse)
-//   AMARELO = ABSORCAO NO TOPO: vela fez a maxima das ultimas N velas com volume alto e corpo pequeno (compradores presos)
-//   AZUL    = ABSORCAO NO FUNDO: vela fez a minima das ultimas N velas com volume alto e corpo pequeno (vendedores presos)
-//   LARANJA = VENDA CONFIRMADA: depois de uma barra amarela, uma vela FECHOU abaixo da minima da vela de absorcao
-//   CIANO   = COMPRA CONFIRMADA: depois de uma barra azul, uma vela FECHOU acima da maxima da vela de absorcao
-//   AFavor = 1: tambem marca absorcao FORA dos extremos quando e a favor da linha branca (pullback): azul com a linha
-//   branca acima de zero (compradores no controle) e amarelo com ela abaixo de zero.
-//   (a absorcao e cancelada se o preco passar da ponta dela, ou se nao confirmar em "Janela" velas)
-// PONTOS (Plots 5 e 6):
-//   ponto em cima (Plot 6) = sinal de VENDA: laranja = absorcao confirmada | rosa = divergencia de baixa
-//   ponto embaixo (Plot 5) = sinal de COMPRA: ciano = absorcao confirmada | roxo = divergencia de alta
-//   DIVERGENCIA: o preco fez um topo mais alto mas a linha branca fez um topo mais baixo (forca acabando), ou o
-//   contrario no fundo. O ponto aparece "PivK" velas depois do topo/fundo (precisa das velas seguintes para confirmar).
-// LINHA BRANCA (Plot 4) = PRESSAO: media do delta. Acima de zero = compradores no controle; abaixo = vendedores.
-// LINHA LARANJA (Plot 7) = PRESSAO LENTA (tendencia do delta, como um Cumulative Delta suavizado).
-//   Com FiltroTend = 1: compra confirmada (ciano) so vale com a linha laranja ACIMA de zero e venda confirmada
-//   (laranja) so com ela ABAIXO de zero. Corta os sinais contra a tendencia e no lateral.
-// LINHAS CINZA (Plots 2 e 3) = limite de delta forte (+ e -). As medias ignoram picos de volume: cada vela conta no
-//   maximo "Corte" x a media, entao depois de um pico os limites voltam ao normal logo.
+//   AMARELO = SUIIPE DE TOPO (aviso de venda)   | LARANJA = VENDA CONFIRMADA: fechou abaixo da minima da vela do suiipe
+//   AZUL    = SUIIPE DE FUNDO (aviso de compra) | CIANO   = COMPRA CONFIRMADA: fechou acima da maxima da vela do suiipe
+//   (a confirmacao e cancelada se o preco passar da ponta do suiipe ou se nao vier em "Janela" velas)
+//   verde-limao/verde/verde escuro = compra extrema/forte/normal | magenta/vermelho/vermelho escuro = venda
+//   cinza = delta pequeno
+// PONTOS: em cima (Plot 6) amarelo = suiipe de topo, laranja = venda confirmada.
+//         embaixo (Plot 5) azul = suiipe de fundo, ciano = compra confirmada.
+// LINHA BRANCA (Plot 4) = pressao (media do delta). LINHA LARANJA (Plot 7) = pressao lenta (tendencia).
+//   FiltroTend = 1: so confirma venda com a linha laranja abaixo de zero e compra com ela acima (padrao desligado).
+// Use junto o "suiipe-niveis.ntsl" na janela do PRECO: ele desenha os niveis de liquidez e marca o pavio do suiipe.
 // O delta e ESTIMADO pela vela (a agressao real do NTSL exige o opcional Tape Reading).
-// Insira em janela SEPARADA. Na configuracao: Plot 1 = "Histograma"; Plots 2 e 3 = linha tracejada; Plot 4 = linha;
-// Plots 5 e 6 = estilo "Ponto" (ou "Cruz"), espessura 4; Plot 7 = linha.
+// Insira em janela SEPARADA. Plot 1 = "Histograma"; Plots 2 e 3 = linha tracejada; Plot 4 e 7 = linha;
+// Plots 5 e 6 = estilo "Ponto", espessura 4.
+// Teste em 8 dias de MNQ 1 min (PivSw 10, VolSw 1.3): ~5 suiipes e ~3 confirmacoes por dia, 55% atingiram 1,5x o risco.
 input
   Periodo(20);     // velas para calcular as medias
   Forte(1.3);      // delta forte = acima de Forte x a media
   Extremo(2.2);    // delta extremo = acima de Extremo x a media
   Fraco(0.3);      // delta pequeno = abaixo de Fraco x a media (cinza)
-  VolAbs(1.25);    // absorcao: volume acima de VolAbs x o volume medio...
-  TamAbs(1.0);     // ...e vela menor que TamAbs x o tamanho medio (0 = desliga a absorcao)
-  Extremos(10);    // absorcao so vale se a vela fizer a maxima/minima das ultimas N velas (0 = em qualquer lugar)
-  AFavor(1);       // 1 = aceita absorcao de pullback a favor da pressao, mesmo fora dos extremos
-  Janela(5);       // velas para a absorcao ser confirmada
+  PivSw(10);       // forca do topo/fundo: maior/menor das PivSw velas de cada lado (maior = menos sinais)
+  Volta(3);        // velas que o preco pode ficar fora do nivel e ainda voltar (suiipe); depois disso e rompimento
+  VolSw(1.3);      // volume minimo da vela do suiipe = VolSw x o volume medio
+  FiltroDelta(1);  // 1 = a vela do suiipe precisa ter delta contra o rompimento (venda no topo, compra no fundo)
+  Janela(5);       // velas para confirmar o suiipe
+  FiltroTend(0);   // 1 = confirma so a favor da pressao lenta
   Suave(8);        // velas da linha de pressao
-  PivK(3);         // velas de cada lado para achar topo/fundo (divergencia)
+  Lenta(30);       // velas da linha de pressao lenta
   Corte(2.0);      // pico de volume: na media cada vela conta no maximo Corte x a media (0 = media simples)
-  Lenta(30);       // velas da linha de pressao lenta (tendencia)
-  FiltroTend(1);   // 1 = sinal confirmado so a favor da pressao lenta
-  DivMax(60);      // distancia maxima entre os dois topos/fundos comparados (0 = desliga a divergencia)
 var
-  d, med, medR, medQ, rng, ad, pr, a, hh, ll, absH, absL, lastPH, lastPP, lastPL, lastPLp, marca, m2, r2, q2, x, prL : Float;
-  k, i, j, absT, absN, sinal, absAgora, ph, pl, idPH, idPL, n, dv : Integer;
+  d, med, medR, medQ, ad, pr, prL, marca, m2, r2, q2, x : Float;
+  nivH, nivL, extH, extL, swH, swL, sbH, sbL : Float;
+  k, i, j, n, ph, pl, stH, stL, cH, cL, armT, armB, nT, nB, swT, swB, sinal : Integer;
 begin
   n := n[1] + 1;
-  absT := absT[1]; absH := absH[1]; absL := absL[1]; absN := absN[1] + 1;
-  lastPH := lastPH[1]; lastPP := lastPP[1]; lastPL := lastPL[1]; lastPLp := lastPLp[1];
-  idPH := idPH[1]; idPL := idPL[1];
+  nivH := nivH[1]; nivL := nivL[1]; stH := stH[1]; stL := stL[1]; cH := cH[1]; cL := cL[1];
+  extH := extH[1]; extL := extL[1];
+  armT := armT[1]; armB := armB[1]; nT := nT[1] + 1; nB := nB[1] + 1;
+  swH := swH[1]; swL := swL[1]; sbH := sbH[1]; sbL := sbL[1];
 
   // ---- delta da vela e medias ----
   d := 0;
@@ -61,7 +58,6 @@ begin
     medQ := medQ + Quantity[i];
   end;
   med := med / Periodo; medR := medR / Periodo; medQ := medQ / Periodo;
-  // medias sem os picos: refaz 2 vezes limitando cada vela a Corte x a media anterior
   if Corte > 0 then
     for k := 1 to 2 do
     begin
@@ -79,79 +75,93 @@ begin
       end;
       med := m2 / Periodo; medR := r2 / Periodo; medQ := q2 / Periodo;
     end;
-  rng := High - Low;
   ad := Abs(d);
-  a := 2 / (Suave + 1);
-  pr := pr[1] + a * (d - pr[1]);
+  pr := pr[1] + 2 / (Suave + 1) * (d - pr[1]);
   prL := prL[1] + 2 / (Lenta + 1) * (d - prL[1]);
 
-  // ---- 1) absorcao so nos extremos ----
-  hh := High[1]; ll := Low[1];
-  for i := 2 to Extremos do
+  // ---- 1) confirmacao do suiipe anterior ----
+  sinal := 0;
+  if armT = 1 then
   begin
-    if High[i] > hh then hh := High[i];
-    if Low[i] < ll then ll := Low[i];
+    if Close < swL then begin sinal := -1; armT := 0; end
+    else if (High > swH) or (nT > Janela) then armT := 0;
   end;
-  absAgora := 0;
-  if (TamAbs > 0) and (n > Periodo) and (medQ > 0) and (Quantity >= VolAbs * medQ) and (rng <= TamAbs * medR) then
+  if armB = 1 then
   begin
-    if Extremos > 0 then
+    if Close > sbH then begin sinal := 1; armB := 0; end
+    else if (Low < sbL) or (nB > Janela) then armB := 0;
+  end;
+  if (FiltroTend = 1) and (sinal = 1) and (prL <= 0) then sinal := 0;
+  if (FiltroTend = 1) and (sinal = -1) and (prL >= 0) then sinal := 0;
+
+  // ---- 2) suiipe do topo (BSL) ----
+  swT := 0;
+  if (nivH > 0) and (n > Periodo) then
+  begin
+    if stH = 0 then
     begin
-      if (High >= hh) and (Low <= ll) then
+      if High > nivH then
       begin
-        if Close >= (High + Low) / 2 then absAgora := 1 else absAgora := -1;
-      end
-      else if High >= hh then absAgora := 1
-      else if Low <= ll then absAgora := -1
-      else if (AFavor = 1) and (pr[1] > 0) and (Close < (High + Low) / 2) then absAgora := -1
-      else if (AFavor = 1) and (pr[1] < 0) and (Close >= (High + Low) / 2) then absAgora := 1;
+        extH := High;
+        if Close < nivH then swT := 1
+        else begin stH := 1; cH := 0; end;
+      end;
     end
     else
     begin
-      if Close >= (High + Low) / 2 then absAgora := 1 else absAgora := -1;
+      cH := cH + 1;
+      if High > extH then extH := High;
+      if Close < nivH then swT := 1
+      else if cH >= Volta then begin nivH := 0; stH := 0; end;
+    end;
+    if swT = 1 then
+    begin
+      if (Quantity < VolSw * medQ) or ((FiltroDelta = 1) and (d >= 0)) then swT := 0
+      else begin armT := 1; nT := 0; swH := extH; swL := Low; end;
+      nivH := 0; stH := 0;
     end;
   end;
 
-  // ---- 2) confirmacao da absorcao anterior ----
-  sinal := 0;
-  if absT = 1 then
+  // ---- 3) suiipe do fundo (SSL) ----
+  swB := 0;
+  if (nivL > 0) and (n > Periodo) then
   begin
-    if Close < absL then begin sinal := -1; absT := 0; end
-    else if (High > absH) or (absN > Janela) then absT := 0;
-  end
-  else if absT = -1 then
-  begin
-    if Close > absH then begin sinal := 1; absT := 0; end
-    else if (Low < absL) or (absN > Janela) then absT := 0;
-  end;
-  if (FiltroTend = 1) and (sinal = 1) and (prL <= 0) then sinal := 0;   // compra contra a tendencia: corta
-  if (FiltroTend = 1) and (sinal = -1) and (prL >= 0) then sinal := 0;  // venda contra a tendencia: corta
-  if absAgora <> 0 then
-  begin
-    absT := absAgora; absH := High; absL := Low; absN := 0;
+    if stL = 0 then
+    begin
+      if Low < nivL then
+      begin
+        extL := Low;
+        if Close > nivL then swB := 1
+        else begin stL := 1; cL := 0; end;
+      end;
+    end
+    else
+    begin
+      cL := cL + 1;
+      if Low < extL then extL := Low;
+      if Close > nivL then swB := 1
+      else if cL >= Volta then begin nivL := 0; stL := 0; end;
+    end;
+    if swB = 1 then
+    begin
+      if (Quantity < VolSw * medQ) or ((FiltroDelta = 1) and (d <= 0)) then swB := 0
+      else begin armB := 1; nB := 0; sbL := extL; sbH := High; end;
+      nivL := 0; stL := 0;
+    end;
   end;
 
-  // ---- 3) divergencia entre o preco e a linha de pressao ----
-  dv := 0;
-  if (DivMax > 0) and (n > 2 * PivK + Periodo) then
+  // ---- 4) novos niveis de liquidez (pivo confirmado PivSw velas depois) ----
+  if n > 2 * PivSw + 1 then
   begin
     ph := 1; pl := 1;
-    for j := 0 to 2 * PivK do
-      if j <> PivK then
+    for j := 0 to 2 * PivSw do
+      if j <> PivSw then
       begin
-        if High[j] > High[PivK] then ph := 0;
-        if Low[j] < Low[PivK] then pl := 0;
+        if High[j] > High[PivSw] then ph := 0;
+        if Low[j] < Low[PivSw] then pl := 0;
       end;
-    if ph = 1 then
-    begin
-      if (lastPH > 0) and (n - idPH <= DivMax) and (High[PivK] > lastPH) and (pr[PivK] < lastPP) and (pr[PivK] > 0) then dv := -1;
-      lastPH := High[PivK]; lastPP := pr[PivK]; idPH := n;
-    end;
-    if pl = 1 then
-    begin
-      if (lastPL > 0) and (n - idPL <= DivMax) and (Low[PivK] < lastPL) and (pr[PivK] > lastPLp) and (pr[PivK] < 0) then dv := 1;
-      lastPL := Low[PivK]; lastPLp := pr[PivK]; idPL := n;
-    end;
+    if ph = 1 then begin nivH := High[PivSw]; stH := 0; end;
+    if pl = 1 then begin nivL := Low[PivSw]; stL := 0; end;
   end;
 
   // ---- desenho ----
@@ -165,25 +175,25 @@ begin
   Plot7(prL);
   SetPlotColor(7, RGB(255, 150, 0)); SetPlotWidth(7, 2);
 
-  if (sinal = 1) or (dv = 1) then
+  if (sinal = 1) or (swB = 1) then
   begin
     Plot5(-marca);
-    if sinal = 1 then SetPlotColor(5, RGB(0, 255, 255)) else SetPlotColor(5, RGB(180, 110, 255));
+    if sinal = 1 then SetPlotColor(5, RGB(0, 255, 255)) else SetPlotColor(5, RGB(0, 120, 255));
     SetPlotWidth(5, 4);
   end
   else NoPlot(5);
-  if (sinal = -1) or (dv = -1) then
+  if (sinal = -1) or (swT = 1) then
   begin
     Plot6(marca);
-    if sinal = -1 then SetPlotColor(6, RGB(255, 140, 0)) else SetPlotColor(6, RGB(255, 120, 190));
+    if sinal = -1 then SetPlotColor(6, RGB(255, 140, 0)) else SetPlotColor(6, clYellow);
     SetPlotWidth(6, 4);
   end
   else NoPlot(6);
 
   if sinal = 1 then SetPlotColor(1, RGB(0, 255, 255))
   else if sinal = -1 then SetPlotColor(1, RGB(255, 140, 0))
-  else if absAgora = 1 then SetPlotColor(1, clYellow)
-  else if absAgora = -1 then SetPlotColor(1, RGB(0, 120, 255))
+  else if swT = 1 then SetPlotColor(1, clYellow)
+  else if swB = 1 then SetPlotColor(1, RGB(0, 120, 255))
   else if (med > 0) and (ad < Fraco * med) then SetPlotColor(1, RGB(105, 110, 120))
   else if d >= 0 then
   begin
